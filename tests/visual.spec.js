@@ -1,5 +1,21 @@
 const { test, expect } = require('@playwright/test');
-const { BASE, loadDemo, openDashTab, clickSubnet } = require('./helpers');
+const { BASE, loadDemo: loadDemoData, clickSubnet } = require('./helpers');
+
+async function loadDemo(page) {
+  await loadDemoData(page);
+  await page.waitForFunction(() => {
+    const toast = document.querySelector('body > [role="status"]');
+    return !toast || getComputedStyle(toast).opacity === '0';
+  }, null, { timeout: 7000 });
+}
+
+async function openDashTab(page, id) {
+  await page.locator('#inventoryBtn').click();
+  const tab = page.locator('#udashTabs').getByRole('button', { name: new RegExp(`^${id}$`, 'i') });
+  await tab.click();
+  await expect(tab).toHaveClass(/\bactive\b/);
+  await page.mouse.move(0, 0);
+}
 
 // Visual regression: screenshot comparisons catch unintentional CSS/layout changes.
 // Update baselines: npx playwright test tests/visual.spec.js --update-snapshots

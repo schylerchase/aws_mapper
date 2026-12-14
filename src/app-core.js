@@ -528,6 +528,7 @@ function _renderCompDash(bodyOnly){
 // Shell is only rebuilt when switching views or toggling exec summary;
 // on severity/sort/mute changes only the tbody rows are swapped.
 function _renderCompShellTable(view,filtered){
+  _stopCardBatches();
   var body=document.getElementById('udashBody');
   var needShell=!body.querySelector('.comp-table')||body.querySelector('.comp-action-summary');
   if(needShell){
@@ -609,7 +610,55 @@ function _renderCompShellAction(view){
   if(_compDashState.execSummary)_renderExecSummary(view);
   _renderActionPlan(view);
 }
+let _cardObserver;
+function _stopCardBatches(){
+  _cardObserver?.disconnect();
+  _cardObserver=undefined;
+}
+
+function _cardBatches(rows, height, pending, render) {
+  const size = 20;
+  let html = '';
+  for (let start = 0; start < rows.length; start += size) {
+    const count = Math.min(size, rows.length - start);
+    const build = () => rows.slice(start, start + count)
+      .map((row, i) => render(row, start + i)).join('');
+    if (!start || typeof IntersectionObserver === 'undefined') {
+      html += build();
+      continue;
+    }
+    const id = pending.push(build) - 1;
+    html += `<div data-card-batch="${id}" tabindex="0" style="height:${count * height}px"></div>`;
+  }
+  return html;
+}
+
+function _watchCardBatches(body, pending) {
+  _stopCardBatches();
+  if (!pending.length) return;
+  function load(slot) {
+    if (observer !== _cardObserver || !slot.isConnected || !slot.hasAttribute('data-card-batch')) return;
+    const hadFocus = document.activeElement === slot;
+    observer.unobserve(slot);
+    const build = pending[slot.dataset.cardBatch];
+    slot.removeAttribute('data-card-batch');
+    slot.removeAttribute('tabindex');
+    slot.style.cssText = 'display:flow-root';
+    slot.innerHTML = build();
+    if (hadFocus) slot.querySelector('button, a[href]')?.focus();
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) load(entry.target);
+  }, { root: body, rootMargin: '800px 0px' });
+  _cardObserver = observer;
+  for (const slot of body.querySelectorAll('[data-card-batch]')) {
+    slot.addEventListener('focus', () => load(slot), { once: true });
+    observer.observe(slot);
+  }
+}
+
 function _renderActionPlan(view){
+  const pending=[], displayed=[];
   var body=document.getElementById('udashBody');
   var sevColors={CRITICAL:'#ef4444',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#3b82f6'};
   // Determine grouping mode: severity-based when Sort: Severity, tier-based otherwise
@@ -649,8 +698,9 @@ function _renderActionPlan(view){
     h+='<span class="tier-effort">'+esc(effort)+'</span>';
     h+='</div>';
     h+='<div class="comp-tier-body"'+(collapsed?' style="display:none"':'')+'>';
-    rgs.forEach(function(rg,ri){
-      var expanded=(bySev?t==='CRITICAL':t==='crit');
+    var expanded=(bySev?t==='CRITICAL':t==='crit');
+    h+=_cardBatches(rgs,expanded?190:50,pending,function(rg,ri){
+      var h='';
       var rid=rg.resource;
       var jumpable=rid&&rid!=='Multiple';
       h+='<div class="comp-resource-card'+(expanded?' expanded':'')+'" data-rc="'+t+'-'+ri+'">';
@@ -667,7 +717,8 @@ function _renderActionPlan(view){
       if(srt==='severity')sortedFindings.sort(function(a,b){return(_SEV_ORDER[a.severity]||9)-(_SEV_ORDER[b.severity]||9)});
       else if(srt==='framework')sortedFindings.sort(function(a,b){return(a.framework||'').localeCompare(b.framework||'')});
       else if(srt==='control')sortedFindings.sort(function(a,b){return(a.control||'').localeCompare(b.control||'')});
-      sortedFindings.forEach(function(f,fi){
+      sortedFindings.forEach(function(f){
+        const fi=displayed.push(f)-1;
         var muted=_isMuted(f);
         var ref=_complianceRefs[f.control];
         var effortClass=f._effort||f.effort||_getEffort(f);
@@ -686,22 +737,30 @@ function _renderActionPlan(view){
         h+='</div>';
       });
       h+='</div></div>';
+      return h;
     });
     h+='</div></div>';
   });
   if(!view.filtered.length)h+='<div class="comp-no-findings">No findings match current filters</div>';
-  body.insertAdjacentHTML('beforeend',h);
+  body.insertAdjacentHTML('beforeend','<div class="comp-action-list">'+h+'</div>');
+  _watchCardBatches(body,pending);
   // Delegated click handler for all compliance dashboard interactions
-  if(!body._compDelegated){body._compDelegated=true;body.addEventListener('click',function(e){
+  body.lastElementChild.addEventListener('click',function(e){
     var tier=e.target.closest('.comp-tier-header');
     if(tier){var sec=tier.closest('.comp-tier-section');var bd=sec.querySelector('.comp-tier-body');if(tier.classList.contains('collapsed')){tier.classList.remove('collapsed');bd.style.display=''}else{tier.classList.add('collapsed');bd.style.display='none'}return}
     var mute=e.target.closest('.comp-mute-btn');
-    if(mute){e.stopPropagation();var t=mute.dataset.tier,ri=parseInt(mute.dataset.ri),fi=parseInt(mute.dataset.fi);var rg=groups[t]&&groups[t][ri];if(rg&&rg.findings[fi]){_toggleMute(rg.findings[fi]);_compDashState._cachedView=null;_renderCompDash()}return}
+    if(mute){
+      e.stopPropagation();
+      _toggleMute(displayed[mute.dataset.fi]);
+      _compDashState._cachedView=null;
+      _renderCompDash();
+      return;
+    }
     var jump=e.target.closest('.rc-jump');
     if(jump){e.stopPropagation();var rid=jump.dataset.rid;if(!rid||rid==='Multiple')return;closeUnifiedDash();setTimeout(function(){_zoomAndShowDetail(rid)},250);return}
     var rc=e.target.closest('.comp-rc-header');
     if(rc){rc.closest('.comp-resource-card').classList.toggle('expanded')}
-  })}
+  });
 }
 // _calcComplianceScore, _aggregateTopResources provided by compliance-view module via window bridge
 function _renderExecSummary(view){
@@ -15987,6 +16046,7 @@ function _switchUdashTab(tabId){
 }
 
 function _renderUdashTabs(){
+  _stopCardBatches();
   var c=document.getElementById('udashTabs');
   c.textContent='';
   _UDASH_TABS.forEach(function(t){
@@ -16046,6 +16106,7 @@ function _refreshCurrentTab(){
 }
 
 function closeUnifiedDash(){
+  _stopCardBatches();
   document.getElementById('udash').classList.remove('open');
   document.getElementById('fwFullPanel').classList.remove('open');
   _udashTab=null;
@@ -16069,11 +16130,11 @@ function _budrScopeIdentity(row){
   if(ids.size===1)scope[0]=Array.from(ids)[0];
   return scope;
 }
-function _budrFindingMatchesAssessment(f,a){
+function _budrFindingMatchesAssessment(f,a,assessments=_budrAssessments){
   if(f.resource!==a.id)return false;
   var declared=_budrScopeIdentity(f);
   var exact=typeof f.overrideKey==='string';
-  var candidates=_budrAssessments.filter(function(row){
+  var candidates=assessments.filter(function(row){
     if(row.id!==f.resource)return false;
     var scope=_budrScopeIdentity(row);
     if(exact)return JSON.stringify(scope)===JSON.stringify(declared);
@@ -16085,6 +16146,21 @@ function _budrFindingMatchesAssessment(f,a){
   // remaining metadata identifies one resource, never every same-name card.
   var keys=new Set(candidates.map(function(row){return JSON.stringify(_budrScopeIdentity(row))}));
   return keys.size===1&&keys.has(JSON.stringify(_budrScopeIdentity(a)));
+}
+function _budrCardFindings(){
+  const resources=new Map();
+  for(const row of _budrAssessments){
+    if(!resources.has(row.id))resources.set(row.id,{rows:[],findings:[]});
+    resources.get(row.id).rows.push(row);
+  }
+  for(const finding of _budrFindings){
+    const group=resources.get(finding.resource);
+    if(group)group.findings.push(finding);
+  }
+  return row=>{
+    const group=resources.get(row.id);
+    return group.findings.filter(f=>_budrFindingMatchesAssessment(f,row,group.rows));
+  };
 }
 function _budrExportData(){
   var assessments=_udashFilterByAccount(_budrAssessments);
@@ -16109,6 +16185,37 @@ function openBUDRDash(){
   _budrDashState={tierFilter:'all',search:'',sort:'tier'};
   openUnifiedDash('budr');
 }
+function _onBUDRResourceClick(event) {
+  const card = event.target.closest('.budr-res');
+  if (!card) return;
+  const form = card.querySelector('.budr-override-form');
+  const button = event.target.closest('button');
+  if (button?.matches('.budr-cfg-btn')) {
+    form.style.display = form.style.display === 'none' ? '' : 'none';
+    card.classList.add('expanded');
+  } else if (button?.matches('.budr-ov-save')) {
+    _saveBUDRCard(form);
+  } else if (button?.matches('.budr-ov-reset')) {
+    resetBUDROverride(form.dataset.overrideKey);
+    _renderBUDRDash();
+    _showToast('Override removed for ' + form.dataset.rid);
+  } else if (event.target.closest('.budr-res-hdr')) {
+    card.classList.toggle('expanded');
+  }
+}
+
+function _saveBUDRCard(form) {
+  const key = form.dataset.overrideKey;
+  if (!_budrAssessments.some(a => (a.overrideKey || resourceOverrideKey(a,a.type,a.id)) === key)) return;
+  const strategy = form.querySelector('.budr-ov-strategy').value;
+  const rto = form.querySelector('.budr-ov-rto').value.trim();
+  const rpo = form.querySelector('.budr-ov-rpo').value.trim();
+  _budrOverrides[key] = { strategy, rto: rto || undefined, rpo: rpo || undefined };
+  _reapplyBUDROverrides();
+  _renderBUDRDash();
+  _showToast('Override saved for ' + form.dataset.rid);
+}
+
 function _renderBUDRDash(){
   var tb=document.getElementById('udashToolbar');
   var body=document.getElementById('udashBody');
@@ -16139,7 +16246,7 @@ function _renderBUDRDash(){
   document.getElementById('budrSearch').addEventListener('input',function(){st.search=this.value;_renderBUDRDash()});
   document.getElementById('budrSort').addEventListener('change',function(){st.sort=this.value;_renderBUDRDash()});
   // Filter assessments (account filter first)
-  var items=_udashFilterByAccount(_budrAssessments).slice();
+  var items=_budrFiltered.slice();
   if(st.tierFilter!=='all')items=items.filter(function(a){return a.profile&&a.profile.tier===st.tierFilter});
   if(st.search){var q=st.search.toLowerCase();items=items.filter(function(a){return(a.name||'').toLowerCase().includes(q)||(a.id||'').toLowerCase().includes(q)||(a.type||'').toLowerCase().includes(q)})}
   if(st.sort==='name')items.sort(function(a,b){return(a.name||a.id||'').localeCompare(b.name||b.id||'')});
@@ -16172,6 +16279,8 @@ function _renderBUDRDash(){
   h+=_rptBUDRStrategyLegend();
   // Group by tier
   var groups={protected:[],partial:[],at_risk:[]};
+  const findingsFor=_budrCardFindings();
+  const pending=[];
   items.forEach(function(a){if(a.profile)groups[a.profile.tier].push(a)});
   // Render sections
   ['at_risk','partial','protected'].forEach(function(tier){
@@ -16185,9 +16294,10 @@ function _renderBUDRDash(){
     h+='<span class="bs-count">'+grp.length+' resource'+(grp.length!==1?'s':'')+'</span>';
     h+='</div>';
     h+='<div class="budr-section-body"'+(collapsed?' style="display:none"':'')+'>';
-    grp.forEach(function(a,i){
+    h+=_cardBatches(grp,tier==='at_risk'?320:50,pending,function(a,i){
+      var h='';
       var overrideKey=a.overrideKey||resourceOverrideKey(a,a.type,a.id);
-      var findings=_budrFindings.filter(function(f){return _budrFindingMatchesAssessment(f,a)});
+      var findings=findingsFor(a);
       var expanded=tier==='at_risk';
       h+='<div class="budr-res'+(expanded?' expanded':'')+'" data-idx="'+tier+'-'+i+'">';
       h+='<div class="budr-res-hdr">';
@@ -16277,6 +16387,7 @@ function _renderBUDRDash(){
         h+='</div>';
       }
       h+='</div></div>';
+      return h;
     });
     h+='</div></div>';
   });
@@ -16291,54 +16402,9 @@ function _renderBUDRDash(){
       else{hdr.classList.add('collapsed');bd.style.display='none'}
     });
   });
-  // Event: resource card expand
-  body.querySelectorAll('.budr-res-hdr').forEach(function(hdr){
-    hdr.addEventListener('click',function(e){
-      if(e.target.closest('.budr-cfg-btn'))return; // don't toggle when clicking gear
-      hdr.closest('.budr-res').classList.toggle('expanded');
-    });
-  });
-  // Event: gear button toggles override form
-  body.querySelectorAll('.budr-cfg-btn').forEach(function(btn){
-    btn.addEventListener('click',function(e){
-      e.stopPropagation();
-      var card=btn.closest('.budr-res');
-      var form=card?card.querySelector('.budr-override-form'):null;
-      if(form)form.style.display=form.style.display==='none'?'':'none';
-      // Expand card if not already
-      if(card&&!card.classList.contains('expanded'))card.classList.add('expanded');
-    });
-  });
-  // Event: save override
-  body.querySelectorAll('.budr-ov-save').forEach(function(btn){
-    btn.addEventListener('click',function(e){
-      e.stopPropagation();
-      var rid=btn.dataset.rid;
-      var form=btn.closest('.budr-override-form');
-      var key=form.dataset.overrideKey;
-      var item=_budrAssessments.find(function(a){return (a.overrideKey||resourceOverrideKey(a,a.type,a.id))===key});
-      if(!item)return;
-      var strategy=form.querySelector('.budr-ov-strategy').value;
-      var rto=form.querySelector('.budr-ov-rto').value.trim();
-      var rpo=form.querySelector('.budr-ov-rpo').value.trim();
-      _budrOverrides[key]={strategy:strategy,rto:rto||undefined,rpo:rpo||undefined};
-      // Re-run enrichment to apply override
-      _reapplyBUDROverrides();
-      _renderBUDRDash();
-      _showToast('Override saved for '+rid);
-    });
-  });
-  // Event: reset override
-  body.querySelectorAll('.budr-ov-reset').forEach(function(btn){
-    btn.addEventListener('click',function(e){
-      e.stopPropagation();
-      var rid=btn.dataset.rid;
-      var form=btn.closest('.budr-override-form');
-      resetBUDROverride(form.dataset.overrideKey);
-      _renderBUDRDash();
-      _showToast('Override removed for '+rid);
-    });
-  });
+  body.querySelectorAll('.budr-section-body').forEach(section =>
+    section.addEventListener('click', _onBUDRResourceClick));
+  _watchCardBatches(body,pending);
   // Event: summary card click = filter
   body.querySelectorAll('.budr-card').forEach(function(card){
     card.addEventListener('click',function(){

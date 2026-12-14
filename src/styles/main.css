@@ -1785,6 +1785,31 @@
   /* === UNIFIED DASHBOARD SHELL === */
   .udash{position:fixed;top:0;left:0;right:0;bottom:0;z-index:500;background:var(--bg-primary);display:none;flex-direction:column;font-family:var(--font-ui)}
   .udash.open{display:flex}
+  body:has(#udash.open) #mergeBanner { display: none !important; }
+  @media (min-width: 769px) {
+    .sidebar:not(.collapsed) ~ .main { --panel-width: 360px; }
+    .sidebar:not(.collapsed) ~ .main :is(.dock-toolbar, .stats-bar) {
+      left: calc(50% + var(--panel-width) / 2);
+    }
+    .sidebar:not(.collapsed) ~ .main .stats-bar {
+      width: 50%;
+      max-width: calc(100% - var(--panel-width) - 180px);
+    }
+    .sidebar:not(.collapsed) ~ .main .dock-toolbar {
+      width: max-content;
+      max-width: calc(100% - var(--panel-width) - 16px);
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .udash .udash-hdr { padding-left: 34px; }
+    .zoom-controls { bottom: 86px; }
+  }
+  @media (min-width: 769px) and (max-width: 1024px) {
+    .sidebar:not(.collapsed) ~ .main { --panel-width: 300px; }
+  }
+  @media (min-width: 769px) and (max-width: 1380px) {
+    .sidebar:not(.collapsed) ~ .main .dock-btn { padding-inline: 5px; }
+  }
   /* Shift the report dashboard off the open left sidebar instead of covering it */
   .sidebar:not(.collapsed)~.main .udash.open{left:360px;transition:left .15s ease}
   @media (max-width:1024px){.sidebar:not(.collapsed)~.main .udash.open{left:300px}}
@@ -1799,6 +1824,20 @@
   .udash-tab{padding:10px 14px;font-size:11px;font-family:var(--font-ui);cursor:pointer;border:none;background:transparent;color:var(--text-muted);border-bottom:2px solid transparent;transition:all .15s;white-space:nowrap;display:flex;align-items:center;gap:5px}
   .udash-tab:hover{color:var(--text-secondary);background:var(--hover-bg-subtle)}
   .udash-tab.active{color:var(--tab-color,var(--accent-cyan));border-bottom-color:var(--tab-color,var(--accent-cyan));font-weight:600}
+  .udash-hdr .udash-tab, .udash-hdr .udash-acct-btn { color: var(--text-secondary); }
+  .udash-hdr .udash-tab.active, .udash-hdr .udash-acct-btn.active { color: var(--text-primary); }
+  @media (min-width: 769px) and (max-width: 1600px) {
+    .udash-hdr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      height: auto;
+      min-height: 42px;
+    }
+    .udash-tabs { flex-wrap: wrap; }
+    .udash-tabs .udash-tab { padding-inline: 8px; }
+    .udash-acct-bar { grid-column: 1 / -1; grid-row: 2; min-height: 30px; overflow-x: auto; }
+  }
+  [data-theme="light"] .dock-toolbar { background: var(--bg-secondary); }
   .udash-toolbar{flex-shrink:0;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-secondary);min-height:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-family:var(--font-ui);font-size:10px}
   .udash-toolbar:empty{display:none}
   .udash-toolbar label{color:var(--text-muted);font-size:9px;text-transform:uppercase;letter-spacing:.5px}

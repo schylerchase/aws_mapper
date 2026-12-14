@@ -1,0 +1,64 @@
+name: Mapper UI
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * *'
+
+permissions:
+  contents: read
+
+env:
+  PLAYWRIGHT_HTML_OPEN: never
+
+jobs:
+  visual:
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run bundle:prod
+      - run: npx playwright install chromium
+      - run: npx playwright test tests/dashboard-ui.spec.js tests/visual.spec.js --reporter=html --update-snapshots=none
+        env:
+          MAPPER_VISUAL: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-ui
+          path: playwright-report/
+          retention-days: 7
+
+  browsers:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run bundle:prod
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npx playwright test tests/dashboard-ui.spec.js --browser=${{ matrix.browser }} --workers=2 --fully-parallel --reporter=html
+        env:
+          MAPPER_UI_MATRIX: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.browser }}
+          path: playwright-report/
+          retention-days: 7
