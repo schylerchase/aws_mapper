@@ -3,6 +3,7 @@
 // Functions produce HTML strings consumed by the report preview/export flow.
 
 import { safeParse, esc, gn, gv } from './utils.js';
+import {reportCount} from './map-counts.js';
 import { showToast } from './dom-helpers.js';
 import {POSTURE_GROUPS, getPostureRows, unpackPostureRows, validPostureSnapshots, legacyPostureSnapshots} from './security-posture.js';
 export {POSTURE_GROUPS, validPostureSnapshots, legacyPostureSnapshots};
@@ -747,6 +748,7 @@ export function _rptAccountOptions() {
 export function _rptAccountLabel(accountId) {
   if (!accountId) return '';
   const ctx = _rptVisibleContexts().find(function(c) { return c.accountId === accountId; });
+  if (ctx?.accountLabel === ctx?.region && ctx?.region) return accountId;
   if (ctx && ctx.accountLabel && ctx.accountLabel !== ctx.accountId) return ctx.accountLabel;
   return accountId;
 }
@@ -839,7 +841,8 @@ export function _rptExecSummary(ctx, opts) {
   let h = '<section class="rpt-section" id="s-exec-summary"><h2>Executive Summary</h2>';
   h += '<div class="stat-grid">';
   counts.forEach(function(item) {
-    const v = _rptFilterByAccount(c[item.key] || [], _rptGetAccountFilter()).length;
+    const account = _rptGetAccountFilter();
+    const v = reportCount(c,item.key,_rptFilterByAccount(c[item.key] || [],account),account);
     h += '<div class="stat-box"><span class="val">'+v+'</span>';
     h += '<span class="lbl">'+esc(item.label)+'</span></div>';
   });
@@ -1341,7 +1344,7 @@ export function _rptBUDRAssessmentTable(assessments, inventoryLinks) {
     h += '<td>'+(target?'<a href="#'+esc(target)+'" class="rpt-res-link">'+label+'</a>':label)+'</td>';
     h += '<td><span class="'+cls+'">'+esc(tierLabel)+'</span></td>';
     h += '<td><span class="strategy-badge strategy-'+esc(strategy)+'">'+esc(stratLabel)+'</span></td>';
-    const estM = _BUDR_EST_MINUTES[a.profileKey] || {};
+    const estM = a.compliance || _BUDR_EST_MINUTES[a.profileKey] || {};
     h += '<td title="'+(estM.rtoWhy ? esc(estM.rtoWhy) : '')+'">'+esc(rto)+'</td>';
     h += '<td title="'+(estM.rpoWhy ? esc(estM.rpoWhy) : '')+'">'+esc(rpo)+'</td>';
     h += '<td>'+esc(sigs)+'</td>';
@@ -1385,7 +1388,7 @@ export function _rptIAMReview(ctx, opts) {
     admins.forEach(function(r) {
       h += '<tr><td>'+esc(r.name)+'</td><td>'+esc(r.type)+'</td>';
       h += '<td>'+(r.created ? r.created.toISOString().split('T')[0] : '-')+'</td>';
-      h += '<td>'+(r.lastUsed ? r.lastUsed.toISOString().split('T')[0] : 'Never')+'</td>';
+      h += '<td>'+(r.lastUsed ? r.lastUsed.toISOString().split('T')[0] : 'Unknown')+'</td>';
       h += '<td>'+r.policies+'</td>';
       h += '<td>'+r.findings.length+'</td></tr>';
     });
@@ -1401,15 +1404,15 @@ export function _rptIAMReview(ctx, opts) {
     });
     h += '</tbody></table>';
   }
-  const usersWithIssues = users.filter(function(u) { return u.findings.length > 0 || u.isAdmin || !u.hasMFA && u.hasConsole; });
+  const usersWithIssues = users.filter(function(u) { return u.findings.length > 0 || u.isAdmin || u.hasMFA===false && u.hasConsole; });
   if (usersWithIssues.length) {
     h += '<h4 style="color:#f97316;margin-top:16px">Users Requiring Attention ('+usersWithIssues.length+')</h4>';
     h += '<table><thead><tr><th>User</th><th>MFA</th><th>Console</th><th>Active Keys</th><th>Admin</th><th>Findings</th></tr></thead><tbody>';
     usersWithIssues.forEach(function(u) {
       h += '<tr><td>'+esc(u.name)+'</td>';
-      h += '<td>'+(u.hasMFA ? 'Yes' : '<span style="color:#ef4444">No</span>')+'</td>';
-      h += '<td>'+(u.hasConsole ? 'Yes' : 'No')+'</td>';
-      h += '<td>'+(u.activeKeys || 0)+'</td>';
+      h += '<td>'+(u.hasMFA==null?'Unknown':u.hasMFA ? 'Yes' : '<span style="color:#ef4444">No</span>')+'</td>';
+      h += '<td>'+(u.hasConsole==null?'Unknown':u.hasConsole ? 'Yes' : 'No')+'</td>';
+      h += '<td>'+(u.activeKeys ?? 'Unknown')+'</td>';
       h += '<td>'+(u.isAdmin ? '<span style="color:#ef4444">Yes</span>' : 'No')+'</td>';
       h += '<td>'+u.findings.length+'</td></tr>';
     });

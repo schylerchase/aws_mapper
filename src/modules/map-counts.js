@@ -55,6 +55,14 @@ export function mapCollectionState(ctx,service,resource={}) {
   return !known.length?'unknown':known.length===sources.length?'complete':'partial';
 }
 
+export function reportCount(ctx, service, rows, account = 'all') {
+  const owner = account === 'all' ? '' : account;
+  const state = mapCollectionState(ctx,service,{_accountId:owner});
+  const count = rows.length;
+  if (state === 'complete') return count;
+  return count ? count+' (partial)' : 'Unknown';
+}
+
 export function getSubnetVisibility(ctx,subnet,table=ctx.subRT?.[subnet.SubnetId]) {
   if(ctx._postureSources && mapCollectionState(ctx,'rts',subnet)==='unknown')return 'Unknown';
   if(!Array.isArray(table?.Routes) || !sameResourceScope(table,subnet) || (table.VpcId && table.VpcId!==subnet.VpcId))return 'Unknown';

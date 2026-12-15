@@ -50,6 +50,37 @@ async function checkMap(page) {
     _rlCtx.subnets.map(s => s.SubnetId)])).toEqual([['vpc-a1234567'], ['subnet-a1234567']]);
 }
 
+const {BASE,loadDemo}=require('./helpers');
+
+test('packaged welcome instructions import a folder',async({page},info)=>{
+  const kit=await JSZip.loadAsync(await fs.readFile(path.join(root,'dist/aws-mapper-export-kit.zip')));
+  const body=await kit.file('AWS-Mapper.html').async('string');
+  await page.route(BASE,route=>route.fulfill({contentType:'text/html',body}));
+  await page.goto(BASE);
+  await page.click('#kitWelcomeHelp');
+  await expect(page.locator('#collectionGuide')).toBeVisible();
+  await page.click('#collectionGuide summary');
+  await expect(page.locator('#kitConfigure')).toBeVisible();
+  const picker=page.waitForEvent('filechooser');
+  await page.click('#kitImport');
+  await (await picker).setFiles(await exportFolder(info,'powershell-output'));
+  await checkMap(page);
+});
+
+test('sidebar offers instructions and the collection archive',async({page})=>{
+  await loadDemo(page);
+  if(await page.getAttribute('#sidebarToggle','aria-expanded')==='false')await page.click('#sidebarToggle');
+  await page.click('#dlExportScript');
+  await page.click('#kitMenuHelp');
+  await expect(page.locator('#collectionGuide')).toBeVisible();
+  await page.click('#kitClose');
+  await expect(page.locator('#collectionGuide')).toBeHidden();
+  await page.click('#dlExportScript');
+  const pending=page.waitForEvent('download');
+  await page.click('#exportScriptMenu .kit-download');
+  expect((await pending).suggestedFilename()).toBe('aws-mapper-export-kit.zip');
+});
+
 test('download includes both collectors and a guided offline viewer', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
   await page.setViewportSize({ width: 1180, height: 820 });

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, it } from 'node:test';
+import {buildVpcIndex,inventorySize,zoneInventory} from '../../src/modules/inventory-accuracy.js';
+import {reportCount} from '../../src/modules/map-counts.js';
 
 const A='111111111111',B='222222222222';
 const account=(id)=>({_accountId:id,_region:id===A?'us-east-1':'us-west-2'});
@@ -9,6 +11,7 @@ function context(){
   const rows=(factory)=>[A,B].map(id=>({...account(id),...factory(id)}));
   return {
     _regions:new Set(['us-east-1','us-west-2']),
+    rdsInstances:[],lambdaFns:[],
     vpcs:rows(id=>({VpcId:'vpc-'+id,CidrBlock:'10.0.0.0/16'})),
     instances:rows(id=>({InstanceId:'i-'+id})),
     peerings:rows(id=>({VpcPeeringConnectionId:'pcx-'+id})),
@@ -23,7 +26,7 @@ function context(){
   };
 }
 function sandbox(selected){
-  const env={console,Date,Blob,ArrayBuffer,Set,setTimeout,atob,btoa,
+  const env={buildVpcIndex,inventorySize,zoneInventory,reportCount,console,Date,Blob,ArrayBuffer,Set,setTimeout,atob,btoa,
     document:{getElementById:id=>id==='rptAccountFilter'?{value:selected}:null},
     _rlCtx:context(),_loadedContexts:[{accountId:A},{accountId:B}],
     _complianceFindings:[],_budrAssessments:[],_iamReviewData:[],_inventoryData:[],

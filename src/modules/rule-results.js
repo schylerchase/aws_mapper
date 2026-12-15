@@ -1,7 +1,7 @@
 import { assessNetworkRules } from './network-rule-assessments.js';
 import { assessIdentityGovernanceRules } from './identity-governance-rule-results.js';
 import { assessRecoveryRules } from './budr-engine.js';
-import { esc } from './utils.js';
+import { esc, resourceOverrideKey } from './utils.js';
 
 export const ruleResultHeaders = ['Framework','Rule','Result','Account','Region','Resource'];
 const keys = ['framework','control','status','_accountId','_region','resource'];
@@ -12,13 +12,16 @@ export function validRuleResults(rows) {
     row.control && row.framework && statuses.includes(row.status));
 }
 
-export function collectRuleResults(ctx, findings) {
+export function collectRuleResults(ctx, findings, withIdentity = false) {
   const results = [assessNetworkRules,assessIdentityGovernanceRules,assessRecoveryRules]
     .flatMap(assess => assess(ctx,findings));
   const unique = new Map();
   for (const result of results) {
     const row = Object.fromEntries(keys.map(key => [key,String(result[key] ?? '')]));
-    unique.set(JSON.stringify(ruleResultCells(row)),row);
+    const identity = result.inventoryKey || (row.control === 'CIS-2.7' && row.resource ?
+      resourceOverrideKey(row,'VPC',row.resource) : '');
+    if (withIdentity && identity) row.inventoryKey = identity;
+    unique.set(JSON.stringify([...ruleResultCells(row),identity]),row);
   }
   return [...unique.values()].sort((a,b) => a.framework.localeCompare(b.framework) ||
     a.control.localeCompare(b.control,undefined,{numeric:true}) || a.resource.localeCompare(b.resource));

@@ -24,6 +24,59 @@ async function loadAccounts(page, data = project()) {
   await expect(page.locator('#landingDash')).toBeHidden();
 }
 
+const fs=require('node:fs'),vm=require('node:vm');
+const x=vm.runInNewContext(fs.readFileSync('libs/xlsx.bundle.min.js','utf8')+'\nXLSX');
+async function get(page,id){
+  const file=page.waitForEvent('download');
+  await page.click('#'+id);
+  return fs.readFileSync(await (await file).path());
+}
+function overlappingProject(){
+  const data=project();
+  for(const [n,a] of data.accounts.entries()){
+    const t=a.textareas,v=t.in_vpcs.Vpcs[0].VpcId,s='subnet-12345678';
+    t.in_subnets.Subnets[0].SubnetId=s;
+    t.in_rds.DBInstances[0].DBSubnetGroup.Subnets[0].SubnetIdentifier=s;
+    if(n)t.in_rds.DBInstances[0].ReadReplicaSourceDBInstanceIdentifier='primary';
+    t.in_ecs={services:[{serviceName:'svc-'+n,status:'ACTIVE',desiredCount:2,runningCount:2,
+      networkConfiguration:{awsvpcConfiguration:{subnets:[s]}}}]};
+    const id='i-12345678',vol='vol-1234567'+n;
+    t.in_ec2={Reservations:[{OwnerId:a.id,Instances:[{InstanceId:id,VpcId:v,SubnetId:s,
+      State:{Name:'running'},Tags:[{Key:'aws:autoscaling:groupName',Value:'group'}],
+      BlockDeviceMappings:[{Ebs:{VolumeId:vol}}]}]}]};
+    t.in_vols={Volumes:[{VolumeId:vol,State:'in-use',Attachments:[{InstanceId:id}]}]};
+    t.in_snaps={Snapshots:[{SnapshotId:'snap-1234567'+n,VolumeId:vol,State:'completed',
+      StartTime:new Date(Date.now()-30*86400000).toISOString()}]};
+  }
+  return data;
+}
+
+test('recovery, inventory and Excel preserve account ownership and stale backup evidence',async({page})=>{
+  await loadAccounts(page,overlappingProject());
+  await openDashTab(page,'inventory');
+  const rows=JSON.parse(await get(page,'invExportJSON'));
+  await openDashTab(page,'budr');
+  const b=JSON.parse(await get(page,'budrExportJSON'));
+  await openDashTab(page,'reports');
+  const wb=x.read(await get(page,'rptExportXLSX'),{type:'buffer'});
+  const sheet=name=>x.utils.sheet_to_json(wb.Sheets[name],{header:1});
+  for(const [i,account] of ['Account A','Account B'].entries()){
+    const expected='vpc-'+(i?'B':'A');
+    for(const id of ['svc-'+i,'vol-1234567'+i]){
+      expect(rows.find(r=>r.account===account&&r.id===id)?.vpcId).toBe(expected);
+      expect(sheet('Inventory').find(r=>r[0]===account&&r[4]===id)?.[2]).toBe(expected);
+    }
+  }
+  expect(sheet('Rule Results').filter(r=>r[1]==='BUDR-BAK-1')).toHaveLength(2);
+  const instances=b.assessments.filter(a=>a.type==='EC2');
+  expect(instances).toHaveLength(2);
+  for(const a of instances){
+    expect(a.profile.tier).toBe('at_risk');
+    expect(a.signals.Encrypted).toBeNull();
+    expect(a.compliance.issues.some(i=>i.field==='RPO')).toBe(true);
+  }
+});
+
 test('classification edits the selected scoped row and retains its tier on engine rerun', async ({ page }) => {
   await loadAccounts(page);
   const before = await page.evaluate(() => {

@@ -51,6 +51,9 @@
   padding-block-start:clamp(14px,1.1cqw,22px);
   margin-block-end:clamp(14px,1cqw,18px)
 }
+#udash[data-view="budr"] .budr-summary:has(.unknown){
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))
+}
 #udash[data-view="budr"] .budr-card{
   padding:clamp(12px,1cqw,18px) clamp(12px,1.25cqw,22px);row-gap:5px
 }

@@ -1,5 +1,6 @@
-import { sameResourceScope } from './posture-evidence.js';
+import { buildVpcIndex } from './inventory-accuracy.js';
 import { recoveryInventory } from './recovery-rules.js';
+import { recoveryEstimate } from './recovery-estimates.js';
 // Backup, Uptime & Disaster Recovery (BUDR) assessment engine
 // Evaluates backup coverage, HA configuration, and DR readiness
 // Extracted from index.html for modularization
@@ -30,6 +31,8 @@ const _BUDR_RTO_RPO={
   rds_no_backup:{rto:'~8 hr',rpo:'total loss',tier:'at_risk',strategy:'cold'},
   rds_aurora:{rto:'<30 sec',rpo:'~5 min (PITR)',tier:'protected',strategy:'hot'},
   ec2_asg:{rto:'~3 min',rpo:'0 (stateless)',tier:'protected',strategy:'warm'},
+  ec2_asg_uncovered:{rto:'~3 min',rpo:'No complete EBS backup',tier:'at_risk',strategy:'warm'},
+  ecs_down:{rto:'Unknown',rpo:'Unknown',tier:'at_risk',strategy:'unknown'},
   ec2_ami_snap:{rto:'~15 min',rpo:'~7 days',tier:'partial',strategy:'pilot'},
   ec2_standalone:{rto:'~8 hr',rpo:'total loss',tier:'at_risk',strategy:'cold'},
   ecs_multi:{rto:'~1 min',rpo:'0 (stateless)',tier:'protected',strategy:'hot'},
@@ -58,6 +61,7 @@ const _BUDR_EST_MINUTES={
   rds_no_backup:{rto:480,rpo:Infinity,rtoWhy:'No backups - requires manual rebuild from application layer or external source',rpoWhy:'No backup mechanism configured - all data since creation is unrecoverable'},
   rds_aurora:{rto:0.5,rpo:5,rtoWhy:'Aurora automatic failover promotes read replica in <30 sec; DNS TTL is 5 sec',rpoWhy:'Aurora replicates 6 copies across 3 AZs - RPO limited to last committed transaction (~seconds)'},
   ec2_asg:{rto:3,rpo:0,rtoWhy:'ASG detects failure via health check (1-2 min) and launches replacement from AMI (~1-2 min)',rpoWhy:'Stateless compute - no persistent data on instance; state lives in external stores'},
+  ec2_asg_uncovered:{rto:3,rpo:Infinity,rtoWhy:'Auto Scaling can replace compute',rpoWhy:'No completed snapshot for at least one attached volume'},
   ec2_ami_snap:{rto:15,rpo:10080,rtoWhy:'Manual AMI launch + EBS restore from snapshot (~10-15 min depending on volume size)',rpoWhy:'Snapshot frequency is typically weekly - worst case RPO is 7 days since last snapshot'},
   ec2_standalone:{rto:480,rpo:Infinity,rtoWhy:'No AMI/snapshot - requires full OS install, config, and application deployment from scratch',rpoWhy:'No backup mechanism - local EBS data is unrecoverable if instance or volume is lost'},
   ecs_multi:{rto:1,rpo:0,rtoWhy:'ECS service scheduler replaces failed tasks in ~30-60 sec from container image',rpoWhy:'Stateless containers - no persistent data; state lives in external stores (RDS, S3, etc.)'},
@@ -66,7 +70,7 @@ const _BUDR_EST_MINUTES={
   ecache_multi:{rto:2,rpo:0.1,rtoWhy:'Multi-AZ auto-failover promotes replica in 1-2 min; DNS endpoint updates automatically',rpoWhy:'Async replication lag is typically <100ms - data loss limited to replication lag'},
   ecache_single:{rto:15,rpo:10080,rtoWhy:'Restore from snapshot requires new cluster provisioning + data load (~10-15 min)',rpoWhy:'Snapshot frequency is typically daily/weekly - worst case RPO equals snapshot interval'},
   ecache_no_snap:{rto:15,rpo:Infinity,rtoWhy:'New cluster provisioning takes ~10-15 min but cache starts cold (empty)',rpoWhy:'No snapshots - entire cache contents are lost; must be rebuilt from source of truth'},
-  redshift_snap:{rto:30,rpo:1440,rtoWhy:'Restore from snapshot creates new cluster (~20-30 min depending on data size)',rpoWhy:'Automated snapshots run every 8 hours by default - worst case RPO is snapshot interval'},
+  redshift_snap:{rto:30,rpo:480,rtoWhy:'Restore from snapshot creates new cluster (~20-30 min depending on data size)',rpoWhy:'Automated snapshots run every 8 hours by default - worst case RPO is snapshot interval'},
   redshift_multi:{rto:15,rpo:5,rtoWhy:'Multi-node cluster redistributes work to surviving nodes (~10-15 min recovery)',rpoWhy:'Synchronous replication across nodes - RPO limited to in-flight queries (~minutes)'},
   redshift_none:{rto:480,rpo:Infinity,rtoWhy:'No snapshots - requires full data reload from S3/source systems (hours to days)',rpoWhy:'No backup mechanism - all warehouse data is unrecoverable'},
   alb_multi_az:{rto:0,rpo:0,rtoWhy:'Fully managed multi-AZ - AWS handles node replacement transparently',rpoWhy:'Stateless load balancer - no data to lose; config stored in AWS control plane'},
@@ -86,18 +90,25 @@ const _TIER_TARGETS={
   low:{rto:1440,rpo:10080,rtoLabel:'24 hours',rpoLabel:'Weekly'}
 };
 // Compare estimated restore capability vs tier target - returns compliance status
-function _budrTierCompliance(profileKey,classTier){
+function _budrTierCompliance(profileKey,classTier,est=_BUDR_EST_MINUTES[profileKey]){
   if(!profileKey||!classTier)return{status:'unknown',issues:[]};
-  const est=_BUDR_EST_MINUTES[profileKey];const target=_TIER_TARGETS[classTier];
+  const target=_TIER_TARGETS[classTier];
   if(!est||!target)return{status:'unknown',issues:[]};
   const issues=[];
   if(est.rpo===Infinity)issues.push({field:'RPO',severity:'critical',msg:'No backup - RPO unrecoverable (target: '+target.rpoLabel+')'});
   else if(est.rpo>target.rpo)issues.push({field:'RPO',severity:'warning',msg:'Est. RPO ~'+_fmtMin(est.rpo)+' exceeds '+classTier+' target of '+target.rpoLabel});
   if(est.rto>target.rto)issues.push({field:'RTO',severity:'warning',msg:'Est. RTO ~'+_fmtMin(est.rto)+' exceeds '+classTier+' target of '+target.rtoLabel});
-  const status=issues.some(function(i){return i.severity==='critical'})?'fail':issues.length?'warn':'pass';
+  const status=issues.some(function(i){return i.severity==='critical'})?'fail':issues.length?'warn':est.rto==null||est.rpo==null?'unknown':'pass';
   return{status:status,issues:issues,estRto:est.rto,estRpo:est.rpo,targetRto:target.rto,targetRpo:target.rpo,rtoWhy:est.rtoWhy||'',rpoWhy:est.rpoWhy||''};
 }
-function _fmtMin(m){if(m===0)return '0';if(m===Infinity)return '∞';if(m<60)return Math.round(m)+' min';if(m<1440)return Math.round(m/60*10)/10+' hr';return Math.round(m/1440*10)/10+' days'}
+function _fmtMin(m){
+  if(m===0)return '0';
+  if(m===Infinity)return '∞';
+  if (m > 0 && m < 1) return Math.round(m * 60)+' sec';
+  if(m<60)return Math.round(m)+' min';
+  if(m<1440)return Math.round(m/60*10)/10+' hr';
+  return Math.round(m/1440*10)/10+' days';
+}
 
 // --- Module state ---
 // Exported as both underscore (backward compat with inline code) and clean names.
@@ -112,23 +123,17 @@ function setBudrOverrides(v) { budrOverrides = v; }
 let budrRuleResults = [];
 let assessedContext;
 
-function getRecoveryScope(ctx,raw,type,id,onlyOwner) {
+function getRecoveryScope(lookup,raw,type,id,onlyOwner) {
   const overrideKey = resourceOverrideKey(raw,type,id);
   const [account,region] = JSON.parse(overrideKey);
-  const subnetId = raw.SubnetId || raw.networkConfiguration?.awsvpcConfiguration?.subnets?.[0];
-  let vpcId = raw.VpcId || raw.DBSubnetGroup?.VpcId || raw.VpcConfig?.VpcId || '';
-  if (!vpcId && subnetId) {
-    const matches = (ctx.subnets || []).filter(s => s.SubnetId === subnetId && sameResourceScope(raw,s));
-    const vpcs = [...new Set(matches.map(s => s.VpcId).filter(Boolean))];
-    if (vpcs.length === 1) vpcId = vpcs[0];
-  }
+  const vpcId=type==='EBS'?lookup.volume(raw):lookup.resolve(raw);
   return { overrideKey, account: account || onlyOwner, region, vpcId };
 }
 
 function recordRecoveryRule(rule,resource,resourceName,scope,findings) {
   const row = {...rule, framework:'BUDR', resource, resourceName,
     resourceType:scope.type,_accountId:scope.account, _region:scope.region, _vpcId:scope.vpcId || ''};
-  budrRuleResults.push(row);
+  budrRuleResults.push({...row,inventoryKey:scope.overrideKey});
   if (rule.status === 'FAIL') findings.push(row);
 }
 
@@ -152,19 +157,20 @@ function recordInventoryCoverage(ctx,findings) {
 }
 
 function runBUDRChecks(ctx) {
+  const lookup=buildVpcIndex(ctx);
   const findings = [], assessments = [];
   const owners = new Set((ctx.vpcs || []).map(v => v._accountId || v.OwnerId).filter(id => id && id !== 'default'));
   const onlyOwner = owners.size === 1 ? [...owners][0] : '';
   budrRuleResults = [];
   for (const [service,type,getId,evaluate] of recoveryInventory) {
     for (const raw of ctx[service] || []) {
-      if (!raw || !getId(raw) || (type === 'RDS' && raw.ReadReplicaSourceDBInstanceIdentifier)) continue;
-      const id = getId(raw), scope = getRecoveryScope(ctx,raw,type,id,onlyOwner);
+      if (!raw || !getId(raw)) continue;
+      const id = getId(raw), scope = getRecoveryScope(lookup,raw,type,id,onlyOwner);
       scope.type=type;
       const name = (raw.Tags || raw.tags || []).find(t => t.Key === 'Name')?.Value || id;
       const {profile,signals,rules} = evaluate(raw,ctx);
       for (const rule of rules) recordRecoveryRule(rule,id,name,scope,findings);
-      if (profile) assessments.push({type,id,name,...scope,profile:_BUDR_RTO_RPO[profile],signals});
+      if (profile) assessments.push({type,id,name,...scope,profileKey:profile,profile:_BUDR_RTO_RPO[profile],signals});
     }
   }
   budrFindings = findings;
@@ -194,14 +200,21 @@ function _enrichBudrWithClassification(ctx,findings){
     const cls=classMap.get(a.overrideKey||resourceOverrideKey(a,a.type,a.id));
     a.classTier=cls?cls.tier:'low';
     a.classVpcName=cls?cls.vpcName:'';
-    // Find which profile key this assessment uses
-    let profileKey=null;
-    for(let k in _BUDR_RTO_RPO){if(_BUDR_RTO_RPO[k]===a.profile){profileKey=k;break}}
-    a.profileKey=profileKey;
-    a.compliance=_budrTierCompliance(profileKey,a.classTier);
+    const override=_budrOverrideFor(a);
+    const estimate=recoveryEstimate(a,_BUDR_EST_MINUTES[a.profileKey],override,_fmtMin);
+    if(override){
+      a.overridden=true;
+      const strategies={critical:'hot',high:'warm',medium:'pilot',low:'cold'};
+      const tiers={hot:'protected',warm:'protected',pilot:'partial',cold:'at_risk'};
+      if(override.strategy){
+        a.profile.strategy=strategies[override.strategy]||override.strategy;
+        a.profile.tier=tiers[a.profile.strategy]||a.profile.tier;
+      }
+    }
+    a.compliance=_budrTierCompliance(a.profileKey,a.classTier,estimate);
     for (const field of ['RTO','RPO']) {
       const issue = a.compliance.issues.find(i => i.field === field);
-      const unknown = a.compliance.status === 'unknown';
+      const unknown = estimate[field.toLowerCase()] == null || !_TIER_TARGETS[a.classTier];
       const na = field === 'RPO' && a.profile.rpo === 'N/A';
       const status = na ? 'N/A' : unknown ? 'UNKNOWN' : issue ? 'FAIL' : 'PASS';
       const message = issue ? issue.msg+' ['+a.classTier+' tier]' : unknown ? 'Recovery time or target could not be assessed.' : '';
@@ -209,22 +222,6 @@ function _enrichBudrWithClassification(ctx,findings){
         'Improve HA/DR strategy to meet '+a.classTier+' RTO target';
       recordRecoveryRule({control:'BUDR-TIER-'+field,status,message,remediation,
         severity:issue?.severity === 'critical' ? 'CRITICAL' : 'HIGH'},a.id,a.name,a,findings);
-    }
-    // Apply manual override if present
-    const ov=_budrOverrideFor(a);
-    if(ov){
-      a.overridden=true;
-      a.autoProfile={strategy:a.profile.strategy,rto:a.profile.rto,rpo:a.profile.rpo,tier:a.profile.tier};
-      a.profile=Object.assign({},a.profile);
-      if(ov.strategy){
-        a.profile=Object.assign({},a.profile);
-        const sm={critical:'hot',high:'warm',medium:'pilot',low:'cold'};
-        const tm={critical:'protected',high:'protected',medium:'partial',low:'at_risk'};
-        a.profile.strategy=sm[ov.strategy]||ov.strategy;
-        a.profile.tier=tm[ov.strategy]||a.profile.tier;
-      }
-      if(ov.rto) a.profile.rto=ov.rto;
-      if(ov.rpo) a.profile.rpo=ov.rpo;
     }
   });
 }
@@ -243,31 +240,7 @@ export function resetBUDROverride(overrideKey) {
   _reapplyBUDROverrides();
 }
 function _reapplyBUDROverrides(){
-  budrAssessments.forEach(function(a){
-    // Restore auto values first
-    if(a.autoProfile){
-      a.profile=Object.assign({},a.profile);
-      a.profile.strategy=a.autoProfile.strategy;
-      a.profile.rto=a.autoProfile.rto;
-      a.profile.rpo=a.autoProfile.rpo;
-      a.profile.tier=a.autoProfile.tier;
-      a.overridden=false;
-    }
-    const ov=_budrOverrideFor(a);
-    if(ov){
-      a.overridden=true;
-      if(!a.autoProfile)a.autoProfile={strategy:a.profile.strategy,rto:a.profile.rto,rpo:a.profile.rpo,tier:a.profile.tier};
-      a.profile=Object.assign({},a.profile);
-      if(ov.strategy){
-        const sm={critical:'hot',high:'warm',medium:'pilot',low:'cold'};
-        const tm={critical:'protected',high:'protected',medium:'partial',low:'at_risk'};
-        a.profile.strategy=sm[ov.strategy]||ov.strategy;
-        a.profile.tier=tm[ov.strategy]||a.profile.tier;
-      }
-      if(ov.rto)a.profile.rto=ov.rto;
-      if(ov.rpo)a.profile.rpo=ov.rpo;
-    }
-  });
+  if(assessedContext)runBUDRChecks(assessedContext);
 }
 function _getBUDRTierCounts(){
   const counts={protected:0,partial:0,at_risk:0};

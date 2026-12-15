@@ -21,12 +21,15 @@ function rds(db) {
   if (backup === false) profile = 'rds_no_backup';
   if (backup && multi !== null) profile = multi ? 'rds_multi_az' : 'rds_single_backup';
   if (backup && db.Engine?.startsWith('aurora')) profile = 'rds_aurora';
-  const appliesDR = nonMicro === false || backup === false ? false : nonMicro === true && backup === true ? true : null;
-  return { profile, signals: { MultiAZ: multi, Backup: backup, Encrypted: knownBool(db.StorageEncrypted),
-    DeletionProtection: deleted, ReadReplicas: db.ReadReplicaDBInstanceIdentifiers?.length, PITR: !!db.LatestRestorableTime },
+  const replica=Boolean(db.ReadReplicaSourceDBInstanceIdentifier);
+  if(replica && backup!==true)profile='unknown';
+  const backupEvidence=replica && backup===false?null:backup;
+  const appliesDR = replica || nonMicro === false || backup === false ? false : nonMicro === true && backup === true ? true : null;
+  return { profile, signals: { Replica: replica, MultiAZ: multi, Backup: backup, Encrypted: knownBool(db.StorageEncrypted),
+    DeletionProtection: deleted, ReadReplicas: db.ReadReplicaDBInstanceIdentifiers?.length, PITR: db.LatestRestorableTime ? true : backup===false ? false : null },
     rules: [
       result('HA-1',multi,'MEDIUM','RDS not Multi-AZ - single point of failure','Enable Multi-AZ for automatic failover'),
-      result('BAK-1',backup,'CRITICAL','RDS has no automated backups (retention=0)','Set BackupRetentionPeriod to at least 7 days'),
+      result('BAK-1',backupEvidence,'CRITICAL','RDS has no automated backups (retention=0)','Set BackupRetentionPeriod to at least 7 days'),
       result('DR-1',multi,'HIGH','RDS single-AZ with backups only - extended RTO on AZ failure','Enable Multi-AZ or create cross-region read replica',appliesDR),
       result('DEL-1',deleted,'MEDIUM','RDS deletion protection disabled','Enable DeletionProtection to prevent accidental deletion',nonMicro)
     ] };
@@ -54,19 +57,24 @@ function instanceCoverage(ctx, inst) {
   else if (coverage.length && coverage.every(v => v.covered === true)) covered = true;
   else if (!ids.length && !ctx._postureSources && Array.isArray(inst.BlockDeviceMappings)) covered = false;
   const time = covered && coverage.every(v => v.time != null) ? Math.min(...coverage.map(v => v.time)) : null;
-  const age = time == null ? null : Math.floor((Date.now() - time) / 864e5);
+  const elapsed = time == null ? null : Date.now() - time;
+  const age = elapsed == null ? null : Math.floor(elapsed / 864e5);
+  const fresh = elapsed == null ? null : elapsed <= 7 * 864e5;
   const attached = (ctx.volumes || []).filter(v => ids.includes(v.VolumeId) && sameResourceScope(inst,v));
-  return { covered, age, encrypted: attached.length === ids.length && ids.length > 0 ?
-    attached.every(v => v.Encrypted === true) : null };
+  const encrypted=attached.some(v=>v.Encrypted===false)?false:
+    ids.length && ids.every(id=>attached.some(v=>v.VolumeId===id && v.Encrypted===true))?true:null;
+  const minutes=elapsed==null?null:elapsed/60000;
+  return {covered,age,fresh,minutes,encrypted};
 }
 
 function ec2(inst, ctx) {
   const asg = (inst.Tags || []).some(t => t.Key === 'aws:autoscaling:groupName' && t.Value);
-  const { covered, age, encrypted } = instanceCoverage(ctx,inst);
+  const { covered, age, minutes, fresh, encrypted } = instanceCoverage(ctx,inst);
   const dr = asg || covered;
-  const profile = covered === null ? 'unknown' : asg ? 'ec2_asg' : covered ? 'ec2_ami_snap' : 'ec2_standalone';
-  return { profile, signals: { ASG: asg, Snapshots: covered, SnapAgeDays: age, Encrypted: encrypted }, rules: [
-    result('AGE-1',age === null ? null : age <= 7,'MEDIUM','Oldest volume backup coverage is '+age+' days old (>7 days)','Configure AWS Backup or DLM to take snapshots at least weekly',covered),
+  const profile = covered === null ? 'unknown' : !covered ?
+    (asg ? 'ec2_asg_uncovered' : 'ec2_standalone') : asg ? 'ec2_asg' : 'ec2_ami_snap';
+  return { profile, signals: { ASG: asg, Snapshots: covered, SnapAgeDays: age, SnapAgeMinutes: minutes, Encrypted: encrypted }, rules: [
+    result('AGE-1',fresh,'MEDIUM','At least one volume has no completed snapshot within the last 7 days','Configure AWS Backup or DLM to take snapshots at least weekly',covered),
     result('HA-2',asg,'LOW','EC2 not in Auto Scaling group - manual recovery required','Place behind ASG or create AMI + launch template for quick recovery',asg || covered),
     result('BAK-2',covered,'HIGH','EC2 lacks completed snapshots for every attached EBS volume - incomplete recovery coverage','Create regular EBS snapshots via AWS Backup or DLM; consider ASG'),
     result('DR-2',dr,'MEDIUM','EC2 has no disaster recovery strategy','Create AMI, configure ASG with multi-AZ, or use EBS snapshots')
@@ -74,29 +82,34 @@ function ec2(inst, ctx) {
 }
 
 function ecs(svc) {
-  const desired = count(svc.desiredCount), multi = atLeastTwo(desired);
-  return { profile: multi === null ? 'unknown' : multi ? 'ecs_multi' : 'ecs_single',
-    signals: { DesiredCount: desired, MultiTask: multi }, rules: [
-      result('HA-3',multi,'LOW','ECS service has desiredCount='+desired+' - no redundancy','Set desiredCount ≥ 2 across multiple AZs')
-    ] };
+  const desired = count(svc.desiredCount), running = count(svc.runningCount);
+  const applies = desired === null ? null : desired > 0;
+  const known = applies && running !== null;
+  const multi = known ? desired >= 2 && running >= 2 : null;
+  const profile = !known ? 'unknown' : !running ? 'ecs_down' : multi ? 'ecs_multi' : 'ecs_single';
+  return { profile, signals: { DesiredCount: desired, RunningCount: running, MultiTask: multi }, rules: [
+    result('HA-3',multi,'LOW','ECS service has '+running+' running and '+desired+' desired tasks - no sustained redundancy',
+      'Maintain at least two running tasks across multiple AZs',applies)
+  ] };
 }
 
 function cache(ec) {
   const engine = ec.Engine?.toLowerCase(), memcached = engine === 'memcached';
   const redis = ['redis','valkey'].includes(engine), multi = atLeastTwo(ec.NumCacheNodes);
   const backup = positive(ec.SnapshotRetentionLimit);
-  const failover = ec.AutomaticFailover == null ? null : ec.AutomaticFailover === 'enabled';
-  const ha = memcached ? false : redis ? multi : null;
+  const failover=ec.AutomaticFailover==='enabled'?true:ec.AutomaticFailover==='disabled'?false:null;
+  const standalone=multi===false && !ec.ReplicationGroupId;
+  const ha=memcached?false:redis?(failover??(standalone?false:null)):null;
   let profile = 'unknown';
   if (memcached) profile = 'ecache_no_snap';
-  else if (redis && multi) profile = 'ecache_multi';
-  else if (redis && multi === false && backup !== null) profile = backup ? 'ecache_single' : 'ecache_no_snap';
+  else if (redis && ha===true) profile = 'ecache_multi';
+  else if (redis && ha===false && backup !== null) profile = backup ? 'ecache_single' : 'ecache_no_snap';
   return { profile, signals: { MultiNode: multi, Snapshots: backup, AutoFailover: failover }, rules: [
     result('HA-4',ha,memcached ? 'HIGH' : 'MEDIUM',memcached ?
-      'Memcached nodes partition data without replication or snapshot recovery' : 'ElastiCache single node - failover requires manual intervention',
+      'Memcached nodes partition data without replication or snapshot recovery' : 'ElastiCache has no automatic failover',
       memcached ? 'Keep durable data outside the cache and plan cache rebuilding after node loss' : 'Add replicas or enable cluster mode for automatic failover'),
-    result('BAK-3',backup,'HIGH','ElastiCache single node with no snapshots - data loss risk','Enable automatic snapshots and add read replicas',
-      memcached || multi ? false : redis && multi === false ? true : null)
+    result('BAK-3',backup,'HIGH','ElastiCache with no snapshots - data loss risk','Enable automatic snapshots and add read replicas',
+      memcached ? false : redis ? true : null)
   ] };
 }
 

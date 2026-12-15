@@ -37,6 +37,8 @@ export function cardDependencyContext(ctx, placement) {
 }
 
 export function mapFindingMatchesCard(placement,finding,ctx) {
+  const declared=typeNames[finding.resourceType] || finding.resourceType;
+  if(declared && declared!=='Resource' && declared!==placement.type)return false;
   if(!sameResourceScope(placement.record,finding))return false;
   if(finding._vpcId && finding._vpcId!==placement.subnet.VpcId)return false;
   // Without an account or region, a shared short name cannot attribute a finding.

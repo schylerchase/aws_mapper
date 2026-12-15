@@ -78,6 +78,26 @@ async function guidedDesktop(page) {
   await page.screenshot({path:test.info().outputPath('desktop-start.png')});
 }
 
+test('scan help opens the documented setup destinations',async({page,context})=>{
+  await guidedDesktop(page);
+  await context.route('https://**/*',route=>route.fulfill({contentType:'text/html',body:'Setup'}));
+  await page.click('#landingScan');
+  for(const summary of await page.locator('#scanModal summary').all())await summary.click();
+  await expect(page.locator('#scanModal details[open]')).toHaveCount(2);
+  const destinations=[
+    'https://docs.aws.amazon.com/IAM/latest/UserGuide/access-key-self-managed.html',
+    'https://awscli.amazonaws.com/AWSCLIV2-User.msi',
+    'https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows'
+  ];
+  for(const url of destinations){
+    const popup=page.waitForEvent('popup');
+    await page.locator('#scanModal a[href="'+url+'"]').click();
+    const help=await popup;
+    await expect(help).toHaveURL(url);
+    await help.close();
+  }
+});
+
 test('desktop Design is accessible from an empty workspace',async({page})=>{
   await guidedDesktop(page);
   await page.locator('#landingDash').getByRole('button',{name:'Design',exact:true}).click();

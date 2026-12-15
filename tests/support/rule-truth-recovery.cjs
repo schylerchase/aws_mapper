@@ -12,7 +12,7 @@ const inst = (id,volume,asg=false) => ({ InstanceId:id, VpcId:vpc, SubnetId:subn
 const vol = (VolumeId,State='in-use') => ({VolumeId,State,Encrypted:true,Attachments:[]});
 const snap = (VolumeId,age,State='completed') => ({ VolumeId, State, SnapshotId:'snap-'+VolumeId,
   ...(age == null ? {} : {StartTime:new Date(Date.now()-age*864e5).toISOString()}) });
-const ecs = (serviceName,desiredCount) => ({ serviceName, desiredCount,
+const ecs = (serviceName,desiredCount) => ({ serviceName, desiredCount, runningCount:desiredCount,
   networkConfiguration:{awsvpcConfiguration:{subnets:[subnet]}} });
 const cache = (CacheClusterId,props) => ({ CacheClusterId, VpcId:vpc, ...props });
 const rs = (ClusterIdentifier,props) => ({ ClusterIdentifier, VpcId:vpc, ...props });
@@ -35,7 +35,7 @@ const inputs = {
   in_snaps:{Snapshots:[snap('vol-fresh',1),snap('vol-old',10),snap('vol-error',0,'error'),snap('vol-undated',null)]},
   in_ecs:{services:[ecs('svc-healthy',2),ecs('svc-single',1),ecs('svc-incomplete')]},
   in_elasticache:{CacheClusters:[
-    cache('cache-multi',{Engine:'redis',NumCacheNodes:3,SnapshotRetentionLimit:5}),
+    cache('cache-multi',{Engine:'redis',NumCacheNodes:3,AutomaticFailover:'enabled',SnapshotRetentionLimit:5}),
     cache('cache-backed',{Engine:'redis',NumCacheNodes:1,SnapshotRetentionLimit:5}),
     cache('cache-unprotected',{Engine:'redis',NumCacheNodes:1,SnapshotRetentionLimit:0}),
     cache('cache-partitioned',{Engine:'memcached',NumCacheNodes:3}),cache('cache-incomplete',{})

@@ -133,6 +133,9 @@ test('recovery tier, search, section, strategy, RTO and RPO controls survive exp
   await expect(card.locator('.br-rto')).toContainText('30 min');
   const exported=JSON.parse(await downloadFrom(page,'#budrExportJSON'));
   expect(exported.assessments.find(r=>r.id===id).profile).toMatchObject({rto:'3 hr',rpo:'30 min',strategy:'warm'});
+  const changed=exported.assessments.find(r=>r.id===id);
+  expect(changed.compliance.estRto).toBe(180);
+  expect(changed.compliance.estRpo).toBe(30);
   expect((await downloadFrom(page,'#budrExportCSV')).toString()).toContain('30 min');
   const heading=card.locator('xpath=ancestor::div[contains(@class,"budr-section") and @data-tier]').locator('.budr-section-name');
   if(await heading.getAttribute('aria-expanded')==='false')await heading.click();

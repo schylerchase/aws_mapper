@@ -146,14 +146,19 @@ function _docxExecSummary(isExec){
   }
   var regions=new Set(!acctF||acctF==='all'?c._regions||[]:[]);
   Object.keys(c).forEach(function(k){if(Array.isArray(c[k]))_sf(c[k]).forEach(function(r){if(r&&r._region&&r._region!=='unknown')regions.add(r._region)})});
-  var counts=[['VPCs',_sf(c.vpcs).length],['Subnets',_sf(c.subnets).length],
-    ['EC2 Instances',_sf(c.instances).length],['RDS Databases',_sf(c.rdsInstances).length],
-    ['Load Balancers',_sf(c.albs).length],['Lambda Functions',_sf(c.lambdaFns).length],
-    ['Security Groups',_sf(c.sgs).length],['ECS Services',_sf(c.ecsServices).length]];
+  const count = key => reportCount(c,key,_sf(c[key]),acctF);
+  var counts=[['VPCs',count('vpcs')],['Subnets',count('subnets')],
+    ['EC2 Instances',count('instances')],['RDS Databases',count('rdsInstances')],
+    ['Load Balancers',count('albs')],['Lambda Functions',count('lambdaFns')],
+    ['Security Groups',count('sgs')],['ECS Services',count('ecsServices')]];
   if(isExec){
-    h+=_docxP('This report covers the AWS infrastructure assessment performed on '+(_rptState.date||'today')+'. The environment spans '+
-      regions.size+' region(s) with '+_sf(c.vpcs).length+' VPC(s) hosting '+
-      (_sf(c.instances).length+_sf(c.rdsInstances).length+_sf(c.lambdaFns).length)+' compute/database resources.');
+    const values=['instances','rdsInstances','lambdaFns'].map(count);
+    const complete=values.every(Number.isInteger) && Number.isInteger(count('vpcs'));
+    const summary=complete ?
+      regions.size+' region(s) with '+count('vpcs')+' VPC(s) hosting '+values.reduce((n,v)=>n+v,0)+
+        ' compute/database resources (EC2, RDS and VPC Lambda).' :
+      'Inventory is incomplete. See the individual counts below.';
+    h+=_docxP('Assessment date '+(_rptState.date||'today')+'. '+summary);
     h+=_docxP('');
     h+=_docxP('Infrastructure at a Glance','Heading2');
   }else{
@@ -294,7 +299,7 @@ function _docxBUDR(isExec){
 }
 
 function _docxLastUsed(value){
-  if(!value) return 'Never';
+  if(!value) return 'Unknown';
   var date=new Date(value);
   return Number.isFinite(date.getTime())?date.toISOString().slice(0,10):'Unknown';
 }

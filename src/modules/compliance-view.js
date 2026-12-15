@@ -270,7 +270,7 @@ export function calcComplianceScore(findings) {
   const w = { CRITICAL: 10, HIGH: 5, MEDIUM: 2, LOW: 0.5 };
   const penalty = active.reduce((s, f) => s + (w[f.severity] || 0), 0);
   const maxPenalty = active.length * 10;
-  const score = Math.max(0, Math.round(100 - (penalty / maxPenalty) * 100));
+  const score = Math.max(0, Math.round((maxPenalty - penalty) * 100 / maxPenalty));
   const grade = score >= 90 ? 'A' : score >= 80 ? 'B' : score >= 70 ? 'C' : score >= 50 ? 'D' : 'F';
   const color = score >= 90 ? '#22c55e' : score >= 70 ? '#eab308' : score >= 50 ? '#f97316' : '#ef4444';
   return { score, grade, color };

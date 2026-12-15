@@ -117,7 +117,7 @@ function getPrincipalRows(iam,role) {
   return entities.flatMap(entity=>{
     const id=(role?entity.RoleName:entity.UserName) || entity.Arn || '';
     const policies=hasPolicyEvidence(entity,role?'RolePolicyList':'UserPolicyList',iam.data.policies);
-    return controls.map(n=>[n,id,role?getRoleStatus(n,entity,policies):getUserStatus(n,entity,policies)]);
+    return controls.map(n=>[n,id,role?getRoleStatus(n,entity,policies):getUserStatus(n,entity,policies),role?'Role':'User']);
   });
 }
 
@@ -125,10 +125,15 @@ export function assessIamSource(source,findings) {
   const iam=getScopedIam(source), scope=scopeOf(source);
   const states=[...getPrincipalRows(iam,true),...getPrincipalRows(iam,false),
     [13,'AccountPasswordPolicy',getPasswordStatus(iam?.data.passwordPolicy)]];
-  const rows=new Map(), failIndex=new Map(findings.map(f=>[f.control+'\n'+f.resource,f]));
-  for (const [n,resource,assessed] of states) {
+  const rows=new Map(), failIndex=new Map();
+  for(const f of findings)failIndex.set(JSON.stringify([f.control,f.resource,f.resourceType||'']),f);
+  const users=new Set((iam?.data.users||[]).map(u=>u.UserName));
+  const shared=new Set((iam?.data.roles||[]).map(r=>r.RoleName).filter(id=>id&&users.has(id)));
+  for (const [n,id,assessed,type] of states) {
+    const resource=shared.has(id)?type+': '+id:id;
     const control='IAM-'+n, key=control+'\n'+resource;
-    const fail=failIndex.get(key);
+    const fail=failIndex.get(JSON.stringify([control,id,type||''])) ||
+      (!shared.has(id)&&failIndex.get(JSON.stringify([control,id,''])));
     const status=fail?'FAIL':assessed;
     if (rows.get(key)?.status==='UNKNOWN' && status==='N/A') continue;
     rows.set(key,{...scope,control,framework:'IAM',resource,status,...(fail?{message:fail.message}:{})});

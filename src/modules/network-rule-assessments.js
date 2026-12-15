@@ -1,6 +1,14 @@
 import {directRules,state,related,withFlowVerdicts} from './network-rule-evidence.js';
 import {relationshipRules} from './network-rule-relationships.js';
 import {hasCollectionEvidence,sameResourceScope} from './posture-evidence.js';
+import {resourceOverrideKey} from './utils.js';
+
+const inventoryTypes = {
+  instances:'EC2',rdsInstances:'RDS',volumes:'EBS',nacls:'NACL',subnets:'Subnet',
+  sgs:'SG',rts:'Route Table',vpcs:'VPC',s3bk:'S3',lambdaFns:'Lambda',
+  ecsServices:'ECS',ecacheClusters:'ElastiCache',redshiftClusters:'Redshift',
+  cfDistributions:'CloudFront',peerings:'VPC Peering',wafAcls:'WAF',albs:'ALB'
+};
 
 const rules = [...directRules,...relationshipRules];
 export const NETWORK_RULE_IDS = [...new Set(rules.flatMap(r => r.ids))];
@@ -39,7 +47,8 @@ function addResourceRows(output,rule,ctx,source) {
     for (const id of rule.ids) {
       const resource = resourceId(rule.collection,owner,id);
       const verdict = resource ? state(rule.evaluate(owner,ctx,id)) : 'UNKNOWN';
-      output.push(result(id,resource,verdict,scopeFor(owner,source)));
+      const inventoryKey = resourceOverrideKey(owner,inventoryTypes[rule.collection],resource);
+      output.push(result(id,resource,verdict,{...scopeFor(owner,source),inventoryKey}));
     }
   }
 }

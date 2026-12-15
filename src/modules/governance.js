@@ -3,9 +3,11 @@
 // live in app-core.js due to dual-state and unified dashboard coupling.
 
 import { getSubnetVisibility } from './map-counts.js';
+import {buildVpcIndex,enrichInventory,inventorySize,zoneInventory} from './inventory-accuracy.js';
+import {collectRuleResults} from './rule-results.js';
 import { rlCtx, complianceFindings } from './state.js';
 import { esc, gn, safeParse, getLoadBalancerLabel, resourceOverrideKey } from './utils.js';
-import { _stmtArr, _safePolicyParse, parseIAMData } from './iam-engine.js';
+import { _stmtArr, _safePolicyParse, parseIAMData, runIAMChecks } from './iam-engine.js';
 import { escHtml } from './timeline.js';
 
 // === Module State ===
@@ -111,14 +113,13 @@ function _buildInventoryData() {
   _inventoryData = [];
   const ctx = rlCtx; if (!ctx) return;
   const rows = [];
-  const vpcNameMap = {};
-  (ctx.vpcs || []).forEach(function(v) { vpcNameMap[v.VpcId] = gn(v, v.VpcId); });
+  const lookup = buildVpcIndex(ctx);
   function tag(obj) { const t = (obj.Tags || obj.tags || []).find(function(x) { return x.Key === 'Name'; }); return t ? t.Value : ''; }
   function tags(obj) { const m = Object.create(null); (obj.Tags || obj.tags || []).forEach(function(t) { m[t.Key] = t.Value; }); return m; }
   function mkRow(id, type, name, obj, extra) {
     return { id: id, type: type, name: name,
       account: obj._accountLabel || obj._accountId || '', region: obj._region || '',
-      vpcId: extra.vpcId || '', vpcName: extra.vpcId ? vpcNameMap[extra.vpcId] || '' : '',
+      vpcId: extra.vpcId || '', vpcName: lookup.name(obj,extra.vpcId),
       subnetId: extra.subnetId || '', az: extra.az || '',
       state: extra.state || '', config: extra.config || '', tags: tags(obj),
       encrypted: extra.encrypted != null ? extra.encrypted : null, sgCount: extra.sgCount || 0,
@@ -126,9 +127,6 @@ function _buildInventoryData() {
       compliancePass: 0, complianceFail: 0,
       _raw: obj, _related: extra.related || [] };
   }
-  // Shared lookups: subnet->VPC, instance->VPC
-  const subVpcMap = {}; (ctx.subnets || []).forEach(function(s) { if (s.SubnetId) subVpcMap[s.SubnetId] = s.VpcId || ''; });
-  const instVpcMap = {}; (ctx.instances || []).forEach(function(i) { if (i.InstanceId) instVpcMap[i.InstanceId] = i.VpcId || subVpcMap[i.SubnetId] || ''; });
   // 1. VPCs
   (ctx.vpcs || []).forEach(function(v) {
     rows.push(mkRow(v.VpcId, 'VPC', tag(v) || v.VpcId, v, { vpcId: v.VpcId, config: v.CidrBlock || '', state: v.State || '' }));
@@ -141,26 +139,25 @@ function _buildInventoryData() {
   // 3. EC2
   (ctx.instances || []).forEach(function(i) {
     const sgs = (i.SecurityGroups || []).map(function(g) { return g.GroupId; });
-    rows.push(mkRow(i.InstanceId, 'EC2', tag(i) || i.InstanceId, i, { vpcId: i.VpcId || subVpcMap[i.SubnetId] || '', subnetId: i.SubnetId || '', az: i.Placement ? i.Placement.AvailabilityZone : '', config: i.InstanceType || '', state: i.State ? i.State.Name || '' : '', sgCount: sgs.length, related: sgs }));
+    rows.push(mkRow(i.InstanceId, 'EC2', tag(i) || i.InstanceId, i, { vpcId: lookup.resolve(i), subnetId: i.SubnetId || '', az: i.Placement ? i.Placement.AvailabilityZone : '', config: i.InstanceType || '', state: i.State ? i.State.Name || '' : '', sgCount: sgs.length, related: sgs }));
   });
   // 4. RDS
   (ctx.rdsInstances || []).forEach(function(db) {
     let vpcId = (db.DBSubnetGroup && db.DBSubnetGroup.VpcId) || '';
-    rows.push(mkRow(db.DBInstanceIdentifier, 'RDS', db.DBInstanceIdentifier, db, { vpcId: vpcId, az: db.AvailabilityZone || '', config: (db.Engine || '') + ' ' + (db.DBInstanceClass || ''), state: db.DBInstanceStatus || '', encrypted: !!db.StorageEncrypted }));
+    rows.push(mkRow(db.DBInstanceIdentifier, 'RDS', db.DBInstanceIdentifier, db, { vpcId: vpcId, az: db.AvailabilityZone || '', config: (db.Engine || '') + ' ' + (db.DBInstanceClass || ''), state: db.DBInstanceStatus || '', encrypted: db.StorageEncrypted }));
   });
   // 5. Lambda
   (ctx.lambdaFns || []).forEach(function(fn) {
     const vc = fn.VpcConfig || {};
-    let vpcId = vc.VpcId || '';
+    const vpcId = lookup.resolve(fn);
     const subId = (vc.SubnetIds && vc.SubnetIds[0]) || '';
-    rows.push(mkRow(fn.FunctionName, 'Lambda', fn.FunctionName, fn, { vpcId: vpcId, subnetId: subId, config: (fn.Runtime || '') + (fn.MemorySize ? ' ' + fn.MemorySize + 'MB' : ''), state: fn.State || 'Active' }));
+    rows.push(mkRow(fn.FunctionName, 'Lambda', fn.FunctionName, fn, { vpcId: vpcId, subnetId: subId, config: (fn.Runtime || '') + (fn.MemorySize ? ' ' + fn.MemorySize + 'MB' : ''), state: fn.State || 'Unknown' }));
   });
   // 6. ECS
   (ctx.ecsServices || []).forEach(function(svc) {
     const nc = svc.networkConfiguration && svc.networkConfiguration.awsvpcConfiguration;
     const subId = nc && nc.subnets && nc.subnets[0] ? nc.subnets[0] : '';
-    let vpcId = '';
-    if (subId) { const subObj = (ctx.subnets || []).find(function(s) { return s.SubnetId === subId; }); if (subObj) vpcId = subObj.VpcId || ''; }
+    const vpcId = lookup.resolve(svc);
     const cpu = svc.cpu || ''; let mem = svc.memory || '';
     rows.push(mkRow(svc.serviceName, 'ECS', svc.serviceName, svc, { vpcId: vpcId, subnetId: subId, config: (svc.launchType || '') + ' ' + (cpu ? cpu + '/' : '') + (mem || ''), state: svc.status || '' }));
   });
@@ -170,33 +167,32 @@ function _buildInventoryData() {
   });
   // 8. ElastiCache
   (ctx.ecacheClusters || []).forEach(function(ec) {
-    let vpcId = ec.VpcId || (ec.CacheSubnetGroupName ? '' : '');
-    if (!vpcId && ec.CacheNodes && ec.CacheNodes[0]) { const cn = ec.CacheNodes[0]; if (cn.SubnetId) vpcId = subVpcMap[cn.SubnetId] || ''; }
+    const vpcId = lookup.resolve(ec);
     rows.push(mkRow(ec.CacheClusterId, 'ElastiCache', ec.CacheClusterId, ec, { vpcId: vpcId, config: (ec.Engine || '') + ' ' + (ec.CacheNodeType || ''), state: ec.CacheClusterStatus || '' }));
   });
   // 9. Redshift
   (ctx.redshiftClusters || []).forEach(function(rs) {
-    rows.push(mkRow(rs.ClusterIdentifier, 'Redshift', rs.ClusterIdentifier, rs, { vpcId: rs.VpcId || '', config: (rs.NodeType || '') + ' x' + (rs.NumberOfNodes || 1), state: rs.ClusterStatus || '', encrypted: !!rs.Encrypted }));
+    rows.push(mkRow(rs.ClusterIdentifier, 'Redshift', rs.ClusterIdentifier, rs, { vpcId: rs.VpcId || '', config: (rs.NodeType || '') + ' x' + (rs.NumberOfNodes ?? 'Unknown'), state: rs.ClusterStatus || '', encrypted: rs.Encrypted }));
   });
   // 10. Security Groups
   (ctx.sgs || []).forEach(function(sg) {
-    const inCt = (sg.IpPermissions || []).length; let outCt = (sg.IpPermissionsEgress || []).length;
+    const inCt = inventorySize(sg.IpPermissions); let outCt = inventorySize(sg.IpPermissionsEgress);
     rows.push(mkRow(sg.GroupId, 'SG', sg.GroupName || sg.GroupId, sg, { vpcId: sg.VpcId || '', config: inCt + ' inbound / ' + outCt + ' outbound' }));
   });
   // 11. NACLs
   (ctx.nacls || []).forEach(function(n) {
-    const ct = (n.Entries || []).length;
+    const ct = inventorySize(n.Entries);
     rows.push(mkRow(n.NetworkAclId, 'NACL', tag(n) || n.NetworkAclId, n, { vpcId: n.VpcId || '', config: ct + ' entries' }));
   });
   // 12. Route Tables
   (ctx.rts || []).forEach(function(rt) {
-    const ct = (rt.Routes || []).length;
+    const ct = inventorySize(rt.Routes);
     rows.push(mkRow(rt.RouteTableId, 'Route Table', tag(rt) || rt.RouteTableId, rt, { vpcId: rt.VpcId || '', config: ct + ' routes' }));
   });
   // 13. IGWs
   (ctx.igws || []).forEach(function(g) {
     const att = (g.Attachments || []); let attachedVpc = att.length ? att[0].VpcId : '';
-    rows.push(mkRow(g.InternetGatewayId, 'IGW', tag(g) || g.InternetGatewayId, g, { vpcId: attachedVpc, config: attachedVpc ? 'attached: ' + attachedVpc : 'detached' }));
+    rows.push(mkRow(g.InternetGatewayId, 'IGW', tag(g) || g.InternetGatewayId, g, { vpcId: attachedVpc, config: attachedVpc ? 'attached: ' + attachedVpc : Array.isArray(g.Attachments) ? 'detached' : 'Unknown' }));
   });
   // 14. NAT Gateways
   (ctx.nats || []).forEach(function(n) {
@@ -213,12 +209,12 @@ function _buildInventoryData() {
   // 17. EBS Volumes
   (ctx.volumes || []).forEach(function(vol) {
     const attInsts = (vol.Attachments || []).map(function(a) { return a.InstanceId; }).filter(Boolean);
-    let vpcId = ''; if (attInsts.length) vpcId = instVpcMap[attInsts[0]] || '';
-    rows.push(mkRow(vol.VolumeId, 'EBS Volume', tag(vol) || vol.VolumeId, vol, { vpcId: vpcId, az: vol.AvailabilityZone || '', config: vol.Size + 'GB ' + (vol.VolumeType || ''), state: vol.State || '', encrypted: !!vol.Encrypted, related: attInsts }));
+    const vpcId = lookup.volume(vol);
+    rows.push(mkRow(vol.VolumeId, 'EBS Volume', tag(vol) || vol.VolumeId, vol, { vpcId: vpcId, az: vol.AvailabilityZone || '', config: (vol.Size ?? 'Unknown')+'GB ' + (vol.VolumeType || ''), state: vol.State || '', encrypted: vol.Encrypted, related: attInsts }));
   });
   // 18. Snapshots
   (ctx.snapshots || []).forEach(function(snap) {
-    rows.push(mkRow(snap.SnapshotId, 'Snapshot', snap.Description || snap.SnapshotId, snap, { config: (snap.VolumeSize || '') + 'GB', state: snap.State || '', encrypted: !!snap.Encrypted }));
+    rows.push(mkRow(snap.SnapshotId, 'Snapshot', snap.Description || snap.SnapshotId, snap, { config: (snap.VolumeSize ?? 'Unknown') + 'GB', state: snap.State || '', encrypted: snap.Encrypted }));
   });
   // 19. S3 Buckets
   (ctx.s3bk || []).forEach(function(b) {
@@ -226,13 +222,12 @@ function _buildInventoryData() {
   });
   // 20. Route 53 Zones
   (ctx.zones || []).forEach(function(z) {
-    const recs = ctx.recsByZone && ctx.recsByZone[z.Id] ? ctx.recsByZone[z.Id].length : z.ResourceRecordSetCount || 0;
-    const vis = z.Config && z.Config.PrivateZone ? 'private' : 'public';
-    rows.push(mkRow(z.Id, 'Route 53', z.Name || z.Id, z, { config: recs + ' records ' + vis }));
+    const {records,visibility}=zoneInventory(ctx,z);
+    rows.push(mkRow(z.Id,'Route 53',z.Name||z.Id,z,{config:records+' '+visibility}));
   });
   // 21. WAF ACLs
   (ctx.wafAcls || []).forEach(function(w) {
-    const ruleCount = (w.Rules || []).length;
+    const ruleCount = inventorySize(w.Rules);
     rows.push(mkRow(w.Id || w.Name, 'WAF', w.Name || w.Id || '', w, { config: ruleCount + ' rules' }));
   });
   // 22. CloudFront
@@ -257,33 +252,8 @@ function _buildInventoryData() {
   (ctx.tgs || []).forEach(function(tg) {
     rows.push(mkRow(tg.TargetGroupName, 'Target Group', tg.TargetGroupName, tg, { vpcId: tg.VpcId || '', config: (tg.Protocol || '') + ':' + (tg.Port || ''), state: tg.TargetType || '' }));
   });
-  // === Enrichment pass ===
-  // 1. Classification tier lookup
-  const classMap = {};
-  (_classificationData || []).forEach(function(c) { classMap[c.id] = c; });
-  // 2. BUDR assessment lookup - use window bridge for cross-region data
-  const budrAssessments = (typeof window !== 'undefined' && window._budrAssessments) || [];
-  const budrMap = {};
-  (budrAssessments || []).forEach(function(a) {
-    budrMap[a.id] = { tier: a.profile ? a.profile.tier : null, strategy: a.profile ? a.profile.strategy : null, rto: a.profile ? a.profile.rto : null, rpo: a.profile ? a.profile.rpo : null };
-  });
-  // 3. Compliance findings lookup (count per resource)
-  const compMap = {};
-  (complianceFindings || []).forEach(function(f) {
-    if (!f.resource) return;
-    if (!compMap[f.resource]) compMap[f.resource] = { pass: 0, fail: 0 };
-    if (f.status === 'PASS') compMap[f.resource].pass++;
-    else compMap[f.resource].fail++;
-  });
-  // 4. Apply enrichment to all rows
-  rows.forEach(function(r) {
-    const cls = classMap[r.id];
-    if (cls) r.classificationTier = cls.tier;
-    const budr = budrMap[r.id];
-    if (budr) { r.budrTier = budr.tier; r.budrStrategy = budr.strategy; r.rto = budr.rto; r.rpo = budr.rpo; }
-    const comp = compMap[r.id];
-    if (comp) { r.compliancePass = comp.pass; r.complianceFail = comp.fail; }
-  });
+  const rules = collectRuleResults(ctx,complianceFindings || [],true);
+  enrichInventory(rows,_classificationData || [],globalThis.window?._budrAssessments || [],rules);
   _inventoryData = rows;
 }
 
@@ -410,7 +380,7 @@ function _discoverTagKeys(ctx) {
  * @param {Object} ctx - resource context
  * @returns {Object[]} classification results
  */
-function runClassificationEngine(ctx) {
+function runClassificationEngine(ctx,previewRules) {
   if (!ctx) return [];
   const results = [];
   const legacyKeys = new Map();
@@ -440,19 +410,14 @@ function runClassificationEngine(ctx) {
     row._accountId = scope[0]; row._region = scope[1];
     results.push(row);
   }
-  const vpcNameMap = {};
-  (ctx.vpcs || []).forEach(function(v) { vpcNameMap[v.VpcId] = gn(v, v.VpcId); });
-  // Build subnet->VPC lookup for resources that only have SubnetId
-  const subnetVpcMap = {};
-  (ctx.subnets || []).forEach(function(s) { if (s.VpcId) subnetVpcMap[s.SubnetId] = s.VpcId; });
-  function resolveVpc(vpcId, subnetId) { return vpcId || subnetVpcMap[subnetId] || ''; }
+  const lookup = buildVpcIndex(ctx);
   // Classify instances
   (ctx.instances || []).forEach(function(inst) {
     const name = inst.Tags ? ((inst.Tags.find(function(t) { return t.Key === 'Name'; }) || {}).Value || inst.InstanceId) : inst.InstanceId;
-    let vpcId = resolveVpc(inst.VpcId, inst.SubnetId);
-    const vpcName = vpcNameMap[vpcId] || '';
+    const vpcId = lookup.resolve(inst);
+    const vpcName = lookup.name(inst,vpcId);
     const tm = _getTagMap(inst);
-    const sc = _scoreClassification(name, 'instance', vpcName, null, tm);
+    const sc = _scoreClassification(name, 'instance', vpcName, previewRules, tm);
     const tier = overrideFor(inst,'EC2',inst.InstanceId) || sc.tier;
     const meta = _TIER_RPO_RTO[tier];
     addResult(inst,{ id: inst.InstanceId, name: name, type: 'EC2', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(inst,'EC2',inst.InstanceId), vpcId: vpcId, vpcName: vpcName, tags: tm });
@@ -461,9 +426,9 @@ function runClassificationEngine(ctx) {
   (ctx.rdsInstances || []).forEach(function(db) {
     const name = db.DBInstanceIdentifier;
     let vpcId = db.DBSubnetGroup ? db.DBSubnetGroup.VpcId : '';
-    const vpcName = vpcNameMap[vpcId] || '';
+    const vpcName = lookup.name(db,vpcId);
     const tm = _getTagMap(db);
-    const sc = _scoreClassification(name, 'rds', vpcName, null, tm);
+    const sc = _scoreClassification(name, 'rds', vpcName, previewRules, tm);
     const tier = overrideFor(db,'RDS',name) || sc.tier;
     const meta = _TIER_RPO_RTO[tier];
     addResult(db,{ id: name, name: name, type: 'RDS', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(db,'RDS',name), vpcId: vpcId, vpcName: vpcName, tags: tm });
@@ -471,10 +436,10 @@ function runClassificationEngine(ctx) {
   // Classify ElastiCache
   (ctx.ecacheClusters || []).forEach(function(ec) {
     const name = ec.CacheClusterId;
-    let vpcId = ec.VpcId || '';
-    const vpcName = vpcNameMap[vpcId] || '';
+    const vpcId = lookup.resolve(ec);
+    const vpcName = lookup.name(ec,vpcId);
     const tm = _getTagMap(ec);
-    const sc = _scoreClassification(name, 'elasticache', vpcName, null, tm);
+    const sc = _scoreClassification(name, 'elasticache', vpcName, previewRules, tm);
     const tier = overrideFor(ec,'ElastiCache',name) || sc.tier;
     const meta = _TIER_RPO_RTO[tier];
     addResult(ec,{ id: name, name: name, type: 'ElastiCache', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(ec,'ElastiCache',name), vpcId: vpcId, vpcName: vpcName, tags: tm });
@@ -484,9 +449,9 @@ function runClassificationEngine(ctx) {
     const albId = alb.LoadBalancerArn ? alb.LoadBalancerArn.split('/').pop() : '';
     const name = alb.LoadBalancerName || albId;
     let vpcId = alb.VpcId || '';
-    const vpcName = vpcNameMap[vpcId] || '';
+    const vpcName = lookup.name(alb,vpcId);
     const tm = _getTagMap(alb);
-    const sc = _scoreClassification(name, 'alb', vpcName, null, tm);
+    const sc = _scoreClassification(name, 'alb', vpcName, previewRules, tm);
     const tier = overrideFor(alb,'ALB',name) || sc.tier;
     const meta = _TIER_RPO_RTO[tier];
     addResult(alb,{ id: name, name: name, type: getLoadBalancerLabel(alb.Type), tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(alb,'ALB',name), vpcId: vpcId, vpcName: vpcName, tags: tm });
@@ -494,11 +459,10 @@ function runClassificationEngine(ctx) {
   // Classify Lambda
   (ctx.lambdaFns || []).forEach(function(fn) {
     const name = fn.FunctionName;
-    let vpcId = fn.VpcConfig ? fn.VpcConfig.VpcId : '';
-    if (!vpcId && fn.VpcConfig && fn.VpcConfig.SubnetIds && fn.VpcConfig.SubnetIds[0]) vpcId = subnetVpcMap[fn.VpcConfig.SubnetIds[0]] || '';
-    const vpcName = vpcNameMap[vpcId] || '';
+    const vpcId = lookup.resolve(fn);
+    const vpcName = lookup.name(fn,vpcId);
     const tm = _getTagMap(fn);
-    const sc = _scoreClassification(name, 'lambda', vpcName, null, tm);
+    const sc = _scoreClassification(name, 'lambda', vpcName, previewRules, tm);
     const tier = overrideFor(fn,'Lambda',name) || sc.tier;
     const meta = _TIER_RPO_RTO[tier];
     addResult(fn,{ id: name, name: name, type: 'Lambda', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(fn,'Lambda',name), vpcId: vpcId, vpcName: vpcName, tags: tm });
@@ -506,11 +470,10 @@ function runClassificationEngine(ctx) {
   // Classify ECS
   (ctx.ecsServices || []).forEach(function(svc) {
     const name = svc.serviceName || '';
-    const nc = svc.networkConfiguration && svc.networkConfiguration.awsvpcConfiguration;
-    let vpcId = nc && nc.subnets && nc.subnets[0] ? subnetVpcMap[nc.subnets[0]] || '' : '';
-    const vpcName = vpcNameMap[vpcId] || '';
+    const vpcId = lookup.resolve(svc);
+    const vpcName = lookup.name(svc,vpcId);
     const tm = _getTagMap(svc);
-    const sc = _scoreClassification(name, 'ecs', vpcName, null, tm);
+    const sc = _scoreClassification(name, 'ecs', vpcName, previewRules, tm);
     const tier = overrideFor(svc,'ECS',name) || sc.tier;
     const meta = _TIER_RPO_RTO[tier];
     addResult(svc,{ id: name, name: name, type: 'ECS', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(svc,'ECS',name), vpcId: vpcId, vpcName: vpcName, tags: tm });
@@ -519,9 +482,9 @@ function runClassificationEngine(ctx) {
   (ctx.redshiftClusters || []).forEach(function(rs) {
     const name = rs.ClusterIdentifier;
     let vpcId = rs.VpcId || '';
-    const vpcName = vpcNameMap[vpcId] || '';
+    const vpcName = lookup.name(rs,vpcId);
     const tm = _getTagMap(rs);
-    const sc = _scoreClassification(name, 'redshift', vpcName, null, tm);
+    const sc = _scoreClassification(name, 'redshift', vpcName, previewRules, tm);
     const tier = overrideFor(rs,'Redshift',name) || sc.tier;
     const meta = _TIER_RPO_RTO[tier];
     addResult(rs,{ id: name, name: name, type: 'Redshift', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(rs,'Redshift',name), vpcId: vpcId, vpcName: vpcName, tags: tm });
@@ -529,53 +492,54 @@ function runClassificationEngine(ctx) {
   // Classify Security Groups
   (ctx.sgs || []).forEach(function(sg) {
     const id = sg.GroupId; let name = gn(sg, id);
-    let vpcId = sg.VpcId || ''; let vpcName = vpcNameMap[vpcId] || ''; let tm = _getTagMap(sg);
-    const sc = _scoreClassification(name, 'security-group', vpcName, null, tm);
+    let vpcId = sg.VpcId || ''; let vpcName = lookup.name(sg,vpcId); let tm = _getTagMap(sg);
+    const sc = _scoreClassification(name, 'security-group', vpcName, previewRules, tm);
     const tier = overrideFor(sg,'Security Group',id) || sc.tier; let meta = _TIER_RPO_RTO[tier];
     addResult(sg,{ id: id, name: name, type: 'Security Group', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(sg,'Security Group',id), vpcId: vpcId, vpcName: vpcName, tags: tm });
   });
   // Classify VPCs
   (ctx.vpcs || []).forEach(function(v) {
     const id = v.VpcId; let name = gn(v, id); let tm = _getTagMap(v);
-    const sc = _scoreClassification(name, 'vpc', name, null, tm);
+    const sc = _scoreClassification(name, 'vpc', name, previewRules, tm);
     const tier = overrideFor(v,'VPC',id) || sc.tier; let meta = _TIER_RPO_RTO[tier];
     addResult(v,{ id: id, name: name, type: 'VPC', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(v,'VPC',id), vpcId: id, vpcName: name, tags: tm });
   });
   // Classify Subnets
   (ctx.subnets || []).forEach(function(s) {
-    const id = s.SubnetId; let name = gn(s, id); let vpcId = s.VpcId || ''; let vpcName = vpcNameMap[vpcId] || ''; let tm = _getTagMap(s);
-    const sc = _scoreClassification(name, 'subnet', vpcName, null, tm);
+    const id = s.SubnetId; let name = gn(s, id); let vpcId = s.VpcId || ''; let vpcName = lookup.name(s,vpcId); let tm = _getTagMap(s);
+    const sc = _scoreClassification(name, 'subnet', vpcName, previewRules, tm);
     const tier = overrideFor(s,'Subnet',id) || sc.tier; let meta = _TIER_RPO_RTO[tier];
     addResult(s,{ id: id, name: name, type: 'Subnet', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(s,'Subnet',id), vpcId: vpcId, vpcName: vpcName, tags: tm });
   });
   // Classify IGWs
   (ctx.igws || []).forEach(function(gw) {
-    const id = gw.InternetGatewayId; let name = gn(gw, id); let vpcId = (gw.Attachments && gw.Attachments[0]) ? gw.Attachments[0].VpcId : ''; let vpcName = vpcNameMap[vpcId] || ''; let tm = _getTagMap(gw);
-    const sc = _scoreClassification(name, 'igw', vpcName, null, tm);
+    const id = gw.InternetGatewayId; let name = gn(gw, id); let vpcId = (gw.Attachments && gw.Attachments[0]) ? gw.Attachments[0].VpcId : ''; let vpcName = lookup.name(gw,vpcId); let tm = _getTagMap(gw);
+    const sc = _scoreClassification(name, 'igw', vpcName, previewRules, tm);
     const tier = overrideFor(gw,'IGW',id) || sc.tier; let meta = _TIER_RPO_RTO[tier];
     addResult(gw,{ id: id, name: name, type: 'IGW', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(gw,'IGW',id), vpcId: vpcId, vpcName: vpcName, tags: tm });
   });
   // Classify NAT GWs
   (ctx.nats || []).forEach(function(ng) {
-    const id = ng.NatGatewayId; let name = gn(ng, id); let vpcId = ng.VpcId || ''; let vpcName = vpcNameMap[vpcId] || ''; let tm = _getTagMap(ng);
-    const sc = _scoreClassification(name, 'nat-gateway', vpcName, null, tm);
+    const id = ng.NatGatewayId; let name = gn(ng, id); let vpcId = ng.VpcId || ''; let vpcName = lookup.name(ng,vpcId); let tm = _getTagMap(ng);
+    const sc = _scoreClassification(name, 'nat-gateway', vpcName, previewRules, tm);
     const tier = overrideFor(ng,'NAT GW',id) || sc.tier; let meta = _TIER_RPO_RTO[tier];
     addResult(ng,{ id: id, name: name, type: 'NAT GW', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(ng,'NAT GW',id), vpcId: vpcId, vpcName: vpcName, tags: tm });
   });
   // Classify VPC Endpoints
   (ctx.vpces || []).forEach(function(ve) {
-    const id = ve.VpcEndpointId; let name = ve.ServiceName || id; let vpcId = ve.VpcId || ''; let vpcName = vpcNameMap[vpcId] || ''; let tm = _getTagMap(ve);
-    const sc = _scoreClassification(name, 'vpc-endpoint', vpcName, null, tm);
+    const id = ve.VpcEndpointId; let name = ve.ServiceName || id; let vpcId = ve.VpcId || ''; let vpcName = lookup.name(ve,vpcId); let tm = _getTagMap(ve);
+    const sc = _scoreClassification(name, 'vpc-endpoint', vpcName, previewRules, tm);
     const tier = overrideFor(ve,'VPC Endpoint',id) || sc.tier; let meta = _TIER_RPO_RTO[tier];
     addResult(ve,{ id: id, name: name, type: 'VPC Endpoint', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(ve,'VPC Endpoint',id), vpcId: vpcId, vpcName: vpcName, tags: tm });
   });
   // Classify S3 Buckets
   (ctx.s3bk || []).forEach(function(b) {
     const name = b.Name || ''; let tm = _getTagMap(b);
-    const sc = _scoreClassification(name, 's3', '', null, tm);
+    const sc = _scoreClassification(name, 's3', '', previewRules, tm);
     const tier = overrideFor(b,'S3',name) || sc.tier; let meta = _TIER_RPO_RTO[tier];
     addResult(b,{ id: name, name: name, type: 'S3', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(b,'S3',name), vpcId: '', vpcName: '', tags: tm });
   });
+  if (previewRules) return results;
   _classificationData = results;
   _discoveredTags = _discoverTagKeys(ctx);
   return results;
@@ -596,11 +560,17 @@ export function resetClassificationOverride(overrideKey) {
  */
 function prepareIAMReviewData(iamData) {
   if (!iamData) return [];
-  let items = [];
+  const items=[];
+  const findings=runIAMChecks(iamData);
+  const validDate=value=>value && Number.isFinite(Date.parse(value))?new Date(value):null;
+  const scopedFindings=(type,name,arn,owner)=>findings.filter(f=>
+    f.resourceType===type && (f.resource===name || (arn && f.resource===arn)) &&
+    (!owner || !f._accountId || f._accountId===owner));
   // Process roles
   (iamData.roles || []).forEach(function(role) {
-    const created = role.CreateDate ? new Date(role.CreateDate) : null;
-    const lastUsed = role.RoleLastUsed && role.RoleLastUsed.LastUsedDate ? new Date(role.RoleLastUsed.LastUsedDate) : null;
+    const created=validDate(role.CreateDate);
+    const lastUsed=validDate(role.RoleLastUsed?.LastUsedDate);
+    const owner=role._accountId||role.Arn?.split(':')[4]||'';
     const trustDoc = role.AssumeRolePolicyDocument;
     let trustParsed = {};
     if (typeof trustDoc === 'string') { try { trustParsed = JSON.parse(trustDoc); } catch (e) { console.warn('Failed to parse trust policy:', e); } }
@@ -609,23 +579,26 @@ function prepareIAMReviewData(iamData) {
     _stmtArr(trustParsed.Statement).forEach(function(stmt) {
       if (stmt.Effect === 'Allow' && stmt.Principal) {
         const aws = stmt.Principal.AWS;
-        if (aws) { (Array.isArray(aws) ? aws : [aws]).forEach(function(arn) { const m = String(arn).match(/:(\d{12}):/); if (m) crossAccts.push(m[1]); }); }
+        for(const arn of [].concat(aws||[])){
+          const id=String(arn).match(/(?:^|:)(\d{12})(?::|$)/)?.[1];
+          if(id)crossAccts.push(id);
+        }
       }
     });
-    const findings = (complianceFindings || []).filter(function(f) { return f.framework === 'IAM' && (f.resource === role.RoleName || f.resource === (role.Arn || '')); });
+    const external=[...new Set(crossAccts.filter(id=>owner && id!==owner))];
     const policyCount = (role.RolePolicyList || []).length + (role.AttachedManagedPolicies || []).length;
     const policyNames = (role.AttachedManagedPolicies || []).map(function(p) { return p.PolicyName || p.PolicyArn || ''; });
-    const roleAcct = (role.Arn || '').match(/:(\d{12}):/);
-    items.push({ name: role.RoleName || '', arn: role.Arn || '', type: 'Role', created: created, lastUsed: lastUsed, isAdmin: role._isAdmin || false, hasWildcard: role._hasWildcard || false, crossAccounts: Array.from(new Set(crossAccts)), policies: policyCount, policyNames: policyNames, permBoundary: role.PermissionsBoundary ? role.PermissionsBoundary.PermissionsBoundaryArn : '', findings: findings, _accountId: roleAcct ? roleAcct[1] : '', _raw: role });
+    items.push({ name: role.RoleName || '', arn: role.Arn || '', type: 'Role', created: created, lastUsed: lastUsed, isAdmin: role._isAdmin || false, hasWildcard: role._hasWildcard || false, crossAccounts: external, policies: policyCount, policyNames: policyNames, permBoundary: role.PermissionsBoundary ? role.PermissionsBoundary.PermissionsBoundaryArn : '', findings: scopedFindings('Role',role.RoleName,role.Arn,owner), _accountId: owner, _raw: role });
   });
   // Process users
   (iamData.users || []).forEach(function(user) {
-    const created = user.CreateDate ? new Date(user.CreateDate) : null;
-    const lastUsed = user.PasswordLastUsed ? new Date(user.PasswordLastUsed) : null;
-    const hasMFA = (user.MFADevices || []).length > 0;
-    const hasConsole = !!user.LoginProfile;
-    const activeKeys = (user.AccessKeys || []).filter(function(k) { return k.Status === 'Active'; }).length;
-    const findings = (complianceFindings || []).filter(function(f) { return f.framework === 'IAM' && (f.resource === user.UserName || f.resource === (user.Arn || '')); });
+    const created=validDate(user.CreateDate);
+    const lastUsed=validDate(user.PasswordLastUsed);
+    const hasMFA=Array.isArray(user.MFADevices)?user.MFADevices.length>0:null;
+    const hasConsole=user.LoginProfile===null?false:
+      user.LoginProfile && typeof user.LoginProfile==='object'?true:null;
+    const activeKeys=Array.isArray(user.AccessKeys)?
+      user.AccessKeys.filter(k=>k.Status==='Active').length:null;
     const policyCount = (user.UserPolicyList || []).length + (user.AttachedManagedPolicies || []).length;
     const policyNames = (user.AttachedManagedPolicies || []).map(function(p) { return p.PolicyName || p.PolicyArn || ''; });
     // Detect admin for users by analyzing actual policy documents
@@ -633,9 +606,9 @@ function prepareIAMReviewData(iamData) {
     // Check inline policies
     (user.UserPolicyList || []).forEach(function(p) { if (uIsAdmin) return; let doc = _safePolicyParse(p.PolicyDocument); _stmtArr(doc.Statement).forEach(function(s) { if (s.Effect === 'Allow') { let a = Array.isArray(s.Action) ? s.Action : [s.Action || '']; let r = Array.isArray(s.Resource) ? s.Resource : [s.Resource || '']; if (a.some(function(x) { return x === '*'; }) && r.some(function(x) { return x === '*'; })) uIsAdmin = true; } }); });
     // Check managed policies
-    (user.AttachedManagedPolicies || []).forEach(function(mp) { if (uIsAdmin) return; let pol = (iamData.policies || []).find(function(p) { return p.Arn === mp.PolicyArn || p.PolicyName === mp.PolicyName; }); if (pol) { let ver = (pol.PolicyVersionList || []).find(function(v) { return v.IsDefaultVersion; }); if (ver) { _stmtArr((_safePolicyParse(ver.Document)).Statement).forEach(function(s) { if (s.Effect === 'Allow') { let a = Array.isArray(s.Action) ? s.Action : [s.Action || '']; let r = Array.isArray(s.Resource) ? s.Resource : [s.Resource || '']; if (a.some(function(x) { return x === '*'; }) && r.some(function(x) { return x === '*'; })) uIsAdmin = true; } }); } } });
-    const userAcct = (user.Arn || '').match(/:(\d{12}):/);
-    items.push({ name: user.UserName || '', arn: user.Arn || '', type: 'User', created: created, lastUsed: lastUsed, isAdmin: uIsAdmin, hasWildcard: false, crossAccounts: [], policies: policyCount, policyNames: policyNames, permBoundary: user.PermissionsBoundary ? user.PermissionsBoundary.PermissionsBoundaryArn : '', findings: findings, _accountId: userAcct ? userAcct[1] : '', hasMFA: hasMFA, hasConsole: hasConsole, activeKeys: activeKeys, _raw: user });
+    (user.AttachedManagedPolicies || []).forEach(function(mp) { if (uIsAdmin) return; let pol = (iamData.policies || []).find(function(p) { return mp.PolicyArn ? p.Arn === mp.PolicyArn : p.PolicyName === mp.PolicyName; }); if (pol) { let ver = (pol.PolicyVersionList || []).find(function(v) { return v.IsDefaultVersion; }); if (ver) { _stmtArr((_safePolicyParse(ver.Document)).Statement).forEach(function(s) { if (s.Effect === 'Allow') { let a = Array.isArray(s.Action) ? s.Action : [s.Action || '']; let r = Array.isArray(s.Resource) ? s.Resource : [s.Resource || '']; if (a.some(function(x) { return x === '*'; }) && r.some(function(x) { return x === '*'; })) uIsAdmin = true; } }); } } });
+    const owner=user._accountId||user.Arn?.split(':')[4]||'';
+    items.push({ name: user.UserName || '', arn: user.Arn || '', type: 'User', created: created, lastUsed: lastUsed, isAdmin: uIsAdmin, hasWildcard: false, crossAccounts: [], policies: policyCount, policyNames: policyNames, permBoundary: user.PermissionsBoundary ? user.PermissionsBoundary.PermissionsBoundaryArn : '', findings: scopedFindings('User',user.UserName,user.Arn,owner), _accountId: owner, hasMFA: hasMFA, hasConsole: hasConsole, activeKeys: activeKeys, _raw: user });
   });
   _iamReviewData = items;
   return items;

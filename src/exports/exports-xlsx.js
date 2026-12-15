@@ -288,21 +288,22 @@ function _rptBuildXlsxSummary(wb, preFilteredFindings, acctFilter=_rptGetAccount
   // Infrastructure Overview section
   if(c){
     _xlsxSummarySection(ws,r,'INFRASTRUCTURE OVERVIEW',cols);r++;
-    var counts=[['VPCs',_sf(c.vpcs).length],['Subnets',_sf(c.subnets).length],
-      ['EC2 Instances',_sf(c.instances).length],['RDS Databases',_sf(c.rdsInstances).length],
-      ['Load Balancers',_sf(c.albs).length],['ECS Services',_sf(c.ecsServices).length],
-      ['Lambda Functions',_sf(c.lambdaFns).length],['Security Groups',_sf(c.sgs).length]];
+    const count = key => reportCount(c,key,_sf(c[key]),acctFilter);
+    var counts=[['VPCs',count('vpcs')],['Subnets',count('subnets')],
+      ['EC2 Instances',count('instances')],['RDS Databases',count('rdsInstances')],
+      ['Load Balancers',count('albs')],['ECS Services',count('ecsServices')],
+      ['Lambda Functions',count('lambdaFns')],['Security Groups',count('sgs')]];
     // Two-column layout: resource pairs side by side
     for(let i=0;i<counts.length;i+=2){
       var lAddr=XLSX.utils.encode_cell({r:r,c:0});
       ws[lAddr]={v:counts[i][0],t:'s',s:{font:{bold:true,sz:10,color:{rgb:_XLSX_COLORS.labelFg},name:'Calibri'},border:xlsxBorder(),alignment:{vertical:'center'}}};
       var vAddr=XLSX.utils.encode_cell({r:r,c:1});
-      ws[vAddr]={v:counts[i][1],t:'n',s:{font:{bold:true,sz:11,color:{rgb:_XLSX_COLORS.valueFg},name:'Calibri'},border:xlsxBorder(),alignment:{horizontal:'center',vertical:'center'}}};
+      ws[vAddr]={v:counts[i][1],t:typeof counts[i][1]==='number'?'n':'s',s:{font:{bold:true,sz:11,color:{rgb:_XLSX_COLORS.valueFg},name:'Calibri'},border:xlsxBorder(),alignment:{horizontal:'center',vertical:'center'}}};
       if(i+1<counts.length){
         var l2=XLSX.utils.encode_cell({r:r,c:2});
         ws[l2]={v:counts[i+1][0],t:'s',s:{font:{bold:true,sz:10,color:{rgb:_XLSX_COLORS.labelFg},name:'Calibri'},border:xlsxBorder(),alignment:{vertical:'center'}}};
         var v2=XLSX.utils.encode_cell({r:r,c:3});
-        ws[v2]={v:counts[i+1][1],t:'n',s:{font:{bold:true,sz:11,color:{rgb:_XLSX_COLORS.valueFg},name:'Calibri'},border:xlsxBorder(),alignment:{horizontal:'center',vertical:'center'}}};
+        ws[v2]={v:counts[i+1][1],t:typeof counts[i+1][1]==='number'?'n':'s',s:{font:{bold:true,sz:11,color:{rgb:_XLSX_COLORS.valueFg},name:'Calibri'},border:xlsxBorder(),alignment:{horizontal:'center',vertical:'center'}}};
       }
       r++;
     }
@@ -457,12 +458,11 @@ function _rptBuildXlsxInventory(wb){
     return (arr||[]).filter(function(r){return (r._accountId||'')===acctFilter});
   }
   // Shared lookups
-  var _invSubVpc={};(c.subnets||[]).forEach(function(s){if(s.SubnetId)_invSubVpc[s.SubnetId]=s.VpcId||''});
-  var _invInstVpc={};(c.instances||[]).forEach(function(i){if(i.InstanceId)_invInstVpc[i.InstanceId]=i.VpcId||_invSubVpc[i.SubnetId]||''});
+  const lookup=buildVpcIndex(c);
   function _a(r){return _rptAccountLabel(r._accountId)||''}
   function _r(r){return r._region||''}
   _af(c.vpcs).forEach(function(v){
-    rows.push([_a(v),_r(v),v.VpcId,'VPC',v.VpcId,_rptTagName(v),v.CidrBlock,v.State||'available','']);
+    rows.push([_a(v),_r(v),v.VpcId,'VPC',v.VpcId,_rptTagName(v),v.CidrBlock,v.State||'Unknown','']);
   });
   _af(c.subnets).forEach(function(s){
     var pub=getSubnetVisibility(c,s);
@@ -471,50 +471,53 @@ function _rptBuildXlsxInventory(wb){
   _af(c.instances).forEach(function(i){
     var state=i.State?i.State.Name:'';
     var az=i.Placement?i.Placement.AvailabilityZone:'';
-    rows.push([_a(i),_r(i),i.VpcId||_invSubVpc[i.SubnetId]||'','EC2',i.InstanceId,_rptTagName(i),i.InstanceType,state,az]);
+    rows.push([_a(i),_r(i),lookup.resolve(i),'EC2',i.InstanceId,_rptTagName(i),i.InstanceType,state,az]);
   });
   _af(c.rdsInstances).forEach(function(d){
     var vpc=(d.DBSubnetGroup&&d.DBSubnetGroup.VpcId)||'';
-    rows.push([_a(d),_r(d),vpc,'RDS',d.DBInstanceIdentifier,d.DBInstanceIdentifier,d.Engine+' / '+d.DBInstanceClass,d.MultiAZ?'Multi-AZ':'Single-AZ',d.StorageType||'']);
+    const placement=d.MultiAZ===true?'Multi-AZ':d.MultiAZ===false?'Single-AZ':'Unknown placement';
+    rows.push([_a(d),_r(d),vpc,'RDS',d.DBInstanceIdentifier,d.DBInstanceIdentifier,
+      [d.Engine,d.DBInstanceClass].filter(Boolean).join(' / '),d.DBInstanceStatus||'Unknown',[placement,d.StorageType].filter(Boolean).join(' / ')]);
   });
   _af(c.albs).forEach(function(a){
-    rows.push([_a(a),_r(a),a.VpcId||'',getLoadBalancerLabel(a.Type),a.LoadBalancerName||'',a.LoadBalancerName,a.Type||'Unknown',a.Scheme||'',(a.AvailabilityZones||[]).length+' AZs']);
+    rows.push([_a(a),_r(a),a.VpcId||'',getLoadBalancerLabel(a.Type),a.LoadBalancerName||'',a.LoadBalancerName,a.Type||'Unknown',a.State?.Code||'Unknown',[a.Scheme,inventorySize(a.AvailabilityZones)+' AZs'].filter(Boolean).join(' / ')]);
   });
   _af(c.ecsServices).forEach(function(s){
-    var nc=s.networkConfiguration&&s.networkConfiguration.awsvpcConfiguration;
-    var sid=nc&&nc.subnets&&nc.subnets[0]?nc.subnets[0]:'';
-    rows.push([_a(s),_r(s),sid?_invSubVpc[sid]||'':'','ECS',s.serviceName||'',s.serviceName,s.launchType||'FARGATE',s.runningCount+'/'+s.desiredCount+' tasks','']);
+    const tasks=(s.runningCount??'Unknown')+'/'+(s.desiredCount??'Unknown')+' tasks';
+    rows.push([_a(s),_r(s),lookup.resolve(s),'ECS',s.serviceName||'',s.serviceName,s.launchType||'Unknown',s.status||'Unknown',tasks]);
   });
   _af(c.lambdaFns).forEach(function(fn){
-    var vpc=(fn.VpcConfig&&fn.VpcConfig.VpcId)||'';
-    rows.push([_a(fn),_r(fn),vpc,'Lambda',fn.FunctionName||'',fn.FunctionName,fn.Runtime||'',fn.MemorySize+'MB / '+fn.Timeout+'s','']);
+    const vpc=lookup.resolve(fn);
+    const state=fn.State || 'Unknown';
+    rows.push([_a(fn),_r(fn),vpc,'Lambda',fn.FunctionName||'',fn.FunctionName,fn.Runtime||'',state,
+      [fn.MemorySize!=null?fn.MemorySize+'MB':'',fn.Timeout!=null?fn.Timeout+'s':''].filter(Boolean).join(' / ')]);
   });
   _af(c.sgs).forEach(function(sg){
-    var rules=(sg.IpPermissions||[]).length+' inbound, '+(sg.IpPermissionsEgress||[]).length+' outbound';
+    var rules=inventorySize(sg.IpPermissions)+' inbound, '+inventorySize(sg.IpPermissionsEgress)+' outbound';
     rows.push([_a(sg),_r(sg),sg.VpcId||'','Security Group',sg.GroupId,sg.GroupName||_rptTagName(sg),rules,'','']);
   });
   _af(c.nacls).forEach(function(n){
-    var entries=(n.Entries||[]).length+' rules';
-    rows.push([_a(n),_r(n),n.VpcId||'','NACL',n.NetworkAclId,_rptTagName(n),entries,n.IsDefault?'Default':'Custom','']);
+    var entries=inventorySize(n.Entries)+' rules';
+    rows.push([_a(n),_r(n),n.VpcId||'','NACL',n.NetworkAclId,_rptTagName(n),entries,n.IsDefault===true?'Default':n.IsDefault===false?'Custom':'Unknown','']);
   });
   _af(c.rts).forEach(function(rt){
-    var routes=(rt.Routes||[]).length+' routes';
+    var routes=inventorySize(rt.Routes)+' routes';
     rows.push([_a(rt),_r(rt),rt.VpcId||'','Route Table',rt.RouteTableId,_rptTagName(rt),routes,'','']);
   });
   _af(c.volumes).forEach(function(v){
     var att=(v.Attachments||[])[0];
-    var vpc=att?_invInstVpc[att.InstanceId]||'':'';
-    rows.push([_a(v),_r(v),vpc,'EBS Volume',v.VolumeId,_rptTagName(v),v.VolumeType+' / '+v.Size+'GB',v.State||'',att?att.Device||'':'unattached']);
+    const vpc=lookup.volume(v);
+    rows.push([_a(v),_r(v),vpc,'EBS Volume',v.VolumeId,_rptTagName(v),[v.VolumeType,v.Size!=null?v.Size+'GB':''].filter(Boolean).join(' / '),v.State||'',att?att.Device||'':Array.isArray(v.Attachments)?'unattached':'Unknown']);
   });
   _af(c.snapshots).forEach(function(s){
-    rows.push([_a(s),_r(s),'','EBS Snapshot',s.SnapshotId,_rptTagName(s),s.VolumeSize+'GB',s.State||'',s.Description||'']);
+    rows.push([_a(s),_r(s),'','EBS Snapshot',s.SnapshotId,_rptTagName(s),s.VolumeSize!=null?s.VolumeSize+'GB':'Unknown',s.State||'',s.Description||'']);
   });
   _af(c.enis).forEach(function(e){
     rows.push([_a(e),_r(e),e.VpcId||'','ENI',e.NetworkInterfaceId,_rptTagName(e),e.InterfaceType||'',e.Status||'',e.PrivateIpAddress||'']);
   });
   _af(c.igws).forEach(function(g){
     var att=(g.Attachments||[])[0];
-    rows.push([_a(g),_r(g),att?att.VpcId||'':'','IGW',g.InternetGatewayId,_rptTagName(g),'',att?att.State||'':'detached','']);
+    rows.push([_a(g),_r(g),att?att.VpcId||'':'','IGW',g.InternetGatewayId,_rptTagName(g),'',att?att.State||'Unknown':Array.isArray(g.Attachments)?'detached':'Unknown','']);
   });
   _af(c.nats).forEach(function(n){
     rows.push([_a(n),_r(n),n.VpcId||'','NAT Gateway',n.NatGatewayId,_rptTagName(n),'',n.State||'',n.SubnetId||'']);
@@ -523,25 +526,24 @@ function _rptBuildXlsxInventory(wb){
     rows.push([_a(ep),_r(ep),ep.VpcId||'','VPC Endpoint',ep.VpcEndpointId,ep.ServiceName||'',ep.VpcEndpointType||'',ep.State||'','']);
   });
   _af(c.ecacheClusters).forEach(function(ec){
-    rows.push([_a(ec),_r(ec),ec.VpcId||'','ElastiCache',ec.CacheClusterId,ec.CacheClusterId,ec.Engine+' / '+ec.CacheNodeType,ec.CacheClusterStatus||'',ec.NumCacheNodes+' nodes']);
+    rows.push([_a(ec),_r(ec),lookup.resolve(ec),'ElastiCache',ec.CacheClusterId,ec.CacheClusterId,[ec.Engine,ec.CacheNodeType].filter(Boolean).join(' / '),ec.CacheClusterStatus||'',(ec.NumCacheNodes??'Unknown')+' nodes']);
   });
   _af(c.redshiftClusters).forEach(function(rs){
-    rows.push([_a(rs),_r(rs),rs.VpcId||'','Redshift',rs.ClusterIdentifier,rs.ClusterIdentifier,rs.NodeType,rs.ClusterStatus||'',rs.NumberOfNodes+' nodes']);
+    rows.push([_a(rs),_r(rs),rs.VpcId||'','Redshift',rs.ClusterIdentifier,rs.ClusterIdentifier,rs.NodeType,rs.ClusterStatus||'',(rs.NumberOfNodes??'Unknown')+' nodes']);
   });
   _af(c.s3bk).forEach(function(b){
     rows.push([_a(b),_r(b),'','S3 Bucket',b.Name,b.Name,'','',b.CreationDate||'']);
   });
   _af(c.peerings).forEach(function(p){
     var req=p.RequesterVpcInfo||{};var acc=p.AccepterVpcInfo||{};
-    rows.push([_a(p),_r(p),req.VpcId||'','VPC Peering',p.VpcPeeringConnectionId,_rptTagName(p),req.CidrBlock+' <> '+acc.CidrBlock,p.Status?p.Status.Code:'','']);
+    rows.push([_a(p),_r(p),req.VpcId||'','VPC Peering',p.VpcPeeringConnectionId,_rptTagName(p),(req.CidrBlock||'Unknown')+' <> '+(acc.CidrBlock||'Unknown'),p.Status?p.Status.Code:'','']);
   });
   _af(c.zones).forEach(function(z){
-    var recs=c.recsByZone&&c.recsByZone[z.Id]?c.recsByZone[z.Id].length:z.ResourceRecordSetCount||0;
-    var vis=z.Config&&z.Config.PrivateZone?'private':'public';
-    rows.push([_a(z),_r(z),'','Route 53',z.Id,z.Name||z.Id,recs+' records',vis,'']);
+    const {records,visibility}=zoneInventory(c,z);
+    rows.push([_a(z),_r(z),'','Route 53',z.Id,z.Name||z.Id,records,visibility,'']);
   });
   _af(c.wafAcls).forEach(function(w){
-    var ruleCount=(w.Rules||[]).length;
+    var ruleCount=inventorySize(w.Rules);
     rows.push([_a(w),_r(w),'','WAF',w.Id||w.Name,w.Name||w.Id||'',ruleCount+' rules','','']);
   });
   _af(c.cfDistributions).forEach(function(cf){
@@ -554,7 +556,7 @@ function _rptBuildXlsxInventory(wb){
     rows.push([_a(t),_r(t),t.VpcId||'','TGW Attachment',t.TransitGatewayAttachmentId||t.TransitGatewayId||'',_rptTagName(t)||'',t.ResourceType||'',t.State||'','']);
   });
   _af(c.tgs).forEach(function(tg){
-    rows.push([_a(tg),_r(tg),tg.VpcId||'','Target Group',tg.TargetGroupName||'',tg.TargetGroupName||'',tg.Protocol+':'+tg.Port,tg.TargetType||'','']);
+    rows.push([_a(tg),_r(tg),tg.VpcId||'','Target Group',tg.TargetGroupName||'',tg.TargetGroupName||'',[tg.Protocol,tg.Port].filter(Boolean).join(':'),tg.TargetType||'','']);
   });
   if(!rows.length) return;
   // Replace empty cells with "-" so XLSX has no blank gaps
@@ -723,7 +725,7 @@ export async function exportFullXlsx(){
     _rptBuildXlsxAppSummary(wb);
     _rptBuildXlsxIAMReview(wb);
     _rptBuildXlsxCompliance(wb);
-    _addRuleResultSheet(wb,'all');
+    _addRuleResultSheet(wb,_rptGetAccountFilter());
     _rptBuildXlsxFirewall(wb);
     _rptBuildXlsxBUDR(wb);
     _rptBuildXlsxActionPlan(wb);
@@ -796,7 +798,7 @@ function _rptBuildXlsxIAMReview(wb){
       r.policies,r.findings.length,
       r.crossAccounts.length?r.crossAccounts.join(', '):'Unknown',
       r.created?r.created.toISOString().split('T')[0]:'Unknown',
-      r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Never'];
+      r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Unknown'];
   });
   _xlsxAddSheet(wb,'IAM Review',headers,rows,{minWidths:[24,10,10,8,10,10,10,28,14,14]});
   // Highlight admin cells (col 2) in red
@@ -842,15 +844,15 @@ function _rptBuildXlsxFirewall(wb){
   if(sgs.length){
     var sgHeaders=['Account','Region','Group ID','Name','VPC','Inbound Rules','Outbound Rules','Open to Internet'];
     var sgRows=sgs.map(function(sg){
-      var inbound=(sg.IpPermissions||[]).length;
-      var outbound=(sg.IpPermissionsEgress||[]).length;
+      const inbound=inventorySize(sg.IpPermissions);
+      const outbound=inventorySize(sg.IpPermissionsEgress);
       var openNet=false;
       (sg.IpPermissions||[]).forEach(function(p){
         (p.IpRanges||[]).forEach(function(r){if(r.CidrIp==='0.0.0.0/0')openNet=true});
         (p.Ipv6Ranges||[]).forEach(function(r){if(r.CidrIpv6==='::/0')openNet=true});
       });
       return [_rptAccountLabel(sg._accountId)||'',sg._region||'',sg.GroupId,sg.GroupName||_rptTagName(sg),
-        sg.VpcId||'',inbound,outbound,openNet?'YES':'No'];
+        sg.VpcId||'',inbound,outbound,openNet?'YES':Array.isArray(sg.IpPermissions)?'No':'Unknown'];
     });
     _xlsxAddSheet(wb,'Security Groups',sgHeaders,sgRows,{minWidths:[16,14,22,22,22,14,14,16]});
     // Highlight open-to-internet cells in red
@@ -873,7 +875,7 @@ function _rptBuildXlsxFirewall(wb){
     var naclRows=nacls.map(function(n){
       var subs=(n.Associations||[]).map(function(a){return a.SubnetId}).filter(Boolean).join(', ');
       return [_rptAccountLabel(n._accountId)||'',n._region||'',n.NetworkAclId,_rptTagName(n),
-        n.VpcId||'',(n.Entries||[]).length,n.IsDefault?'Yes':'No',subs||'Unknown'];
+        n.VpcId||'',inventorySize(n.Entries),n.IsDefault==null?'Unknown':n.IsDefault?'Yes':'No',subs||(Array.isArray(n.Associations)?'None':'Unknown')];
     });
     _xlsxAddSheet(wb,'NACLs',naclHeaders,naclRows,{minWidths:[16,14,22,22,22,10,10,30]});
   }
@@ -883,8 +885,10 @@ function _rptBuildXlsxFirewall(wb){
     var rtHeaders=['Account','Region','Route Table ID','Name','VPC','Routes','Subnets'];
     var rtRows=rts.map(function(rt){
       var subs=(rt.Associations||[]).filter(function(a){return a.SubnetId}).map(function(a){return a.SubnetId}).join(', ');
+      const association=subs||(rt.Associations?.some(a=>a.Main===true)?'(main)':
+        Array.isArray(rt.Associations)?'No explicit subnets':'Unknown');
       return [_rptAccountLabel(rt._accountId)||'',rt._region||'',rt.RouteTableId,_rptTagName(rt),
-        rt.VpcId||'',(rt.Routes||[]).length,subs||'(main)'];
+        rt.VpcId||'',inventorySize(rt.Routes),association];
     });
     _xlsxAddSheet(wb,'Route Tables',rtHeaders,rtRows,{minWidths:[16,14,22,22,22,10,30]});
   }
@@ -912,7 +916,7 @@ export async function generateXlsx(){
     }
     if(enabled.indexOf('budr')>=0) _rptBuildXlsxBUDR(wb);
     if(enabled.indexOf('iam-review')>=0) _rptBuildXlsxIAMReview(wb);
-    if(enabled.indexOf('firewall')>=0) _rptBuildXlsxFirewall(wb);
+    if(enabled.includes('inventory') || enabled.includes('firewall')) _rptBuildXlsxFirewall(wb);
     if(enabled.indexOf('inventory')>=0) _rptBuildXlsxInventory(wb);
     if(enabled.indexOf('action-plan')>=0) _rptBuildXlsxActionPlan(wb);
     if(enabled.indexOf('app-summary')>=0) _rptBuildXlsxAppSummary(wb);

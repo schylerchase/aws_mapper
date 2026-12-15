@@ -27,11 +27,19 @@ function guardDuty(items) {
   const states=items.map(d=>d.Status==='ENABLED'?'PASS':d.Status==='DISABLED'?'FAIL':'UNKNOWN');
   return result(combined(states),items.length?items.length+' detector(s)'+(disabled?', '+disabled+' feature(s) disabled':''):'No detectors');
 }
+function standards(items) {
+  const states = items.map(s => s.StandardsStatus === 'READY' ? 'PASS' :
+    s.StandardsStatus === 'INCOMPLETE' ? 'PARTIAL' : 'UNKNOWN');
+  const ready = states.filter(s => s === 'PASS').length;
+  return result(combined(states),items.length ? ready+' of '+items.length+' standards ready' : 'No enabled standards returned');
+}
 function alarms(items) {
   const ok=items.filter(a=>a.StateValue==='OK').length;
   const alert=items.filter(a=>a.StateValue==='ALARM').length;
   const states=items.map(a=>a.StateValue==='OK'?'PASS':a.StateValue==='ALARM'?'PARTIAL':'UNKNOWN');
-  return result(combined(states,'N/A'),items.length?items.length+' alarm(s): '+ok+' OK, '+alert+' ALARM':'No alarms');
+  const other = items.length-ok-alert;
+  const details = items.length+' alarm(s): '+ok+' OK, '+alert+' ALARM'+(other?', '+other+' insufficient data or unknown':'');
+  return result(combined(states,'N/A'),items.length?details:'No alarms');
 }
 function recorders(items) {
   const states=items.map(r=>{
@@ -61,7 +69,7 @@ const services=[
   ['flowLogs',0,'Flow Logs','VPC Flow Logs',(_,ctx,vpcs)=>getFlowLogPosture(ctx,vpcs)],
   ['cwAlarms',0,'CloudWatch Alarms','CloudWatch Alarms',alarms],
   ['configRecorders',1,'Config','AWS Config',recorders],
-  ['securityHubStds',1,'Security Hub','Security Hub',a=>result(a.length?'PASS':'FAIL',a.length?a.length+' standard(s) enabled':'No enabled standards returned')],
+  ['securityHubStds',1,'Security Hub','Security Hub',standards],
   ['accessAnalyzers',1,'Access Analyzer','IAM Access Analyzer',a=>result(combined(a.map(r=>r.status==='ACTIVE'?'PASS':r.status?'FAIL':'UNKNOWN')),a.length?a.length+' analyzer(s)':'Not configured')],
   ['configRules',1,'Config Rules','Config Rules',a=>result(a.length?'PASS':'FAIL',a.length?a.length+' rule(s)':'No rules')],
   ['kmsKeys',2,'KMS','KMS Keys',kms],

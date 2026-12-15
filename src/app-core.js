@@ -383,6 +383,17 @@ function _capturePostureSources(ctx) {
   return [{collectionIssues:_flatCollectionIssues,...capturePostureSource(accounts.length === 1 ? accounts[0] : '', '', id=>id==='in_iam'?gv(id):_cachedParse(id))}];
 }
 
+function refreshRecoveryReports(){
+  if(!_rlCtx||_importedReportData)return;
+  _complianceDataFP='';
+  _complianceCachedFindings=null;
+  _budrCachedFindings=null;
+  _budrCachedAssessments=null;
+  _invalidateInventoryData();
+  invalidateComplianceCache();
+  _runComplianceWithCache(_rlCtx);
+}
+
 function _runComplianceWithCache(ctx){
   ctx._postureSources = _capturePostureSources(ctx);
   const fp=_dataFingerprint(ctx._postureSources);
@@ -455,8 +466,8 @@ var _RPT_MODULES=[
    desc:function(){
      if(!_rlCtx)return _importedReportData?'Imported report data':'No data';
      const account=_rptGetAccountFilter();
-     const vpcs=_rptFilterByAccount(_rlCtx.vpcs||[],account).length;
-     const ec2=_rptFilterByAccount(_rlCtx.instances||[],account).length;
+     const count=key=>reportCount(_rlCtx,key,_rptFilterByAccount(_rlCtx[key]||[],account),account);
+     const vpcs=count('vpcs'),ec2=count('instances');
      return vpcs+(vpcs===1?' VPC, ':' VPCs, ')+ec2+' EC2';
    },
    render:function(ctx,opts){return _rptExecSummary(ctx,opts)}},
@@ -1968,16 +1979,13 @@ function generateRemediationCLI(findings){
 // _appSummaryState, _APP_TYPE_SUGGESTIONS) moved to governance.js module
 // Shared inventory row-building helpers / used by both sync and async paths
 function _invHelpers(ctx){
-  var vpcNameMap={};
-  (ctx.vpcs||[]).forEach(function(v){vpcNameMap[v.VpcId]=gn(v,v.VpcId)});
-  var subVpcMap={};(ctx.subnets||[]).forEach(function(s){if(s.SubnetId)subVpcMap[s.SubnetId]=s.VpcId||''});
-  var instVpcMap={};(ctx.instances||[]).forEach(function(i){if(i.InstanceId)instVpcMap[i.InstanceId]=i.VpcId||subVpcMap[i.SubnetId]||''});
+  const lookup=buildVpcIndex(ctx);
   function tag(obj){var t=(obj.Tags||obj.tags||[]).find(function(x){return x.Key==='Name'});return t?t.Value:''}
   function tags(obj){var m={};(obj.Tags||obj.tags||[]).forEach(function(t){m[t.Key]=t.Value});return m}
   function mkRow(id,type,name,obj,extra){
     return{id:id,type:type,name:name,
       account:obj._accountLabel||obj._accountId||'',region:obj._region||'',
-      vpcId:extra.vpcId||'',vpcName:extra.vpcId?vpcNameMap[extra.vpcId]||'':'',
+      vpcId:extra.vpcId||'',vpcName:lookup.name(obj,extra.vpcId),
       subnetId:extra.subnetId||'',az:extra.az||'',
       state:extra.state||'',config:extra.config||'',tags:tags(obj),
       encrypted:extra.encrypted!=null?extra.encrypted:null,sgCount:extra.sgCount||0,
@@ -1985,11 +1993,11 @@ function _invHelpers(ctx){
       compliancePass:0,complianceFail:0,
       _raw:obj,_related:extra.related||[]};
   }
-  return{subVpcMap:subVpcMap,instVpcMap:instVpcMap,tag:tag,tags:tags,mkRow:mkRow};
+  return {lookup,tag,tags,mkRow};
 }
 // Build resource rows for types 1-9 (VPC through Redshift)
 function _invBuildGroup1(ctx,rows,h){
-  var subVpcMap=h.subVpcMap,tag=h.tag,mkRow=h.mkRow;
+  const {lookup,tag,mkRow}=h;
   // 1. VPCs
   (ctx.vpcs||[]).forEach(function(v){
     rows.push(mkRow(v.VpcId,'VPC',tag(v)||v.VpcId,v,{vpcId:v.VpcId,config:v.CidrBlock||'',state:v.State||''}));
@@ -2002,26 +2010,25 @@ function _invBuildGroup1(ctx,rows,h){
   // 3. EC2
   (ctx.instances||[]).forEach(function(i){
     var sgs=(i.SecurityGroups||[]).map(function(g){return g.GroupId});
-    rows.push(mkRow(i.InstanceId,'EC2',tag(i)||i.InstanceId,i,{vpcId:i.VpcId||subVpcMap[i.SubnetId]||'',subnetId:i.SubnetId||'',az:i.Placement?i.Placement.AvailabilityZone:'',config:i.InstanceType||'',state:i.State?i.State.Name||'':'',sgCount:sgs.length,related:sgs}));
+    rows.push(mkRow(i.InstanceId,'EC2',tag(i)||i.InstanceId,i,{vpcId:lookup.resolve(i),subnetId:i.SubnetId||'',az:i.Placement?i.Placement.AvailabilityZone:'',config:i.InstanceType||'',state:i.State?i.State.Name||'':'',sgCount:sgs.length,related:sgs}));
   });
   // 4. RDS
   (ctx.rdsInstances||[]).forEach(function(db){
     var vpcId=(db.DBSubnetGroup&&db.DBSubnetGroup.VpcId)||'';
-    rows.push(mkRow(db.DBInstanceIdentifier,'RDS',db.DBInstanceIdentifier,db,{vpcId:vpcId,az:db.AvailabilityZone||'',config:(db.Engine||'')+' '+(db.DBInstanceClass||''),state:db.DBInstanceStatus||'',encrypted:!!db.StorageEncrypted}));
+    rows.push(mkRow(db.DBInstanceIdentifier,'RDS',db.DBInstanceIdentifier,db,{vpcId:vpcId,az:db.AvailabilityZone||'',config:(db.Engine||'')+' '+(db.DBInstanceClass||''),state:db.DBInstanceStatus||'',encrypted:db.StorageEncrypted}));
   });
   // 5. Lambda
   (ctx.lambdaFns||[]).forEach(function(fn){
     var vc=fn.VpcConfig||{};
-    var vpcId=vc.VpcId||'';
+    const vpcId=lookup.resolve(fn);
     var subId=(vc.SubnetIds&&vc.SubnetIds[0])||'';
-    rows.push(mkRow(fn.FunctionName,'Lambda',fn.FunctionName,fn,{vpcId:vpcId,subnetId:subId,config:(fn.Runtime||'')+(fn.MemorySize?' '+fn.MemorySize+'MB':''),state:fn.State||'Active'}));
+    rows.push(mkRow(fn.FunctionName,'Lambda',fn.FunctionName,fn,{vpcId:vpcId,subnetId:subId,config:(fn.Runtime||'')+(fn.MemorySize?' '+fn.MemorySize+'MB':''),state:fn.State||'Unknown'}));
   });
   // 6. ECS / use serviceName as ID
   (ctx.ecsServices||[]).forEach(function(svc){
     var nc=svc.networkConfiguration&&svc.networkConfiguration.awsvpcConfiguration;
     var subId=nc&&nc.subnets&&nc.subnets[0]?nc.subnets[0]:'';
-    var vpcId='';
-    if(subId){var subObj=(ctx.subnets||[]).find(function(s){return s.SubnetId===subId});if(subObj)vpcId=subObj.VpcId||''}
+    const vpcId=lookup.resolve(svc);
     var cpu=svc.cpu||'';var mem=svc.memory||'';
     rows.push(mkRow(svc.serviceName,'ECS',svc.serviceName,svc,{vpcId:vpcId,subnetId:subId,config:(svc.launchType||'')+' '+(cpu?cpu+'/':'')+(mem||''),state:svc.status||''}));
   });
@@ -2031,37 +2038,36 @@ function _invBuildGroup1(ctx,rows,h){
   });
   // 8. ElastiCache
   (ctx.ecacheClusters||[]).forEach(function(ec){
-    var vpcId=ec.VpcId||(ec.CacheSubnetGroupName?'':'');
-    if(!vpcId&&ec.CacheNodes&&ec.CacheNodes[0]){var cn=ec.CacheNodes[0];if(cn.SubnetId)vpcId=subVpcMap[cn.SubnetId]||''}
+    const vpcId=lookup.resolve(ec);
     rows.push(mkRow(ec.CacheClusterId,'ElastiCache',ec.CacheClusterId,ec,{vpcId:vpcId,config:(ec.Engine||'')+' '+(ec.CacheNodeType||''),state:ec.CacheClusterStatus||''}));
   });
   // 9. Redshift
   (ctx.redshiftClusters||[]).forEach(function(rs){
-    rows.push(mkRow(rs.ClusterIdentifier,'Redshift',rs.ClusterIdentifier,rs,{vpcId:rs.VpcId||'',config:(rs.NodeType||'')+' x'+(rs.NumberOfNodes||1),state:rs.ClusterStatus||'',encrypted:!!rs.Encrypted}));
+    rows.push(mkRow(rs.ClusterIdentifier,'Redshift',rs.ClusterIdentifier,rs,{vpcId:rs.VpcId||'',config:(rs.NodeType||'')+' x'+(rs.NumberOfNodes ?? 'Unknown'),state:rs.ClusterStatus||'',encrypted:rs.Encrypted}));
   });
 }
 // Build resource rows for types 10-16 (SGs through ENIs)
 function _invBuildGroup2(ctx,rows,h){
-  var subVpcMap=h.subVpcMap,tag=h.tag,mkRow=h.mkRow;
+  const {tag,mkRow}=h;
   // 10. Security Groups
   (ctx.sgs||[]).forEach(function(sg){
-    var inCt=(sg.IpPermissions||[]).length;var outCt=(sg.IpPermissionsEgress||[]).length;
+    var inCt=inventorySize(sg.IpPermissions);var outCt=inventorySize(sg.IpPermissionsEgress);
     rows.push(mkRow(sg.GroupId,'SG',sg.GroupName||sg.GroupId,sg,{vpcId:sg.VpcId||'',config:inCt+' inbound / '+outCt+' outbound'}));
   });
   // 11. NACLs
   (ctx.nacls||[]).forEach(function(n){
-    var ct=(n.Entries||[]).length;
+    var ct=inventorySize(n.Entries);
     rows.push(mkRow(n.NetworkAclId,'NACL',tag(n)||n.NetworkAclId,n,{vpcId:n.VpcId||'',config:ct+' entries'}));
   });
   // 12. Route Tables
   (ctx.rts||[]).forEach(function(rt){
-    var ct=(rt.Routes||[]).length;
+    var ct=inventorySize(rt.Routes);
     rows.push(mkRow(rt.RouteTableId,'Route Table',tag(rt)||rt.RouteTableId,rt,{vpcId:rt.VpcId||'',config:ct+' routes'}));
   });
   // 13. IGWs
   (ctx.igws||[]).forEach(function(g){
     var att=(g.Attachments||[]);var attachedVpc=att.length?att[0].VpcId:'';
-    rows.push(mkRow(g.InternetGatewayId,'IGW',tag(g)||g.InternetGatewayId,g,{vpcId:attachedVpc,config:attachedVpc?'attached: '+attachedVpc:'detached'}));
+    rows.push(mkRow(g.InternetGatewayId,'IGW',tag(g)||g.InternetGatewayId,g,{vpcId:attachedVpc,config:attachedVpc?'attached: '+attachedVpc:Array.isArray(g.Attachments)?'detached':'Unknown'}));
   });
   // 14. NAT Gateways
   (ctx.nats||[]).forEach(function(n){
@@ -2078,16 +2084,16 @@ function _invBuildGroup2(ctx,rows,h){
 }
 // Build resource rows for types 17-26 (EBS through Target Groups)
 function _invBuildGroup3(ctx,rows,h){
-  var instVpcMap=h.instVpcMap,tag=h.tag,mkRow=h.mkRow;
+  const {lookup,tag,mkRow}=h;
   // 17. EBS Volumes
   (ctx.volumes||[]).forEach(function(vol){
     var attInsts=(vol.Attachments||[]).map(function(a){return a.InstanceId}).filter(Boolean);
-    var vpcId='';if(attInsts.length)vpcId=instVpcMap[attInsts[0]]||'';
-    rows.push(mkRow(vol.VolumeId,'EBS Volume',tag(vol)||vol.VolumeId,vol,{vpcId:vpcId,az:vol.AvailabilityZone||'',config:vol.Size+'GB '+(vol.VolumeType||''),state:vol.State||'',encrypted:!!vol.Encrypted,related:attInsts}));
+    const vpcId=lookup.volume(vol);
+    rows.push(mkRow(vol.VolumeId,'EBS Volume',tag(vol)||vol.VolumeId,vol,{vpcId:vpcId,az:vol.AvailabilityZone||'',config:(vol.Size ?? 'Unknown')+'GB '+(vol.VolumeType||''),state:vol.State||'',encrypted:vol.Encrypted,related:attInsts}));
   });
   // 18. Snapshots
   (ctx.snapshots||[]).forEach(function(snap){
-    rows.push(mkRow(snap.SnapshotId,'Snapshot',snap.Description||snap.SnapshotId,snap,{config:(snap.VolumeSize||'')+'GB',state:snap.State||'',encrypted:!!snap.Encrypted}));
+    rows.push(mkRow(snap.SnapshotId,'Snapshot',snap.Description||snap.SnapshotId,snap,{config:(snap.VolumeSize ?? 'Unknown')+'GB',state:snap.State||'',encrypted:snap.Encrypted}));
   });
   // 19. S3 Buckets
   (ctx.s3bk||[]).forEach(function(b){
@@ -2095,13 +2101,12 @@ function _invBuildGroup3(ctx,rows,h){
   });
   // 20. Route 53 Zones
   (ctx.zones||[]).forEach(function(z){
-    var recs=ctx.recsByZone&&ctx.recsByZone[z.Id]?ctx.recsByZone[z.Id].length:z.ResourceRecordSetCount||0;
-    var vis=z.Config&&z.Config.PrivateZone?'private':'public';
-    rows.push(mkRow(z.Id,'Route 53',z.Name||z.Id,z,{config:recs+' records '+vis}));
+    const {records,visibility}=zoneInventory(ctx,z);
+    rows.push(mkRow(z.Id,'Route 53',z.Name||z.Id,z,{config:records+' '+visibility}));
   });
   // 21. WAF ACLs
   (ctx.wafAcls||[]).forEach(function(w){
-    var ruleCount=(w.Rules||[]).length;
+    var ruleCount=inventorySize(w.Rules);
     rows.push(mkRow(w.Id||w.Name,'WAF',w.Name||w.Id||'',w,{config:ruleCount+' rules'}));
   });
   // 22. CloudFront
@@ -2129,31 +2134,8 @@ function _invBuildGroup3(ctx,rows,h){
 }
 // Enrichment pass / classification, BUDR, compliance
 function _invEnrich(rows){
-  // 1. Classification tier lookup
-  var classMap={};
-  (_classificationData||[]).forEach(function(c){classMap[c.id]=c});
-  // 2. BUDR assessment lookup
-  var budrMap={};
-  (_budrAssessments||[]).forEach(function(a){
-    budrMap[a.id]={tier:a.profile?a.profile.tier:null,strategy:a.profile?a.profile.strategy:null,rto:a.profile?a.profile.rto:null,rpo:a.profile?a.profile.rpo:null};
-  });
-  // 3. Compliance findings lookup (count per resource)
-  var compMap={};
-  (_complianceFindings||[]).forEach(function(f){
-    if(!f.resource)return;
-    if(!compMap[f.resource]) compMap[f.resource]={pass:0,fail:0};
-    if(f.status==='PASS') compMap[f.resource].pass++;
-    else compMap[f.resource].fail++;
-  });
-  // 4. Apply enrichment to all rows
-  rows.forEach(function(r){
-    var cls=classMap[r.id];
-    if(cls) r.classificationTier=cls.tier;
-    var budr=budrMap[r.id];
-    if(budr){r.budrTier=budr.tier;r.budrStrategy=budr.strategy;r.rto=budr.rto;r.rpo=budr.rpo}
-    var comp=compMap[r.id];
-    if(comp){r.compliancePass=comp.pass;r.complianceFail=comp.fail}
-  });
+  const rules=collectRuleResults(_rlCtx,_complianceFindings||[],true);
+  enrichInventory(rows,_classificationData||[],_budrAssessments||[],rules);
 }
 // Sync fallback / used by callers that cannot await (desc, prereq, report embed)
 function _buildInventoryDataSync(){
@@ -2385,7 +2367,7 @@ function _renderInventoryBody(){
     {key:'complianceFail',label:'Compliance'}
   );
   // Paginate
-  var perPage=st.perPage;
+  const perPage=st.perPage>0?st.perPage:Math.max(1,items.length);
   var totalPages=Math.max(1,Math.ceil(items.length/perPage));
   st.page=Math.min(Math.max(1,st.page),totalPages);
   var start=(st.page-1)*perPage;
@@ -2415,7 +2397,7 @@ function _renderInventoryBody(){
     // Config
     bh+='<td class="inv-config">'+esc(r.config||'Unknown')+'</td>';
     // State
-    var stColor=(r.state||'').match(/running|available|active/i)?'var(--success-ink)':(r.state||'').match(/stopped|terminated/i)?'var(--critical-ink)':'var(--text-muted)';
+    var stColor=(r.state||'').match(/^(running|available|active)$/i)?'var(--success-ink)':(r.state||'').match(/^(stopped|terminated|inactive|failed|unavailable)$/i)?'var(--critical-ink)':'var(--text-muted)';
     bh+='<td style="color:'+stColor+'">'+esc(r.state||'Unknown')+'</td>';
     // VPC
     bh+='<td style="color:var(--text-muted)">'+esc(r.vpcName||'Unknown')+'</td>';
@@ -2467,7 +2449,7 @@ function _renderInventoryBody(){
   // Footer
   var fh='<button id="invExportCSV">Export CSV</button>';
   fh+='<button id="invExportJSON">Export JSON</button>';
-  fh+='<span style="margin-left:auto;font-size:10px;color:var(--text-muted)">'+items.length+' of '+_inventoryData.length+' resources</span>';
+  fh+='<span style="margin-left:auto;font-size:10px;color:var(--text-muted)">'+items.length+' of '+_udashFilterByAccount(_inventoryData).length+' resources</span>';
   if(totalPages>1){
     fh+='<button id="invPrev"'+(st.page<=1?' disabled':'')+'>&#8592; Prev</button>';
     // Page number buttons with window
@@ -2546,7 +2528,7 @@ function _buildInvExpandedDetail(r){
   if(cp+cf>0){
     h+='<div style="margin-bottom:6px"><b style="color:var(--text-muted);font-size:9px">Compliance:</b> <span style="font-size:9px;color:#10b981">'+cp+' pass</span> / <span style="font-size:9px;color:#ef4444">'+cf+' fail</span>';
     // Show individual findings (up to 10)
-    var resFindings=(_complianceFindings||[]).filter(function(f){return f.resource===r.id}).slice(0,10);
+    var resFindings=inventoryFindings(r,_complianceFindings||[]).slice(0,10);
     if(resFindings.length){
       h+='<ul style="margin:4px 0 0;padding-left:16px;list-style:none">';
       resFindings.forEach(function(f){
@@ -2756,7 +2738,7 @@ function _renderInventoryTree(body,footer){
   // Footer
   var fh='<button id="invExportCSV">Export CSV</button>';
   fh+='<button id="invExportJSON">Export JSON</button>';
-  fh+='<span style="margin-left:auto;font-size:10px;color:var(--text-muted)">'+items.length+' of '+_inventoryData.length+' resources</span>';
+  fh+='<span style="margin-left:auto;font-size:10px;color:var(--text-muted)">'+items.length+' of '+_udashFilterByAccount(_inventoryData).length+' resources</span>';
   footer.innerHTML=fh;
   // Wire export listeners
   document.getElementById('invExportCSV').addEventListener('click',function(){
@@ -3531,7 +3513,7 @@ function openResourceList(request, pushNav){
         ups.forEach(p=>{const doc=_safePolicyParse(p.PolicyDocument);_stmtArr(doc.Statement).forEach(s=>{if(s.Effect==='Allow'){const a=Array.isArray(s.Action)?s.Action:[s.Action||''];if(a.some(x=>x==='*'))uAdmin=true}})});
         (u.AttachedManagedPolicies||[]).forEach(mp=>{const pol=(iamData.policies||[]).find(p=>p.Arn===mp.PolicyArn);if(pol){const ver=(pol.PolicyVersionList||[]).find(v=>v.IsDefaultVersion);if(ver){let dd=_safePolicyParse(ver.Document);_stmtArr(dd.Statement).forEach(s=>{if(s.Effect==='Allow'&&(Array.isArray(s.Action)?s.Action:[s.Action||'']).some(x=>x==='*'))uAdmin=true})}}});
         if(uAdmin)adminCount++;
-        if(!(u.MFADevices||[]).length)noMfaCount++;
+        if(Array.isArray(u.MFADevices)&&!u.MFADevices.length)noMfaCount++;
       });
       const summary=[['Admin',adminCount],['Wildcard',wildcardCount],['No MFA',noMfaCount],['Boundary',boundaryCount]];
       items.push('<dl class="rl-facts rl-risk">'+summary.map(([label,count])=>'<div><dt>'+label+'</dt><dd>'+count+'</dd></div>').join('')+'</dl>');
@@ -3559,7 +3541,7 @@ function openResourceList(request, pushNav){
           ups2.forEach(p=>{const doc=_safePolicyParse(p.PolicyDocument);_stmtArr(doc.Statement).forEach(s=>{if(s.Effect==='Allow'){const a=Array.isArray(s.Action)?s.Action:[s.Action||''];if(a.some(x=>x==='*'))uAdm=true}})});
           (u.AttachedManagedPolicies||[]).forEach(mp=>{const pol=(iamData.policies||[]).find(p=>p.Arn===mp.PolicyArn);if(pol){const ver=(pol.PolicyVersionList||[]).find(v=>v.IsDefaultVersion);if(ver){let dd=_safePolicyParse(ver.Document);_stmtArr(dd.Statement).forEach(s=>{if(s.Effect==='Allow'&&(Array.isArray(s.Action)?s.Action:[s.Action||'']).some(x=>x==='*'))uAdm=true})}}});
           if(uAdm)badges.push('<span class="sev-badge sev-CRITICAL">ADMIN</span>');
-          if(!(u.MFADevices||[]).length)badges.push('<span class="sev-badge sev-HIGH">NO MFA</span>');
+          if(Array.isArray(u.MFADevices)&&!u.MFADevices.length)badges.push('<span class="sev-badge sev-HIGH">NO MFA</span>');
           else badges.push('<span class="sev-badge sev-LOW" style="background:rgba(16,185,129,.15);color:#10b981;border-color:rgba(16,185,129,.3)">MFA</span>');
           const polCount=(u.UserPolicyList||[]).length+(u.AttachedManagedPolicies||[]).length;
           items.push('<button type="button" class="dp-row rl-principal" data-iam-user="'+ui+'">'+badges.join(' ')+' <span class="rl-principal-name">'+esc(u.UserName)+'</span><br><span class="k">'+polCount+' policies</span></button>');
@@ -8061,6 +8043,8 @@ function _parseReportIAM(doc,result){
   var section=doc.getElementById('s-iam-review');
   if(!section)return;
   var tables=section.querySelectorAll('table');
+  const flag=text=>/^yes$/i.test(text)?true:/^no$/i.test(text)?false:null;
+  const count=text=>/^\d+$/.test(text)?Number(text):null;
   tables.forEach(function(tbl){
     var heading=tbl.previousElementSibling;
     while(heading&&heading.tagName!=='H4')heading=heading.previousElementSibling;
@@ -8077,7 +8061,7 @@ function _parseReportIAM(doc,result){
           created:tds[2].textContent.trim(),lastUsed:tds[3].textContent.trim(),
           isAdmin:true,policies:parseInt(tds[4].textContent.trim())||0,
           findings:_parseFindingsCount(tds[5].textContent.trim()),
-          crossAccounts:[],hasMFA:null,hasConsole:null,activeKeys:0
+          crossAccounts:[],hasMFA:null,hasConsole:null,activeKeys:null
         });
       });
     }else if(headingText.indexOf('cross')>=0){
@@ -8086,7 +8070,7 @@ function _parseReportIAM(doc,result){
         var tds=tr.querySelectorAll('td');
         if(tds.length<4)return;
         var name=tds[0].textContent.trim();
-        var existing=result.iamReviewData.find(function(r){return r.name===name});
+        var existing=result.iamReviewData.find(function(r){return r.name===name&&r.type==='Role'});
         var crossAccts=tds[1].textContent.trim().split(',').map(function(s){return s.trim()}).filter(Boolean);
         var isAdmin=tds[2].textContent.trim().toLowerCase()==='yes';
         if(existing){
@@ -8097,7 +8081,7 @@ function _parseReportIAM(doc,result){
             name:name,type:'Role',created:'',lastUsed:'',
             isAdmin:isAdmin,policies:0,
             findings:_parseFindingsCount(tds[3].textContent.trim()),
-            crossAccounts:crossAccts,hasMFA:null,hasConsole:null,activeKeys:0
+            crossAccounts:crossAccts,hasMFA:null,hasConsole:null,activeKeys:null
           });
         }
       });
@@ -8107,20 +8091,20 @@ function _parseReportIAM(doc,result){
         var tds=tr.querySelectorAll('td');
         if(tds.length<6)return;
         var name=tds[0].textContent.trim();
-        var existing=result.iamReviewData.find(function(r){return r.name===name});
+        var existing=result.iamReviewData.find(function(r){return r.name===name&&r.type==='User'});
         if(existing){
-          existing.hasMFA=tds[1].textContent.trim().toLowerCase()==='yes';
-          existing.hasConsole=tds[2].textContent.trim().toLowerCase()==='yes';
-          existing.activeKeys=parseInt(tds[3].textContent.trim())||0;
+          existing.hasMFA=flag(tds[1].textContent.trim());
+          existing.hasConsole=flag(tds[2].textContent.trim());
+          existing.activeKeys=count(tds[3].textContent.trim());
         }else{
           result.iamReviewData.push({
             name:name,type:'User',created:'',lastUsed:'',
             isAdmin:tds[4].textContent.trim().toLowerCase()==='yes',
             policies:0,findings:_parseFindingsCount(tds[5].textContent.trim()),
             crossAccounts:[],
-            hasMFA:tds[1].textContent.trim().toLowerCase()==='yes',
-            hasConsole:tds[2].textContent.trim().toLowerCase()==='yes',
-            activeKeys:parseInt(tds[3].textContent.trim())||0
+            hasMFA:flag(tds[1].textContent.trim()),
+            hasConsole:flag(tds[2].textContent.trim()),
+            activeKeys:count(tds[3].textContent.trim())
           });
         }
       });
@@ -8168,7 +8152,7 @@ function _folderImportProblem(message){
   _showToast(message,'warn');
   return false;
 }
-function showFlatImportSummary(){
+function showImportSummary(){
   const status=document.getElementById('uploadStatus');
   if(!_rlCtx || status.querySelector('#viewImportSummary'))return;
   const button=document.createElement('button');
@@ -8176,8 +8160,9 @@ function showFlatImportSummary(){
   button.textContent='View import summary';
   button.addEventListener('click',()=>{
     if(!_rlCtx)return;
-    const counts={vpcs:_rlCtx.vpcs.length,subnets:_rlCtx.subnets.length,ec2:_rlCtx.instances.length,
-      rds:_rlCtx.rdsInstances.length,lambda:_rlCtx.lambdaFns.length,albs:_rlCtx.albs.length};
+    const count=key=>reportCount(_rlCtx,key,_rlCtx[key]||[]);
+    const counts={vpcs:count('vpcs'),subnets:count('subnets'),ec2:count('instances'),
+      rds:count('rdsInstances'),lambda:count('lambdaFns'),albs:count('albs')};
     _showSidebarSummary(counts,Array.from(_rlCtx._regions||[]));
   });
   status.append(' · ',button);
@@ -8213,7 +8198,7 @@ function importFolder(result){
   if(result._structure==='flat'){
     const scope=scopes[0];
     _sessionDirty=true;
-    _loadProjectData({_format:'awsmap',textareas:scope.textareas,collectionIssues:scope.snapshot?scope.issues:undefined},showFlatImportSummary);
+    _loadProjectData({_format:'awsmap',textareas:scope.textareas,collectionIssues:scope.snapshot?scope.issues:undefined},showImportSummary);
   }else{
     let loaded=0;
     for(const scope of scopes){
@@ -8224,7 +8209,7 @@ function importFolder(result){
     if(!loaded)return _folderImportProblem('No supported inventory found in the region or profile folders.');
     _importedReportData=null;
     _showSidebarEdit();
-    if(!_multiViewMode)enterMultiView();else _remergeAndRender();
+    if(!_multiViewMode)enterMultiView(showImportSummary);else _remergeAndRender(showImportSummary);
     _showToast(message);
   }
   _collapseSidebar();
@@ -8858,6 +8843,7 @@ function _openResourceSpotlight(rid,sourceNode){
 }
 
 function _gatherResourceInfo(rid,placement){
+  const reportedFlag=value=>typeof value==='boolean'?(value?'Yes':'No'):'Unknown';
   if(!_rlCtx)return null;
   const ctx=placement?cardDependencyContext(_rlCtx,placement):_rlCtx;
   const selected=placement?.record,type=placement?.type;
@@ -8895,14 +8881,18 @@ function _gatherResourceInfo(rid,placement){
     var vpc=(ctx.vpcs||[]).find(function(v){return v.VpcId===rid});
     if(!vpc) return null;
     info.type='VPC';info.name=gn2(vpc,rid);
-    var vpcSubs=(ctx.subnets||[]).filter(function(s){return s.VpcId===rid});
-    info.details=[['CIDR',vpc.CidrBlock||'Unknown'],['State',vpc.State||'Unknown'],['Subnets',''+vpcSubs.length],['Instances',''+(ctx.instances||[]).filter(function(i){return vpcSubs.some(function(s){return s.SubnetId===i.SubnetId})}).length]];
+    const local=cardDependencyContext(ctx,{record:vpc,rid});
+    const vpcSubs=local.subnets.filter(s=>s.VpcId===rid);
+    const subnetIds=new Set(vpcSubs.map(s=>s.SubnetId).filter(Boolean));
+    const members=local.instances.filter(i=>i.VpcId?i.VpcId===rid:subnetIds.has(i.SubnetId));
+    const count=(key,n)=>mapCollectionState(ctx,key,vpc)==='complete'?String(n):n?n+' (partial)':'Unknown';
+    info.details=[['CIDR',vpc.CidrBlock||'Unknown'],['State',vpc.State||'Unknown'],['Subnets',count('subnets',vpcSubs.length)],['Instances',count('instances',members.length)]];
     vpcSubs.slice(0,8).forEach(function(s){info.nearby.push({id:s.SubnetId,name:gn2(s,s.SubnetId),type:'Subnet',record:s})});
   } else if(legacyPrefix('sg-')){
     var sg=_sgById.get(rid);
     if(!sg) return null;
     info.type='SG';info.name=sg.GroupName||rid;
-    info.details=[['Group ID',rid],['Description',sg.Description||'Unknown'],['VPC',sg.VpcId||'Unknown'],['Inbound Rules',''+(sg.IpPermissions||[]).length],['Outbound Rules',''+(sg.IpPermissionsEgress||[]).length]];
+    info.details=[['Group ID',rid],['Description',sg.Description||'Unknown'],['VPC',sg.VpcId||'Unknown'],['Inbound Rules',String(inventorySize(sg.IpPermissions))],['Outbound Rules',String(inventorySize(sg.IpPermissionsEgress))]];
     if(sg.VpcId) info.related.push({id:sg.VpcId,name:sg.VpcId,type:'VPC'});
     // Instances using this SG
     (ctx.instances||[]).filter(function(i){return(i.SecurityGroups||[]).some(function(s){return s.GroupId===rid})}).slice(0,6).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2',record:i})});
@@ -8911,7 +8901,7 @@ function _gatherResourceInfo(rid,placement){
     if(!igw) return null;
     info.type='IGW';info.name=gn2(igw,rid);
     var attachedVpcs=(igw.Attachments||[]).map(function(a){return a.VpcId});
-    info.details=[['Gateway ID',rid],['Attached VPCs',attachedVpcs.join(', ')||'None']];
+    info.details=[['Gateway ID',rid],['Attached VPCs',attachedVpcs.join(', ')||(Array.isArray(igw.Attachments)?'None':'Unknown')]];
     attachedVpcs.forEach(function(v){info.related.push({id:v,name:v,type:'VPC'})});
   } else if(legacyPrefix('nat-')){
     var nat=(ctx.nats||[]).find(function(g){return g.NatGatewayId===rid});
@@ -8925,14 +8915,14 @@ function _gatherResourceInfo(rid,placement){
     var rds=type==='RDS'?selected:type?null:(ctx.rdsInstances||[]).find(function(d){return d.DBInstanceIdentifier===rid});
     if(rds){
       info.type='RDS';info.name=rds.DBInstanceIdentifier;
-      info.details=[['Engine',(rds.Engine||'')+' '+(rds.EngineVersion||'')],['Class',rds.DBInstanceClass||'Unknown'],['Status',rds.DBInstanceStatus||'Unknown'],['Multi-AZ',rds.MultiAZ?'Yes':'No'],['Storage',(rds.AllocatedStorage||'?')+' GB'],['Encrypted',rds.StorageEncrypted?'Yes':'No']];
+      info.details=[['Engine',(rds.Engine||'')+' '+(rds.EngineVersion||'')],['Class',rds.DBInstanceClass||'Unknown'],['Status',rds.DBInstanceStatus||'Unknown'],['Multi-AZ',reportedFlag(rds.MultiAZ)],['Storage',(rds.AllocatedStorage||'?')+' GB'],['Encrypted',reportedFlag(rds.StorageEncrypted)]];
       var rdsVpc=rds.DBSubnetGroup?rds.DBSubnetGroup.VpcId:'';
       if(rdsVpc) info.related.push({id:rdsVpc,name:rdsVpc,type:'VPC'});
     } else {
       var lam=type==='Lambda'?selected:type?null:(ctx.lambdaFns||[]).find(function(f){return f.FunctionName===rid});
       if(lam){
         info.type='Lambda';info.name=lam.FunctionName;
-        info.details=[['Runtime',lam.Runtime||'Unknown'],['Memory',(lam.MemorySize||'?')+' MB'],['Timeout',(lam.Timeout||'?')+' sec'],['Handler',lam.Handler||'Unknown'],['Code Size',((lam.CodeSize||0)/1024).toFixed(1)+' KB']];
+        info.details=[['Runtime',lam.Runtime||'Unknown'],['Memory',(lam.MemorySize||'?')+' MB'],['Timeout',(lam.Timeout||'?')+' sec'],['Handler',lam.Handler||'Unknown'],['Code Size',Number.isFinite(lam.CodeSize)?(lam.CodeSize/1024).toFixed(1)+' KB':'Unknown']];
         var lamVpc=lam.VpcConfig?lam.VpcConfig.VpcId:'';
         if(lamVpc) info.related.push({id:lamVpc,name:lamVpc,type:'VPC'});
       } else {
@@ -9523,8 +9513,15 @@ function _renderNoteBadges(){
   });
 }
 // Build a lookup: resourceId → {worst severity, count, findings[]}
+function scopedFirewallFindings(lookup,row,id){
+  if(!row)return null;
+  const matches=lookup[id]?.findings.filter(f=>
+    (!f._accountId||!row._accountId||f._accountId===row._accountId) &&
+    (!f._region||!row._region||f._region===row._region));
+  return matches?.length?_buildComplianceLookup(matches)[id]:null;
+}
 function _buildComplianceLookup(findings){
-  const lookup={};
+  const lookup=Object.create(null);
   const src=findings||_complianceFindings;
   if(!src||!src.length)return lookup;
   const sevOrder={CRITICAL:1,HIGH:2,MEDIUM:3,LOW:4};
@@ -10334,9 +10331,9 @@ function _renderAccountPanel(){
       h+=['VPC','Subnet','EC2'].map((unit,i)=>counts[i]==null?unit+' unknown':counts[i]+' '+unit+(i<2&&counts[i]!==1?'s':'')).join(' &middot; ');
     }else if(_importedReportData){
       var aid=ctx.accountId;
-      var fc=(_complianceFindings||[]).filter(function(f){return(f._accountId||'')===aid}).length;
-      var bc=(_budrAssessments||[]).filter(function(a){return(a.account||'')===aid}).length;
-      var nc=(_inventoryData||[]).filter(function(r){return(r.account||'')===aid}).length;
+      const fc=_rptFilterByAccount(_complianceFindings||[],aid).length;
+      const bc=_rptFilterByAccount(_budrAssessments||[],aid).length;
+      const nc=_rptFilterByAccount(_inventoryData||[],aid).length;
       var parts=[];
       if(fc)parts.push(fc+' finding'+(fc!==1?'s':''));
       if(bc)parts.push(bc+' BUDR');
@@ -11205,7 +11202,7 @@ function _fwRefreshFullPanel(){
 
   // Compliance findings for this resource
   var _fpCompLookup=_buildComplianceLookup();
-  var _fpResComp=_fpCompLookup[_fwFpResId];
+  var _fpResComp=scopedFirewallFindings(_fpCompLookup,nacl||sg||rt,_fwFpResId);
   if(_fpResComp&&_fpResComp.findings.length){
     h+='<div class="fw-fp-compliance">';
     h+='<div style="font-size:12px;font-weight:600;color:var(--accent-orange);margin-bottom:10px">Compliance Findings ('+_fpResComp.count+')</div>';
@@ -11736,38 +11733,40 @@ function _fwDashRender(){
   var rows=[];
   sgs.forEach(function(sg){
     var name=sg.GroupName||gn(sg,sg.GroupId);
-    var inCount=(sg.IpPermissions||[]).length;var outCount=(sg.IpPermissionsEgress||[]).length;
+    var inCount=inventorySize(sg.IpPermissions),outCount=inventorySize(sg.IpPermissionsEgress);
     var ec=_fwEditCount(sg.GroupId);
-    var cf=compLookup[sg.GroupId]||null;
+    var cf=scopedFirewallFindings(compLookup,sg,sg.GroupId);
     var hasOpen=false;
     (sg.IpPermissions||[]).forEach(function(p){
       (p.IpRanges||[]).forEach(function(r){if(r.CidrIp==='0.0.0.0/0')hasOpen=true});
       (p.Ipv6Ranges||[]).forEach(function(r){if(r.CidrIpv6==='::/0')hasOpen=true});
     });
-    rows.push({type:'sg',id:sg.GroupId,name:name,vpc:sg.VpcId,rules:inCount+outCount,rulesLabel:inCount+' in / '+outCount+' out',edits:ec,desc:sg.Description||'',obj:sg,comp:cf,openIngress:hasOpen,_accountId:sg._accountId||''});
+    rows.push({type:'sg',id:sg.GroupId,name:name,vpc:sg.VpcId,rules:Number.isInteger(inCount)&&Number.isInteger(outCount)?inCount+outCount:null,rulesLabel:inCount+' in / '+outCount+' out',edits:ec,desc:sg.Description||'',obj:sg,comp:cf,openIngress:hasOpen,_accountId:sg._accountId||''});
   });
   nacls.forEach(function(n){
     var name=gn(n,n.NetworkAclId);
-    var entries=n.Entries||[];
-    var inCount=entries.filter(function(e){return !e.Egress&&e.RuleNumber!==32767}).length;
-    var outCount=entries.filter(function(e){return e.Egress&&e.RuleNumber!==32767}).length;
+    const entries=Array.isArray(n.Entries)?n.Entries:null;
+    var inCount=entries?entries.filter(e=>!e.Egress).length:'Unknown';
+    var outCount=entries?entries.filter(e=>e.Egress).length:'Unknown';
     var ec=_fwEditCount(n.NetworkAclId);
-    var cf=compLookup[n.NetworkAclId]||null;
-    rows.push({type:'nacl',id:n.NetworkAclId,name:name,vpc:n.VpcId,rules:inCount+outCount,rulesLabel:inCount+' in / '+outCount+' out',edits:ec,desc:'',obj:n,comp:cf,openIngress:false,_accountId:n._accountId||''});
+    var cf=scopedFirewallFindings(compLookup,n,n.NetworkAclId);
+    rows.push({type:'nacl',id:n.NetworkAclId,name:name,vpc:n.VpcId,rules:Number.isInteger(inCount)&&Number.isInteger(outCount)?inCount+outCount:null,rulesLabel:inCount+' in / '+outCount+' out',edits:ec,desc:'',obj:n,comp:cf,openIngress:false,_accountId:n._accountId||''});
   });
   rts.forEach(function(r){
     var name=gn(r,r.RouteTableId);
-    var rc=(r.Routes||[]).length;
+    var rc=inventorySize(r.Routes);
     var ec=_fwEditCount(r.RouteTableId);
-    var cf=compLookup[r.RouteTableId]||null;
-    rows.push({type:'route',id:r.RouteTableId,name:name,vpc:r.VpcId,rules:rc,rulesLabel:rc+' routes',edits:ec,desc:'',obj:r,comp:cf,openIngress:false,_accountId:r._accountId||''});
+    var cf=scopedFirewallFindings(compLookup,r,r.RouteTableId);
+    rows.push({type:'route',id:r.RouteTableId,name:name,vpc:r.VpcId,rules:Number.isInteger(rc)?rc:null,rulesLabel:rc+' routes',edits:ec,desc:'',obj:r,comp:cf,openIngress:false,_accountId:r._accountId||''});
   });
 
   // Apply global account filter
   rows=_udashFilterByAccount(rows);
 
   // Compute summary card metrics (before filtering)
-  var totalFindings=0,worstSev='LOW',openIngress=0,totalEdits=_fwEdits?_fwEdits.length:0;
+  const incomplete=rows.some(r=>r.rules===null);
+  const unknownIngress=rows.some(r=>r.type==='sg'&&!Array.isArray(r.obj.IpPermissions));
+  var totalFindings=0,worstSev='LOW',openIngress=0,totalEdits=rows.reduce((total,r)=>total+r.edits,0);
   rows.forEach(function(r){
     if(r.comp){totalFindings+=r.comp.count;if((sevOrder[r.comp.worst]||9)<(sevOrder[worstSev]||9))worstSev=r.comp.worst}
     if(r.openIngress)openIngress++;
@@ -11787,12 +11786,12 @@ function _fwDashRender(){
   h+='<button type="button" class="fw-summary-card '+findCls+(cf==='findings'?' active':'')+'" data-card="findings" aria-pressed="'+String(cf==='findings')+'">';
   h+='<span class="fw-card-count">'+totalFindings+'</span>';
   h+='<span class="fw-card-label">Findings</span>';
-  h+='<span class="fw-card-sub">'+(totalFindings?worstSev+' severity':'All clear')+'</span></button>';
+  h+='<span class="fw-card-sub">'+(totalFindings?worstSev+' severity':incomplete?'Incomplete data':'All clear')+'</span></button>';
   var openCls=openIngress?'severity-critical':'clean';
   h+='<button type="button" class="fw-summary-card '+openCls+(cf==='open'?' active':'')+'" data-card="open" aria-pressed="'+String(cf==='open')+'">';
-  h+='<span class="fw-card-count">'+openIngress+'</span>';
+  h+='<span class="fw-card-count">'+(unknownIngress?(openIngress?openIngress+'+':'Unknown'):openIngress)+'</span>';
   h+='<span class="fw-card-label">Open ingress</span>';
-  h+='<span class="fw-card-sub">'+(openIngress?'Security groups allowing any source':'None detected')+'</span></button>';
+  h+='<span class="fw-card-sub">'+(openIngress?'Security groups allowing any source':unknownIngress?'Incomplete data':'None detected')+'</span></button>';
   var editCls=totalEdits?'severity-medium':'clean';
   h+='<button type="button" class="fw-summary-card '+editCls+(cf==='edits'?' active':'')+'" data-card="edits" aria-pressed="'+String(cf==='edits')+'">';
   h+='<span class="fw-card-count">'+totalEdits+'</span>';
@@ -11816,7 +11815,7 @@ function _fwDashRender(){
   filtered.sort(function(a,b){
     if(sortBy==='type') return (a.type.localeCompare(b.type)||a.name.localeCompare(b.name))*dir;
     if(sortBy==='name') return a.name.localeCompare(b.name)*dir;
-    if(sortBy==='rules') return (a.rules-b.rules)*dir;
+    if(sortBy==='rules')return a.rules==null||b.rules==null?Number(a.rules==null)-Number(b.rules==null):(a.rules-b.rules)*dir;
     if(sortBy==='vpc') return (vpcNames.get(a.vpc)||a.vpc||'').localeCompare(vpcNames.get(b.vpc)||b.vpc||'')*dir;
     if(sortBy==='_accountId') return (_rptAccountLabel(a._accountId)||'').localeCompare(_rptAccountLabel(b._accountId)||'')*dir;
     if(sortBy==='severity'){var sa=a.comp?(sevOrder[a.comp.worst]||9):99;var sb=b.comp?(sevOrder[b.comp.worst]||9):99;return (sa-sb)*dir}
@@ -14780,8 +14779,8 @@ function _diffPropsHtml(type,res){
     case 'sgs':
       kv('Group ID',res.GroupId);kv('Group Name',res.GroupName);
       kv('Description',res.Description);kv('VPC',res.VpcId);
-      kv('Inbound Rules',(res.IpPermissions||[]).length);
-      kv('Outbound Rules',(res.IpPermissionsEgress||[]).length);
+      kv('Inbound Rules',inventorySize(res.IpPermissions));
+      kv('Outbound Rules',inventorySize(res.IpPermissionsEgress));
       if(res.IpPermissions?.length){
         const rows=res.IpPermissions.map(rule=>{
           const ports=rule.FromPort==null?'All':rule.FromPort===rule.ToPort?rule.FromPort:[rule.FromPort,rule.ToPort].join('–');
@@ -14794,8 +14793,8 @@ function _diffPropsHtml(type,res){
       tags(res);break;
     case 'rts':
       kv('Route Table ID',res.RouteTableId);kv('VPC',res.VpcId);
-      kv('Routes',(res.Routes||[]).length);
-      kv('Associations',(res.Associations||[]).length);
+      kv('Routes',inventorySize(res.Routes));
+      kv('Associations',inventorySize(res.Associations));
       if(res.Routes?.length){
         const rows=res.Routes.map(r=>[r.DestinationCidrBlock||r.DestinationIpv6CidrBlock||r.DestinationPrefixListId,
           r.GatewayId||r.NatGatewayId||r.VpcPeeringConnectionId||r.NetworkInterfaceId||r.TransitGatewayId||r.InstanceId||
@@ -14808,7 +14807,7 @@ function _diffPropsHtml(type,res){
       kv('Is Default',res.IsDefault);
       var inbound=(res.Entries||[]).filter(function(e){return !e.Egress});
       var outbound=(res.Entries||[]).filter(function(e){return e.Egress});
-      kv('Inbound Entries',inbound.length);kv('Outbound Entries',outbound.length);
+      kv('Inbound Entries',Array.isArray(res.Entries)?inbound.length:'Unknown');kv('Outbound Entries',Array.isArray(res.Entries)?outbound.length:'Unknown');
       tags(res);break;
     case 'igws':
       kv('IGW ID',res.InternetGatewayId);
@@ -15411,7 +15410,7 @@ document.getElementById('diffKindFilter').addEventListener('change',function(){_
 document.getElementById('diffPerPage').addEventListener('change',function(){_diffDashState.perPage=Number(this.value);_diffDashState.page=1;_renderDiffDash()});
 document.getElementById('diffPagePrev').addEventListener('click',function(){if(_diffDashState.page>1){_diffDashState.page--;_renderDiffDash()}});
 document.getElementById('diffPageNext').addEventListener('click',function(){
-  var pp=_diffDashState.perPage<=0?(_diffFlatRows?_diffFlatRows.length:1):_diffDashState.perPage;
+  var pp=_diffDashState.perPage<=0?Math.max(1,_diffFlatRows?.length||0):_diffDashState.perPage;
   var total=Math.max(1,Math.ceil((_getDiffFilteredRows().length)/pp));
   if(_diffDashState.page<total){_diffDashState.page++;_renderDiffDash()}
 });
@@ -15711,7 +15710,10 @@ function _budrExportData(){
   var summary={protected:0,partial:0,at_risk:0};
   assessments.forEach(function(a){if(a.profile)summary[a.profile.tier]=(summary[a.profile.tier]||0)+1});
   var scoped=_udashAcctFilter&&_udashAcctFilter!=='all';
-  var findings=scoped?_budrFindings.filter(function(f){return assessments.some(function(a){return _budrFindingMatchesAssessment(f,a)})}):_budrFindings;
+  const findings=scoped ? _budrFindings.filter(f=>{
+    if(f._accountId || f.account)return _budrScopeIdentity(f)[0]===_udashAcctFilter;
+    return assessments.some(a=>_budrFindingMatchesAssessment(f,a));
+  }) : _budrFindings;
   var overrides=_budrOverrides;
   if(scoped){
     overrides=Object.create(null);
@@ -15782,21 +15784,23 @@ function _renderBUDRDash(refreshToolbar = true){
   if(counts.unknown)summaryTiers.push('unknown');
   summaryTiers.forEach(function(tier){
     var meta=_BUDR_TIER_META[tier];var c=counts[tier]||0;
-    var pct=total>0?Math.round(c/total*100):0;
+    const rounded=total>0?Math.round(c/total*100):0;
+    const pct=c>0 && rounded===0?'<1':c<total && rounded===100?'>99':String(rounded);
     h+='<button type="button" class="budr-card '+tier+'" data-tier="'+tier+'" aria-pressed="'+String(st.tierFilter===tier)+'">';
     h+='<span class="bc-count">'+c+'</span>';
     h+='<span class="bc-label">'+esc(meta.name)+'</span>';
-    h+='<span class="bc-rto">'+pct+'% of resources</span>';
+    h+='<span class="bc-rto">'+esc(pct)+'% of resources</span>';
     h+='</button>';
   });
   h+='</div>';
   // Tier compliance summary bar
-  if(compCounts.fail||compCounts.warn){
+  if(total){
     h+='<div class="recovery-coverage">';
     h+='<span style="color:var(--text-muted);font-weight:600">Tier Compliance:</span>';
     if(compCounts.pass)h+='<span style="color:var(--success-ink)">'+compCounts.pass+' meet target</span>';
     if(compCounts.warn)h+='<span style="color:var(--warning-ink)">'+compCounts.warn+' warnings</span>';
     if(compCounts.fail)h+='<span style="color:var(--critical-ink)">'+compCounts.fail+' gaps</span>';
+    if(compCounts.unknown)h+='<span>'+compCounts.unknown+' unknown</span>';
     h+='</div>';
   }
   // Strategy legend
@@ -15838,7 +15842,7 @@ function _renderBUDRDash(refreshToolbar = true){
       h+='<span class="br-rto"><span title="Recovery time objective">RTO <strong>'+esc(a.profile.rto)+'</strong></span> '+
         '<span title="Recovery point objective">RPO <strong>'+esc(a.profile.rpo)+'</strong></span></span>';
       if(a.overridden)h+='<span class="br-ov-badge">Override</span>';
-      h+='<button class="budr-cfg-btn" data-rid="'+esc(a.id)+'" title="Configure strategy override" style="margin-left:4px;background:none;border:1px solid var(--border);border-radius:4px;cursor:pointer;padding:2px 7px;font-size:15px;color:var(--text-muted);line-height:1">⚙</button>';
+      if(!_importedReportData)h+='<button class="budr-cfg-btn" data-rid="'+esc(a.id)+'" title="Configure strategy override" style="margin-left:4px;background:none;border:1px solid var(--border);border-radius:4px;cursor:pointer;padding:2px 7px;font-size:15px;color:var(--text-muted);line-height:1">⚙</button>';
       h+='</div>';
       h+='<div class="budr-res-body">';
       // Override form (hidden by default)
@@ -15866,7 +15870,7 @@ function _renderBUDRDash(refreshToolbar = true){
       h+='</div>';
       h+='</div>';
       // RTO/RPO justification
-      var estM=_BUDR_EST_MINUTES[a.profileKey]||{};
+      var estM=a.compliance||_BUDR_EST_MINUTES[a.profileKey]||{};
       if(estM.rtoWhy||estM.rpoWhy){
         h+='<div style="margin-bottom:6px;padding:4px 8px;background:rgba(99,102,241,.06);border:1px solid rgba(99,102,241,.15);border-radius:4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif">';
         h+='<div class="budr-estimate-heading" style="font-weight:600;margin-bottom:2px">Est. RTO/RPO Justification</div>';
@@ -15961,9 +15965,12 @@ function _renderBUDRDash(refreshToolbar = true){
         var strategy=form.querySelector('.budr-ov-strategy').value;
         var rto=form.querySelector('.budr-ov-rto').value.trim();
         var rpo=form.querySelector('.budr-ov-rpo').value.trim();
-        _budrOverrides[key]={strategy:strategy,rto:rto||undefined,rpo:rpo||undefined};
-        // Re-run enrichment to apply override
-        _reapplyBUDROverrides();
+        const auto=item.autoProfile||item.profile;
+        const defaultStrategy={hot:'critical',warm:'high',pilot:'medium',cold:'low'}[auto.strategy]||'low';
+        _budrOverrides[key]={strategy:strategy===defaultStrategy?undefined:strategy,
+          rto:rto&&rto!==auto.rto?rto:undefined,rpo:rpo&&rpo!==auto.rpo?rpo:undefined};
+        _sessionDirty=true;
+        refreshRecoveryReports();
         _renderBUDRDash();
         _showToast('Override saved for '+rid);
       });
@@ -15975,6 +15982,8 @@ function _renderBUDRDash(refreshToolbar = true){
         var rid=btn.dataset.rid;
         var form=btn.closest('.budr-override-form');
         resetBUDROverride(form.dataset.overrideKey);
+        _sessionDirty=true;
+        refreshRecoveryReports();
         _renderBUDRDash();
         _showToast('Override removed for '+rid);
       });
@@ -16120,7 +16129,7 @@ function _renderClassificationTab(){
     return av<bv?-dir:av>bv?dir:0;
   });
   // Paginate
-  var perPage=st.perPage<=0?items.length:st.perPage;
+  const perPage=st.perPage>0?st.perPage:Math.max(1,items.length);
   var totalPages=Math.max(1,Math.ceil(items.length/perPage));
   st.page=Math.min(Math.max(1,st.page),totalPages);
   var start=(st.page-1)*perPage;
@@ -16157,7 +16166,7 @@ function _renderClassificationTab(){
   // Footer
   var fh='<button id="govExportCSV">Export CSV</button>';
   fh+='<button id="govExportJSON">Export JSON</button>';
-  fh+='<span class="analysis-total">'+items.length+' of '+_classificationData.length+'</span>';
+  fh+='<span class="analysis-total">'+items.length+' of '+_clasFiltered.length+'</span>';
   if(totalPages>1){
     fh+='<button id="govPrev"'+(st.page<=1?' disabled':'')+'>← Prev</button>';
     fh+='<span style="font-size:12px;color:var(--text-muted)">Page '+st.page+' of '+totalPages+'</span>';
@@ -16196,12 +16205,7 @@ function _renderClassificationTab(){
       _classificationOverrides[key]=newTier;
       _sessionDirty=true;
       item.tier=newTier;item.rpo=_TIER_RPO_RTO[newTier].rpo;item.rto=_TIER_RPO_RTO[newTier].rto;item.auto=false;
-      if(_rlCtx){
-        _complianceDataFP='';_complianceCachedFindings=null;
-        _budrCachedFindings=null;_budrCachedAssessments=null;
-        invalidateComplianceCache();
-        _runComplianceWithCache(_rlCtx);
-      }
+      refreshRecoveryReports();
       _renderClassificationTab();
     });
   });
@@ -16490,7 +16494,7 @@ function _renderIAMTab(){
     return av<bv?-dir:av>bv?dir:0;
   });
   // Paginate
-  var perPage=st.perPage<=0?items.length:st.perPage;
+  const perPage=st.perPage>0?st.perPage:Math.max(1,items.length);
   var totalPages=Math.max(1,Math.ceil(items.length/perPage));
   st.page=Math.min(Math.max(1,st.page),totalPages);
   var start=(st.page-1)*perPage;
@@ -16522,7 +16526,7 @@ function _renderIAMTab(){
     bh+='<td>'+esc(r.type)+'</td>';
     if(iamHasMultiAcct) bh+='<td>'+_acctPill(r._accountId)+'</td>';
     bh+='<td class="iam-date">'+(r.created?r.created.toISOString().split('T')[0]:'Unknown')+'</td>';
-    bh+='<td class="iam-date">'+(r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Never')+'</td>';
+    bh+='<td class="iam-date">'+(r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Unknown')+'</td>';
     bh+='<td style="text-align:center">'+r.policies+'</td>';
     bh+='<td>'+(r.isAdmin?'<span class="gov-admin-badge">Admin</span>':'No')+'</td>';
     bh+='<td>'+(r.findings.length>0?'<span class="gov-finding-badge">'+r.findings.length+'</span>':'0')+'</td>';
@@ -16537,9 +16541,10 @@ function _renderIAMTab(){
     if(r.permBoundary) bh+=field('Permission boundary',code(r.permBoundary));
     if(r.crossAccounts.length) bh+=field('Cross-account trusts',r.crossAccounts.map(code).join(' '));
     if(r.type==='User'){
-      bh+=field('MFA',r.hasMFA?'Enabled':'Disabled');
-      if(r.hasConsole) bh+=field('Console access','Enabled');
-      if(r.activeKeys) bh+=field('Active access keys',esc(r.activeKeys));
+      const state=value=>value==null?'Unknown':value?'Enabled':'Disabled';
+      bh+=field('MFA',state(r.hasMFA));
+      bh+=field('Console access',state(r.hasConsole));
+      bh+=field('Active access keys',esc(String(r.activeKeys??'Unknown')));
     }
     bh+='</dl>';
     if(r.findings.length){
@@ -16556,7 +16561,7 @@ function _renderIAMTab(){
   // Footer
   var fh='<button id="govExportCSV">Export CSV</button>';
   fh+='<button id="govExportJSON">Export JSON</button>';
-  fh+='<span class="analysis-total">'+items.length+' of '+_iamReviewData.length+'</span>';
+  fh+='<span class="analysis-total">'+items.length+' of '+_iamAll.length+'</span>';
   if(totalPages>1){
     fh+='<button id="govPrev"'+(st.page<=1?' disabled':'')+'>← Prev</button>';
     fh+='<span style="font-size:12px;color:var(--text-muted)">Page '+st.page+' of '+totalPages+'</span>';
@@ -16668,37 +16673,9 @@ function _openRulesEditor(){
   function buildPreview(rules){
     if(!_rlCtx) return {critical:0,high:0,medium:0,low:0,samples:[]};
     var counts={critical:0,high:0,medium:0,low:0};
-    var samples=[];
-    var vpcNameMap={};
-    (_rlCtx.vpcs||[]).forEach(function(v){vpcNameMap[v.VpcId]=gn(v,v.VpcId)});
-    function classify(name,type,vpcName,id,obj){
-      var tm=_getTagMap(obj||{});
-      var key=resourceOverrideKey(obj||{},type,id);
-      var own=Object.prototype.hasOwnProperty;
-      var matching=_classificationData.filter(function(r){return r.id===id});
-      var unique=new Set(matching.map(function(r){return r.overrideKey||resourceOverrideKey(r,r.type,r.id)})).size===1;
-      var manual=own.call(_classificationOverrides,key)?_classificationOverrides[key]:unique&&own.call(_classificationOverrides,id)?_classificationOverrides[id]:null;
-      var tier=typeof manual==='string'&&own.call(_TIER_RPO_RTO,manual)?manual:_scoreClassification(name,type,vpcName,rules,tm).tier;
-      counts[tier]=(counts[tier]||0)+1;
-      if(samples.length<12) samples.push({name:name,type:type,tier:tier});
-    }
-    (_rlCtx.instances||[]).forEach(function(inst){
-      var name=inst.Tags?((inst.Tags.find(function(t){return t.Key==='Name'})||{}).Value||inst.InstanceId):inst.InstanceId;
-      classify(name,'instance',vpcNameMap[inst.VpcId]||'',inst.InstanceId,inst);
-    });
-    (_rlCtx.rdsInstances||[]).forEach(function(db){classify(db.DBInstanceIdentifier,'rds',vpcNameMap[(db.DBSubnetGroup||{}).VpcId]||'',db.DBInstanceIdentifier,db)});
-    (_rlCtx.ecacheClusters||[]).forEach(function(ec){classify(ec.CacheClusterId,'elasticache','',ec.CacheClusterId,ec)});
-    (_rlCtx.albs||[]).forEach(function(alb){classify(alb.LoadBalancerName||'','alb',vpcNameMap[alb.VpcId]||'',alb.LoadBalancerName||'',alb)});
-    (_rlCtx.lambdaFns||[]).forEach(function(fn){classify(fn.FunctionName,'lambda',vpcNameMap[(fn.VpcConfig||{}).VpcId]||'',fn.FunctionName,fn)});
-    (_rlCtx.ecsServices||[]).forEach(function(svc){classify(svc.serviceName||'','ecs','',svc.serviceName||'',svc)});
-    (_rlCtx.redshiftClusters||[]).forEach(function(rs){classify(rs.ClusterIdentifier,'redshift',vpcNameMap[rs.VpcId]||'',rs.ClusterIdentifier,rs)});
-    (_rlCtx.sgs||[]).forEach(function(sg){classify(gn(sg,sg.GroupId),'security-group',vpcNameMap[sg.VpcId]||'',sg.GroupId,sg)});
-    (_rlCtx.vpcs||[]).forEach(function(v){var n=gn(v,v.VpcId);classify(n,'vpc',n,v.VpcId,v)});
-    (_rlCtx.subnets||[]).forEach(function(s){classify(gn(s,s.SubnetId),'subnet',vpcNameMap[s.VpcId]||'',s.SubnetId,s)});
-    (_rlCtx.igws||[]).forEach(function(gw){var vid=(gw.Attachments&&gw.Attachments[0])?gw.Attachments[0].VpcId:'';classify(gn(gw,gw.InternetGatewayId),'igw',vpcNameMap[vid]||'',gw.InternetGatewayId,gw)});
-    (_rlCtx.nats||[]).forEach(function(ng){classify(gn(ng,ng.NatGatewayId),'nat-gateway',vpcNameMap[ng.VpcId]||'',ng.NatGatewayId,ng)});
-    (_rlCtx.vpces||[]).forEach(function(ve){classify(ve.ServiceName||ve.VpcEndpointId,'vpc-endpoint',vpcNameMap[ve.VpcId]||'',ve.VpcEndpointId,ve)});
-    (_rlCtx.s3bk||[]).forEach(function(b){classify(b.Name||'','s3','',b.Name||'',b)});
+    const preview=runClassificationEngine(_rlCtx,rules);
+    for(const row of preview)counts[row.tier]++;
+    const samples=preview.slice(0,12).map(({name,type,tier})=>({name,type,tier}));
     return {critical:counts.critical,high:counts.high,medium:counts.medium,low:counts.low,total:counts.critical+counts.high+counts.medium+counts.low,samples:samples};
   }
   function renderPreview(){
@@ -16984,7 +16961,7 @@ function _openRulesEditor(){
     readRulesFromDom();
     _classificationRules=workRules.filter(function(r){return r.pattern});
     _classificationOverrides={};
-    runClassificationEngine(_rlCtx);
+    refreshRecoveryReports();
     _govToolbarTab=null;
     overlay.remove();
     _renderClassificationTab();
@@ -17469,7 +17446,10 @@ function _rptEmbedDataBlob(enabled,acctFilter=_rptGetAccountFilter(),ruleRows){
     // Single-account: synthesize contexts from render data
     var acctSet={};
     if(_rlCtx&&_rlCtx._accounts)_rlCtx._accounts.forEach(function(id){acctSet[id]=1});
-    inv.forEach(function(r){if(r.account&&r.account!=='default'&&r.account!=='Unknown'&&!_isLegacyBlank(r.account))acctSet[r.account]=1});
+    inv.forEach(function(r){
+      const id=r._accountId||r.account;
+      if(id&&id!=='default'&&id!=='Unknown'&&!_isLegacyBlank(id))acctSet[id]=1;
+    });
     findings.forEach(function(f){if(f._accountId&&f._accountId!=='default'&&f._accountId!=='Unknown'&&!_isLegacyBlank(f._accountId))acctSet[f._accountId]=1});
     budrA.forEach(function(a){if(a.account&&a.account!=='default'&&a.account!=='Unknown'&&!_isLegacyBlank(a.account))acctSet[a.account]=1});
     var acctKeys=Object.keys(acctSet);
@@ -17693,9 +17673,10 @@ async function _exportFullHTML(){
   if(c){
     h+='<div class="tab-content active" id="tab-summary"><h2 style="font-size:18px;margin-bottom:16px">Infrastructure Overview</h2>';
     h+='<div class="stat-grid">';
-    var counts=[['VPCs',(c.vpcs||[]).length],['Subnets',(c.subnets||[]).length],['EC2',(c.instances||[]).length],
-      ['RDS',(c.rdsInstances||[]).length],['ALBs',(c.albs||[]).length],['ECS',(c.ecsServices||[]).length],
-      ['Lambda',(c.lambdaFns||[]).length],['Security Groups',(c.sgs||[]).length]];
+    const count=key=>window.AppModules.reportCount(c,key,c[key]||[]);
+    var counts=[['VPCs',count('vpcs')],['Subnets',count('subnets')],['EC2',count('instances')],
+      ['RDS',count('rdsInstances')],['ALBs',count('albs')],['ECS',count('ecsServices')],
+      ['Lambda',count('lambdaFns')],['Security Groups',count('sgs')]];
     counts.forEach(function(ct){h+='<div class="stat-card"><div class="val">'+ct[1]+'</div><div class="lbl">'+esc(ct[0])+'</div></div>'});
     h+='</div>';
     if(_complianceFindings&&_complianceFindings.length){
@@ -17746,8 +17727,8 @@ async function _exportFullHTML(){
       if(a.isAdmin!==b.isAdmin)return a.isAdmin?-1:1;
       return b.findings.length-a.findings.length;
     }).map(function(r){
-      return [r.name,r.type,r.isAdmin?'YES':'No',r.hasMFA?'Yes':'No',
-        r.policies,r.findings.length,r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Never'];
+      return [r.name,r.type,r.isAdmin?'YES':'No',r.type==='Role'?'N/A':r.hasMFA==null?'Unknown':r.hasMFA?'Yes':'No',
+        r.policies,r.findings.length,r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Unknown'];
     });
     h+='<div class="tab-content" id="tab-iam"><h2 style="font-size:18px;margin-bottom:8px">IAM Review</h2>';
     h+='<p style="color:#64748b;font-size:12px;margin-bottom:12px">'+_iamReviewData.length+' principals</p>';
@@ -17783,21 +17764,21 @@ async function _exportFullHTML(){
           (p.IpRanges||[]).forEach(function(r){if(r.CidrIp==='0.0.0.0/0')openNet=true});
           (p.Ipv6Ranges||[]).forEach(function(r){if(r.CidrIpv6==='::/0')openNet=true});
         });
-        return [sg.GroupId,sg.GroupName||'',sg.VpcId||'',(sg.IpPermissions||[]).length,(sg.IpPermissionsEgress||[]).length,openNet?'YES':'No'];
+        return [sg.GroupId,sg.GroupName||'',sg.VpcId||'',inventorySize(sg.IpPermissions),inventorySize(sg.IpPermissionsEgress),openNet?'YES':Array.isArray(sg.IpPermissions)?'No':'Unknown'];
       });
       h+='<h3 style="font-size:14px;margin:16px 0 8px">Security Groups ('+c.sgs.length+')</h3>';
       h+=await tbl('tblSg',['Group ID','Name','VPC','Inbound','Outbound','Open to Internet'],sgRows);
     }
     if(c.nacls&&c.nacls.length){
       var naclRows=c.nacls.map(function(n){
-        return [n.NetworkAclId,n.VpcId||'',(n.Entries||[]).length,n.IsDefault?'Yes':'No'];
+        return [n.NetworkAclId,n.VpcId||'',inventorySize(n.Entries),n.IsDefault==null?'Unknown':n.IsDefault?'Yes':'No'];
       });
       h+='<h3 style="font-size:14px;margin:16px 0 8px">NACLs ('+c.nacls.length+')</h3>';
       h+=await tbl('tblNacl',['NACL ID','VPC','Rules','Default'],naclRows);
     }
     if(c.rts&&c.rts.length){
       var rtRows=c.rts.map(function(rt){
-        return [rt.RouteTableId,rt.VpcId||'',(rt.Routes||[]).length];
+        return [rt.RouteTableId,rt.VpcId||'',inventorySize(rt.Routes)];
       });
       h+='<h3 style="font-size:14px;margin:16px 0 8px">Route Tables ('+c.rts.length+')</h3>';
       h+=await tbl('tblRt',['Route Table ID','VPC','Routes'],rtRows);
@@ -17893,8 +17874,8 @@ function _exportFullCSV(){
   if(_iamReviewData&&_iamReviewData.length){
     var rows=[['Name','Type','Admin','MFA','Console','Policies','Findings','Last Used']];
     _iamReviewData.forEach(function(r){
-      rows.push([r.name,r.type,r.isAdmin?'YES':'No',r.hasMFA?'Yes':'No',r.hasConsole?'Yes':'No',r.policies,r.findings.length,
-        r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Never']);
+      rows.push([r.name,r.type,r.isAdmin?'YES':'No',r.type==='Role'?'N/A':r.hasMFA==null?'Unknown':r.hasMFA?'Yes':'No',r.type==='Role'?'N/A':r.hasConsole==null?'Unknown':r.hasConsole?'Yes':'No',r.policies,r.findings.length,
+        r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Unknown']);
     });
     csvFiles.push({name:'iam-review.csv',data:rows});
   }
@@ -18946,13 +18927,8 @@ function _showSidebarSummary(counts,regions){
   if(row)row.style.display='none';
   if(summary){
     summary.style.display='';
-    var parts=[];
-    if(counts.vpcs)parts.push('<b>'+counts.vpcs+'</b> VPCs');
-    if(counts.subnets)parts.push('<b>'+counts.subnets+'</b> subnets');
-    if(counts.ec2)parts.push('<b>'+counts.ec2+'</b> EC2');
-    if(counts.rds)parts.push('<b>'+counts.rds+'</b> RDS');
-    if(counts.lambda)parts.push('<b>'+counts.lambda+'</b> Lambda');
-    if(counts.albs)parts.push('<b>'+counts.albs+'</b> ALBs');
+    const parts=Object.entries({vpcs:'VPCs',subnets:'subnets',ec2:'EC2',rds:'RDS',lambda:'Lambda',albs:'ALBs'})
+      .map(([key,label])=>'<b>'+esc(String(counts[key]??'Unknown'))+'</b> '+label);
     var h='<div class="summary-counts">'+parts.join(', ')+'</div>';
     if(regions&&regions.length)h+='<div class="summary-region">'+esc(regions.join(', '))+'</div>';
     h+='<button class="summary-edit" id="summaryEditBtn">Edit Raw Data</button>';

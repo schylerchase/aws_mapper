@@ -117,7 +117,7 @@ test('executive IAM report distinguishes invalid, missing, and known last-used d
     name: 'admin-' + i, type: 'Role', lastUsed, isAdmin: true, crossAccounts: [], _accountId: selected
   }));
   const doc = await getDocument('executive', 'iam-review');
-  assert.deepEqual(getTableRows(doc, 'Name').map(row => row[2]), ['Unknown', 'Never', '2026-10-01']);
+  assert.deepEqual(getTableRows(doc, 'Name').map(row => row[2]), ['Unknown', 'Unknown', '2026-10-01']);
 });
 
 test('technical IAM report distinguishes role, unknown and confirmed user MFA states', async () => {

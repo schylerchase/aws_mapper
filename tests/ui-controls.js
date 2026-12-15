@@ -1,4 +1,4 @@
-const { test: base, expect } = require('@playwright/test');
+const { test: base, expect } = require('./support/browser-test');
 const { AxeBuilder } = require('@axe-core/playwright');
 
 const test = base.extend({

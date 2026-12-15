@@ -103,6 +103,7 @@ function runIAMChecks(iamData){
     }));
   }
   (iamData.roles||[]).forEach(role=>{
+    const start=f.length;
     const _iamOwnAccountId=_acctFromArn(role);
     if(role._isAdmin)f.push({severity:'CRITICAL',control:'IAM-1',framework:'IAM',resource:role.RoleName||role.Arn||'',resourceName:role.RoleName||'',message:'Role has admin (*:*) permissions',remediation:'Apply least-privilege: scope actions and resources'});
     if(role._hasWildcard&&!role._isAdmin)f.push({severity:'HIGH',control:'IAM-2',framework:'IAM',resource:role.RoleName||role.Arn||'',resourceName:role.RoleName||'',message:'Role has wildcard Resource: "*"',remediation:'Scope Resource ARNs to specific resources'});
@@ -149,9 +150,11 @@ function runIAMChecks(iamData){
     if(role.RolePolicyList?.length>0)f.push({severity:'LOW',control:'IAM-7',framework:'IAM',resource:role.RoleName||'',resourceName:role.RoleName||'',message:'Role uses inline policies instead of managed',remediation:'Convert inline policies to managed policies for reusability'});
     // IAM-8: Admin/wildcard without permission boundary
     if((role._isAdmin||role._hasWildcard)&&!role.PermissionsBoundary)f.push({severity:'MEDIUM',control:'IAM-8',framework:'IAM',resource:role.RoleName||'',resourceName:role.RoleName||'',message:'Privileged role without permission boundary',remediation:'Attach a permission boundary to limit effective permissions'});
+    for(let i=start;i<f.length;i++)Object.assign(f[i],{resourceType:'Role',_accountId:role._accountId||_iamOwnAccountId||''});
   });
   // User checks
   (iamData.users||[]).forEach(user=>{
+    const start=f.length;
     // Parse user policies for admin/wildcard detection
     let uIsAdmin=false,uHasWildcard=false;
     const uPolicies=[...(user.UserPolicyList||[]),...(user.AttachedManagedPolicies||[])];
@@ -198,6 +201,7 @@ function runIAMChecks(iamData){
     if(user.LoginProfile&&hasNoMfa)f.push({severity:'CRITICAL',control:'IAM-11',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'Console login enabled without MFA',remediation:'Enable MFA immediately; enforce MFA via IAM policy condition'});
     // IAM-12: Excessive managed policy attachments (>10)
     if((user.AttachedManagedPolicies||[]).length>10)f.push({severity:'LOW',control:'IAM-12',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User has '+(user.AttachedManagedPolicies||[]).length+' managed policies attached',remediation:'Consolidate policies; use groups with managed policies instead'});
+    for(let i=start;i<f.length;i++)Object.assign(f[i],{resourceType:'User',_accountId:user._accountId||_acctFromArn(user)||''});
   });
   // IAM-13: Password policy checks (account-level)
   if(iamData.passwordPolicy){

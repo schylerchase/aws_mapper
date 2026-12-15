@@ -6,6 +6,27 @@ function check(spec,title,result,keys,assertion){
   rows.push([test,result,keys.split(' '),assertion]);
 }
 const entry=(title,...rest)=>check('local-entry-workflows',title,...rest);
+entry('desktop Design is accessible from an empty workspace','Design opens.','map/button.btn-cta',"locator('#emptyDesignBtn')).toBeVisible()");
+entry('first screen offers native folder import without any AWS setup','Folder picker opens.','#kitChooseFolder',"toEqual([['folder']])");
+const identity='desktop confirms account before scan, clears keys and opens the map and reports';
+entry(identity,'Access key mode opens.','#landingScan',"toHaveValue('keys')");
+entry(identity,'Account checked and inputs cleared.','#scanKey #scanSecret #scanToken',["locator('#scanIdentity')).toContainText","toHaveValue('')"]);
+entry('saved profile and SSO recheck after a region change','Profile mode hides key inputs.','#scanMethod',"locator('#scanKey')).toBeHidden()");
+const help='scan help opens the documented setup destinations';
+rows.push(['local-entry-workflows.spec.js / '+help,'Both setup sections expand.',['scanModal/summary (unnamed)'],'details[open]']);
+rows.push(['local-entry-workflows.spec.js / '+help,'Setup links open the expected URLs.',['scanModal/a (unnamed)'],'toHaveURL(url)']);
+const kit=(title,result,ids,proof)=>rows.push(['collection-kit.spec.js / '+title,result,ids,proof]);
+const welcome='packaged welcome instructions import a folder';
+kit(welcome,'Instructions open.',['#kitWelcomeHelp'],"locator('#collectionGuide')).toBeVisible()");
+kit(welcome,'Setup command appears.',['collectionGuide/summary (unnamed)'],"locator('#kitConfigure')).toBeVisible()");
+kit(welcome,'Selected folder renders.',['#kitImport'],"locator('.vpc-group').first()).toBeVisible()");
+const menu='sidebar offers instructions and the collection archive';
+kit(menu,'Instructions open.',['#kitMenuHelp'],"locator('#collectionGuide')).toBeVisible()");
+kit(menu,'Instructions close.',['#kitClose'],"locator('#collectionGuide')).toBeHidden()");
+kit(menu,'Kit downloads.',['dataSidebar/a.kit-download'],'suggestedFilename()');
+const download='download includes both collectors and a guided offline viewer';
+kit(download,'Both collectors are included.',['#downloadCollectionScripts'],'zip.file(filename)');
+kit(download,'Generated commands reflect selected inputs.',['#kitProfile','#kitRegion','#kitShell'],"toContainText('-Profile team-read -Region us-west-2')");
 const display=(title,...rest)=>check('display-controls',title,...rest);
 const exportsTest=(title,...rest)=>check('map-export-artifacts',title,...rest);
 const scan='desktop scan renderer supports cancel, stop, retry and ignores late results after stopping';

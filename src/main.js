@@ -15,7 +15,7 @@ import * as MapGatewayRoutes from './modules/map-gateway-routes.js';
 import * as MapLabels from './modules/map-labels.js';
 import {executiveLayout,drawExecutiveHeading} from './modules/executive-layout.js';
 import {positionVpcGateways, subnetRouteY} from './modules/gateway-layout.js';
-import {getMapResourceRows, getSubnetVisibility, mapCollectionState, mapCountCollection, getMapCollectionGaps, uniqueMapInventory, getPrivateZonesByVpc, indexZoneRecordSets, getZoneRecordLabel} from './modules/map-counts.js';
+import {reportCount, getMapResourceRows, getSubnetVisibility, mapCollectionState, mapCountCollection, getMapCollectionGaps, uniqueMapInventory, getPrivateZonesByVpc, indexZoneRecordSets, getZoneRecordLabel} from './modules/map-counts.js';
 import {buildGatewayIndex, getMappedEndpoint, getGatewayLabel, renderGatewayRecord} from './modules/gateway-record.js';
 import {renderSubnetPaths} from './modules/subnet-flow-paths.js';
 import {loadBalancerRecord} from './modules/load-balancer-record.js';
@@ -31,6 +31,7 @@ import { safeParse, ext, esc, gn, sid, clsGw, isShared, gcv, gch, gv, getEcsSubn
 import { showToast, closeAllDashboards, toggleClass, setVisible, getEl, qs, qsa } from './modules/dom-helpers.js';
 import { _prefs, loadPrefs, savePrefs } from './modules/prefs.js';
 
+import {buildVpcIndex,enrichInventory,inventoryFindings,inventorySize,zoneInventory} from './modules/inventory-accuracy.js';
 import { collectRuleResults, validRuleResults, ruleResultHeaders, ruleResultCells, groupRuleResults, ruleResultTable, showRuleResults } from './modules/rule-results.js';
 
 // Feature engines
@@ -148,9 +149,10 @@ window.AppModules = {
   getSubnetIPv4Capacity,subnetCapacityView,
   distributionsByLoadBalancer,
   getMapTopology, hasOverlappingNetworkIds, drawMapSummaryLinks,
+  buildVpcIndex, enrichInventory, inventoryFindings, inventorySize, zoneInventory,
   collectRuleResults, validRuleResults, ruleResultHeaders, ruleResultCells, groupRuleResults, ruleResultTable, showRuleResults,
   buildExecutiveVpcStats, folderInventorySources, reconcileCollectorDirectory,
-  getMapResourceRows, getSubnetVisibility, mapCollectionState, mapCountCollection, getMapCollectionGaps, uniqueMapInventory, getPrivateZonesByVpc, indexZoneRecordSets, getZoneRecordLabel,
+  reportCount, getMapResourceRows, getSubnetVisibility, mapCollectionState, mapCountCollection, getMapCollectionGaps, uniqueMapInventory, getPrivateZonesByVpc, indexZoneRecordSets, getZoneRecordLabel,
   MapGatewayRoutes, MapLabels, executiveLayout, drawExecutiveHeading, positionVpcGateways, subnetRouteY, buildGatewayIndex, getMappedEndpoint, getGatewayLabel, renderGatewayRecord, renderPrincipalRecord, renderVpcRecord, renderDatabaseRecord, loadBalancerRecord, renderSubnetPaths,
   // Constants (clean + underscore-prefixed aliases for inline code)
   SEV_ORDER, FW_LABELS, EOL_RUNTIMES, EFFORT_LABELS, EFFORT_TIME,

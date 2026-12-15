@@ -8,9 +8,9 @@ const box = {};
 vm.runInNewContext(fs.readFileSync(require.resolve('../libs/xlsx.bundle.min.js'), 'utf8'), box);
 const { XLSX } = box;
 const accounts = [
-  { index: 0, account: '', findings: 4256, resources: 3208, backups: 681 },
-  { index: 1, account: '111122223333', findings: 2913, resources: 2112, backups: 451 },
-  { index: 2, account: '444455556666', findings: 1343, resources: 1096, backups: 230 },
+  { index: 0, account: '', findings: 4280, resources: 3208, backups: 682 },
+  { index: 1, account: '111122223333', findings: 2923, resources: 2112, backups: 452 },
+  { index: 2, account: '444455556666', findings: 1357, resources: 1096, backups: 230 },
 ];
 
 async function download(page, selector) {
@@ -72,6 +72,7 @@ for (const { index, account, findings, resources, backups } of accounts) {
   test('Account switch scopes inventory, posture, backups and reports ' + index, async ({ page }) => {
     test.setTimeout(60000);
     await selectAccount(page, index);
+    await expect(page.locator('#udashFooter')).toContainText(resources+' of '+resources+' resources');
     const flat = JSON.parse(await download(page, '#invExportJSON'));
     checkRows(flat.map(r => ({ Account: r.account })), resources, account);
     const buckets = flat.filter(r => r.id === 'prod-assets-62188');
@@ -87,6 +88,7 @@ for (const { index, account, findings, resources, backups } of accounts) {
     await expect(cards.filter({ hasText: 'SSM Parameters' })).toContainText(
       index ? '2 param(s): 1 SecureString' : '4 param(s): 2 SecureString');
     await tab(page, 'BUDR');
+    if(!index)await expect(page.locator('.budr-card.unknown .bc-rto')).toHaveText('<1% of resources');
     const { assessments } = JSON.parse(await download(page, '#budrExportJSON'));
     expect(assessments).toHaveLength(backups);
     if (account) expect(assessments.every(a => a.account === account)).toBe(true);
@@ -99,6 +101,21 @@ for (const { index, account, findings, resources, backups } of accounts) {
     }
   });
 }
+
+test('account backup exports partition all findings including volume-only controls', async ({page})=>{
+  await tab(page,'BUDR');
+  const sets=[];
+  for(const index of [0,1,2]){
+    await selectAccount(page,index);
+    const {findings,assessments,summary}=JSON.parse(await download(page,'#budrExportJSON'));
+    for(const [tier,count] of Object.entries(summary))
+      expect(count).toBe(assessments.filter(a=>a.profile.tier===tier).length);
+    if(index)expect(findings.every(f=>f._accountId===accounts[index].account)).toBe(true);
+    expect(findings.some(f=>f.control==='BUDR-BAK-5')).toBe(true);
+    sets.push(findings.map(f=>JSON.stringify([f._accountId,f._region,f.resourceType,f.resource,f.control,f.message])));
+  }
+  expect([...sets[1],...sets[2]].sort()).toEqual(sets[0].sort());
+});
 
 test('Empty exports stay empty and reopening clears the account', async ({ page }) => {
   await tab(page, 'Compliance');
@@ -115,9 +132,9 @@ test('Empty exports stay empty and reopening clears the account', async ({ page 
   await page.locator('#inventoryBtn').click();
   await tab(page, 'Compliance');
   await expect(page.locator('#udashAcctBar .active')).toHaveText('All');
-  await expect(page.locator('#compSevPills')).toContainText('All (4256)');
-  await expect(page.locator('.comp-tier-header').first()).toContainText('2268 findings across 599 resources');
-  await expect(page.locator('.comp-action-card .ac-count').first()).toHaveText('601');
+  await expect(page.locator('#compSevPills')).toContainText('All (4280)');
+  await expect(page.locator('.comp-tier-header').first()).toContainText('2279 findings across 602 resources');
+  await expect(page.locator('.comp-action-card .ac-count').first()).toHaveText('604');
   await tab(page, 'BUDR');
   await page.locator('#budrSearch').click();
   await page.keyboard.type('test');
