@@ -99,6 +99,17 @@ Modular report generator with drag-to-reorder sections, live preview, and standa
 | CSV / XLSX | Compliance findings and BUDR assessments |
 | .awsmap | Full project save/restore |
 
+### Automatic local checks
+
+In a trusted checkout containing `.githooks`, use Node.js 22.12 or newer, install dependencies with `npm ci`, and install Chromium with `npx playwright install chromium`. Run `npm run hooks:install` once per checkout. It sets this repository's `core.hooksPath` to `.githooks`, replacing any previous local hook path. Check that both hook files are present when switching to an older branch.
+
+- **Commit** checks staged whitespace, builds the staged web app and runs all unit tests, including report accuracy.
+- **Push** runs `npm run test:all` for each distinct outgoing file tree. This includes report downloads, account changes, simulated display scaling and strict UI checks. It also runs the simulated collector for the host (Bash with jq on macOS and Linux, PowerShell 7 on Windows) and the recovery-estimate mutation test. A nonzero exit blocks the operation. Surviving mutations are reported for review. Deletion-only pushes need no build.
+
+Tests use temporary copies and the checkout's installed dependencies. Refresh dependencies when the lockfile changes. On failure, inspect the printed folder for test results, correct the files, then retry. For a failed push, include the correction in a commit before retrying. To run just the staged checks manually, use `git hook run pre-commit`.
+
+GitHub still runs independent Linux and Windows checks, including Terraform validation and packaged Windows tests. Before distributing to engineers, verify the exact portable file on a managed PC, observe the [report exercise](tests/fixtures/REPORT-CHECK.md), and reconcile an approved live collection with the expected resources.
+
 ### Verifying a local build
 
 Run `npm run test:web:full` from the checkout to build the web app, run the unit tests, and exercise the synthetic workflows in Playwright. The strict browser run compares against saved screenshots with updates disabled. On Windows the visual suite includes all nine dashboard tabs, a selected database in its hosting subnet, and the load balancer drawer.

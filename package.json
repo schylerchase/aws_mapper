@@ -12,6 +12,7 @@
   "homepage": "https://github.com/schylerchase/aws_mapper",
   "main": "main.js",
   "scripts": {
+    "hooks:install": "git config --local core.hooksPath .githooks",
     "start": "electron .",
     "dev": "node build.js && electron .",
     "watch": "node build.js --watch",
