@@ -12,6 +12,7 @@ const isDev = !isProd;
 const watch = process.argv.includes('--watch');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
 const VERSION = pkg.version;
+require('./scripts/sync-collector-catalog.cjs').syncCollectorCatalog(__dirname);
 
 // Telemetry build constants. Dormant by default; flip TELEMETRY_ENABLED=true
 // (and set TELEMETRY_ENDPOINT) when ready to ship analytics. See
@@ -61,6 +62,7 @@ async function buildD3() {
 // Bundle src/exports/ ES modules → dist/core.bundle.js (extracted modules from app-core.js)
 const coreBuildConfig = {
     entryPoints: ['src/exports/index.js'],
+    loader: { '.sh': 'text', '.ps1': 'text' },
     bundle: true,
     outfile: 'dist/core.bundle.js',
     format: 'iife',
@@ -81,6 +83,20 @@ function bundleHashes(html) {
   return html;
 }
 
+function stageWebRelease() {
+  const files = [
+    'dist/aws-mapper-export-kit.zip', 'index.html', 'logo.png', 'src/styles/main.css', 'src/styles/dashboard.css',
+    'dist/app.bundle.js', 'dist/core.bundle.js', 'dist/app-core.js', 'dist/edge-tests.js',
+    'libs/d3.custom.min.js', 'libs/jszip.min.js', 'libs/xlsx.bundle.min.js',
+    ...fs.readdirSync('libs/fonts').filter(file => file.endsWith('.woff2')).map(file => 'libs/fonts/' + file)
+  ];
+  for (const file of files) {
+    const destination = path.join('out/web', file);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(file, destination);
+  }
+}
+
 function refreshWatchHashes() {
   if (!['app.bundle.js', 'core.bundle.js', 'app-core.js'].every(name => fs.existsSync(path.join('dist', name)))) return;
   const htmlPath = path.join(__dirname, 'index.html');
@@ -89,7 +105,7 @@ function refreshWatchHashes() {
   if (updated !== html) fs.writeFileSync(htmlPath, updated, 'utf8');
 }
 
-// Process app-core.js (plain script, not an ES module — minify only)
+// Process app-core.js (plain script, not an ES module / minify only)
 async function buildCore() {
   const src = fs.readFileSync('src/app-core.js', 'utf8');
   if (isProd) {
@@ -157,5 +173,10 @@ if (watch) {
       console.log('Cache bust: ' + ['app.bundle.js', 'core.bundle.js', 'app-core.js'].map(name => html.match(new RegExp(name.replace(/\./g, '\\.') + '\\?v=[^"\\s]+'))?.[0]).join(', '));
     }
     fs.writeFileSync(htmlPath, html, 'utf8');
-  }).catch(() => process.exit(1));
+    await require('./build-export-kit')(html);
+    if (process.argv.includes('--stage-web')) stageWebRelease();
+  }).catch(error => {
+    console.error('Build failed:', error);
+    process.exitCode = 1;
+  });
 }

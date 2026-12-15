@@ -7,7 +7,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; script-src-elem 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://vitals.vercel-insights.com">
 <title>AWS Network Topology Map</title>
 <script>
-/* Theme init — runs before CSS to avoid flash */
+/* Theme init / runs before CSS to avoid flash */
 (function(){
   var saved=localStorage.getItem('theme');
   var theme=saved||(window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark');
@@ -15,51 +15,96 @@
   var ua=navigator.userAgent||'';
   if(/Safari/i.test(ua)&&!/Chrome|Chromium|CriOS|FxiOS|Edg/i.test(ua)) document.documentElement.classList.add('safari-browser');
 })();
-function toggleTheme(){
-  var isLight=document.documentElement.getAttribute('data-theme')==='light';
-  var next=isLight?'dark':'light';
-  if(next==='light') document.documentElement.setAttribute('data-theme','light');
+function syncThemeButtons(){
+  const current=document.documentElement.dataset.theme==='light'?'light':'dark';
+  document.querySelectorAll('[data-theme-choice]').forEach(button=>{
+    button.setAttribute('aria-pressed',String(button.dataset.themeChoice===current));
+  });
+}
+function setTheme(theme){
+  if(theme==='light') document.documentElement.dataset.theme='light';
   else document.documentElement.removeAttribute('data-theme');
-  localStorage.setItem('theme',next);
-  var btn=document.getElementById('themeToggle');
-  if(btn) btn.textContent=next==='light'?'\u263E':'\u2606';
-  // Re-render report preview if open so inline CSS adapts to new theme
+  localStorage.setItem('theme',theme);
+  syncThemeButtons();
   if(document.getElementById('rptPreviewContent')&&typeof _renderRptPreview==='function') _renderRptPreview();
 }
-function _initThemeBtn(){
-  var btn=document.getElementById('themeToggle');
-  if(btn) btn.textContent=document.documentElement.getAttribute('data-theme')==='light'?'\u263E':'\u2606';
-}
-document.addEventListener('DOMContentLoaded',_initThemeBtn);
+function toggleTheme(){setTheme(document.documentElement.dataset.theme==='light'?'dark':'light')}
+document.addEventListener('DOMContentLoaded',syncThemeButtons);
 </script>
 <!-- CSS first so browser discovers it before scripts -->
 <link rel="preload" as="image" href="logo.png">
 <link rel="stylesheet" href="src/styles/main.css?v=5">
+<link rel="stylesheet" href="src/styles/dashboard.css">
 <!-- OPTIMIZED: Bundled locally to eliminate CDN dependency (was cdnjs.cloudflare.com) -->
 <script defer src="libs/d3.custom.min.js"></script>
 <script defer src="libs/jszip.min.js"></script>
-<script defer src="dist/app.bundle.js?v=6e4b5f62"></script>
-<script defer src="dist/core.bundle.js?v=540227b8"></script>
+<script defer src="dist/app.bundle.js?v=ec592ff1"></script>
+<script defer src="dist/core.bundle.js?v=6cd61df6"></script>
 </head>
 <body>
+<dialog id="collectionGuide" aria-labelledby="collectionTitle">
+  <form method="dialog"><button id="kitClose" class="kit-close" type="submit" aria-label="Close instructions">×</button></form>
+  <h2 id="collectionTitle">Collect AWS data</h2>
+  <p>Have the AWS account ID, read-only role, CLI profile name and target region ready. Keep credentials in your terminal.</p>
+  <h3>1. Extract the ZIP and open a terminal</h3>
+  <p>Extract the ZIP to a writable folder. Open Terminal or PowerShell in the folder containing both scripts. Run one script there.</p>
+  <p>Both scripts use the same AWS inventory catalog. Choose the one your terminal supports.</p>
+  <div class="kit-fields">
+    <label>Terminal<select id="kitShell"><option value="bash">Bash · macOS / Linux</option><option value="pwsh">PowerShell 7+ · Windows / Mac / Linux</option></select></label>
+    <label>AWS CLI profile<input id="kitProfile" value="my-profile" autocomplete="off" spellcheck="false"></label>
+    <label>AWS region<input id="kitRegion" value="us-east-1" autocomplete="off" spellcheck="false"></label>
+  </div>
+  <p id="kitRequirements"></p>
+  <p id="kitError" role="alert" hidden></p>
+  <div id="kitCommands">
+    <h3>2. Sign in and confirm the account</h3>
+    <p>Replace the example values above. Check installed tools and available profiles. Use the SSO command only for an SSO profile.</p>
+    <pre><code id="kitCheck"></code></pre>
+    <details><summary>Need to set up an SSO profile?</summary>
+      <p>Ask your administrator for the SSO start URL, SSO region, account ID and read-only role. The SSO region may differ from the region you are collecting. With AWS CLI v2, choose a new profile name above, then run this once.</p>
+      <pre><code id="kitConfigure"></code></pre>
+    </details>
+    <p>For SSO, sign in before verifying identity.</p>
+    <pre><code id="kitLogin"></code></pre>
+    <pre><code id="kitVerify"></code></pre>
+    <p>Compare the returned Account with the expected ID and check the role in Arn. Stop if they differ or the command fails.</p>
+    <h3>3. Run the collector in that terminal</h3>
+    <pre><code id="kitRun"></code></pre>
+    <p>Wait for completion. Review the terminal output and <code>_export-log.json</code>. Resolve failed calls or missing permissions before relying on reports.</p>
+  </div>
+  <h3>4. Open the exported data</h3>
+  <p>Open <strong>AWS-Mapper.html</strong> in the extracted kit. Drop the new <code>aws-export-*</code> folder onto the viewer or choose it below. Keep region and profile folders together. Treat exports and reports as sensitive.</p>
+  <button type="button" id="kitImport">Choose export folder</button>
+</dialog>
 <!-- #endregion HTML HEAD & SCRIPTS -->
 <!-- #region HTML SIDEBAR -->
-<div class="sidebar" role="complementary" aria-label="Data input sidebar">
+<div class="sidebar sidebar-start" id="dataSidebar" role="complementary" aria-label="Data input sidebar">
   <div class="sidebar-header">
     <div class="brand-row">
       <div class="brand-icon"><img src="logo.png" alt="Logo" width="28" height="28" decoding="async" style="width:28px;height:28px;object-fit:contain"></div>
-      <div class="brand-text"><h1>AWS Network Mapper <span class="brand-ver">v2.8.7</span></h1><p>Infrastructure topology & compliance</p></div>
+      <div class="brand-text"><h1>AWS Network Mapper <span class="brand-ver">v2.8.35</span></h1><p>Infrastructure topology & compliance</p></div>
     </div>
-    <div class="sidebar-hdr-actions">
-      <button class="settings-gear" id="settingsGear" title="Settings" aria-label="Settings">&#9881;</button>
-      <div class="settings-popover" id="settingsPopover">
-        <div class="global-txt-ctrl">
-          <span class="gtc-label">Text Size</span>
-          <button class="gtc-btn" id="gTxtDown" aria-label="Decrease text size">-</button>
-          <span class="gtc-val" id="gTxtVal">100%</span>
-          <button class="gtc-btn" id="gTxtUp" aria-label="Increase text size">+</button>
-          <span style="flex:1"></span>
-          <button class="gtc-btn theme-toggle" id="themeToggle" title="Toggle light/dark mode" onclick="toggleTheme()">&#9734;</button>
+    <div class="sidebar-hdr-actions" id="sidebarHeaderActions">
+      <button class="settings-gear" id="settingsGear" title="Display settings" aria-label="Settings" aria-controls="settingsPopover" aria-expanded="false"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="m10 2-.5 2.1-1.3.6-1.9-1.2-2.8 2.8 1.2 1.9-.6 1.3L2 10v4l2.1.5.6 1.3-1.2 1.9 2.8 2.8 1.9-1.2 1.3.6L10 22h4l.5-2.1 1.3-.6 1.9 1.2 2.8-2.8-1.2-1.9.6-1.3L22 14v-4l-2.1-.5-.6-1.3 1.2-1.9-2.8-2.8-1.9 1.2-1.3-.6L14 2z"/><circle cx="12" cy="12" r="3.4"/></svg></button>
+      <button class="sidebar-toggle" id="sidebarToggle" title="Collapse sidebar" aria-label="Collapse sidebar" aria-controls="dataSidebar" aria-expanded="true">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>
+      </button>
+      <div class="settings-popover" id="settingsPopover" role="group" aria-label="Display settings">
+        <h2>Display settings</h2>
+        <div class="setting-row">
+          <span id="textSizeLabel">Text size</span>
+          <div class="setting-stepper" role="group" aria-labelledby="textSizeLabel">
+            <button class="gtc-btn" id="gTxtDown" aria-label="Decrease text size">−</button>
+            <output class="gtc-val" id="gTxtVal" aria-live="polite">100%</output>
+            <button class="gtc-btn" id="gTxtUp" aria-label="Increase text size">+</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span id="themeLabel">Theme</span>
+          <div class="setting-themes" role="group" aria-labelledby="themeLabel">
+            <button type="button" data-theme-choice="light" onclick="setTheme('light')">Light</button>
+            <button type="button" data-theme-choice="dark" onclick="setTheme('dark')">Dark</button>
+          </div>
         </div>
       </div>
     </div>
@@ -68,26 +113,29 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
     <button class="cta-btn cta-primary" id="ctaImportFolder">&#8594; Import Folder</button>
     <button class="cta-btn cta-secondary" id="ctaPasteJson">&#123;&#125; Paste JSON</button>
     <button class="cta-btn cta-tertiary" id="ctaLoadReport">&#8593; Load Report</button>
-    <a class="cta-demo" id="ctaDemo">Try the demo &rarr;</a>
+    <button type="button" class="cta-demo" id="ctaDemo">Try the demo &rarr;</button>
   </div>
   <div class="sidebar-summary" id="sidebarSummary" style="display:none"></div>
   <div class="upload-row" id="uploadRow" style="display:none">
     <button class="btn-action green" id="uploadBtn">&uarr; Upload JSON</button>
     <button class="btn-action amber" id="importFolderBtn" style="display:none">&#8594; Import Folder</button>
     <button class="btn-action amber" id="importFolderBrowser">&#8594; Import Folder</button>
-    <div style="position:relative;display:inline-block;margin-left:4px" id="exportScriptWrap">
+    <div id="exportScriptWrap">
       <button class="btn-action indigo" id="dlExportScript" title="Download export script">&darr; Export Script &#9662;</button>
-      <div id="exportScriptMenu" style="display:none;position:absolute;top:100%;left:0;z-index:50;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:4px;min-width:220px;box-shadow:0 8px 24px rgba(0,0,0,.4);margin-top:4px">
+      <div id="exportScriptMenu" style="display:none;position:absolute;top:100%;right:0;z-index:50;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:4px;min-width:220px;box-shadow:0 8px 24px rgba(0,0,0,.4);margin-top:4px">
+        <a class="kit-download" href="dist/aws-mapper-export-kit.zip" download>Download collection scripts</a>
+        <button id="kitMenuHelp" class="kit-help" type="button">Collection instructions</button>
         <button id="dlBash" style="display:block;width:100%;text-align:left;padding:8px 10px;border:none;background:none;color:var(--text-primary);font-family:var(--font-ui);font-size:10px;cursor:pointer;border-radius:4px">
-          <span style="font-weight:600">Bash</span> <span style="color:var(--text-muted);font-size:9px">— macOS / Linux</span>
+          <span style="font-weight:600">Bash</span> <span style="color:var(--text-muted);font-size:9px">macOS / Linux</span>
         </button>
         <button id="dlPowershell" style="display:block;width:100%;text-align:left;padding:8px 10px;border:none;background:none;color:var(--text-primary);font-family:var(--font-ui);font-size:10px;cursor:pointer;border-radius:4px">
-          <span style="font-weight:600">PowerShell</span> <span style="color:var(--text-muted);font-size:9px">— Windows (parallel + multi-region)</span>
+          <span style="font-weight:600">PowerShell</span> <span style="color:var(--text-muted);font-size:9px">Windows (parallel, multiple regions)</span>
         </button>
       </div>
     </div>
     <input type="file" id="fileInput" multiple accept=".json" style="display:none" />
   </div>
+  <div id="collectionWarning" role="alert"></div>
   <div class="upload-status" id="uploadStatus"></div>
   <div class="sidebar-body" id="sidebarBody" style="display:none"></div>
   <div class="sidebar-actions">
@@ -98,7 +146,17 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
 </div>
 <!-- #endregion HTML SIDEBAR -->
 <!-- #region HTML MAIN CONTENT -->
-<button class="sidebar-toggle" id="sidebarToggle" title="Toggle sidebar" aria-label="Toggle sidebar">&#x25C0;</button>
+<div id="sidebarRestoreSlot"></div>
+<dialog id="folderImportDialog" aria-labelledby="folderImportTitle">
+  <h2 id="folderImportTitle">Import an export folder</h2>
+  <div id="folderDropTarget">Drop your AWS export folder here</div>
+  <p id="folderImportStatus" role="status"></p>
+  <div class="folder-import-actions">
+    <button class="btn btn-secondary" type="button" id="folderImportCancel">Cancel</button>
+    <button class="btn btn-primary" type="button" id="folderImportChoose">Choose folder</button>
+  </div>
+  <input id="folderImportFiles" type="file" multiple accept=".json" hidden>
+</dialog>
 <div class="main" role="main">
   <div class="grid-bg"></div>
   <div class="design-banner" id="designBanner">
@@ -115,28 +173,68 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
     <h1>AWS Network Mapper</h1>
     <div class="tagline">Visualize, audit &amp; design your AWS infrastructure</div>
   </div>
+  <div class="start-choices" role="group" aria-label="Get started">
+    <button type="button" id="landingScan" class="start-choice" aria-label="Scan AWS" hidden>
+      <strong>Scan AWS</strong>
+      <span>Collect from one account and region with access keys or a saved profile.</span>
+    </button>
+    <button type="button" id="kitChooseFolder" class="start-choice" aria-label="Upload folder">
+      <strong>Upload folder</strong>
+      <span>Choose or drop an AWS export folder. Files stay on this computer.</span>
+    </button>
+  </div>
+  <div class="kit-only kit-welcome">
+    <h2>Offline export viewer</h2>
+    <p>Need to collect data first? Use the scripts included in this kit.</p>
+    <button type="button" id="kitWelcomeHelp" class="kit-help">Collection instructions</button>
+  </div>
   <div class="landing-cta">
-    <button class="btn-cta primary" id="landingDemo">Explore Demo</button>
-    <button class="btn-cta secondary" id="landingImport">Import Your Data</button>
+    <a id="downloadCollectionScripts" class="btn-cta secondary kit-download"
+       href="dist/aws-mapper-export-kit.zip" download>Download collection scripts</a>
+    <button class="btn-cta secondary" id="landingImport">Open JSON files</button>
     <button class="btn-cta secondary" id="landingImportReport">Load Report</button>
+    <button class="btn-cta secondary" id="landingDemo">Explore Demo</button>
   </div>
+  <p id="kitDropStatus" role="status"></p>
   <div class="landing-cards">
-    <div class="landing-card" title="Interactive VPC, subnet &amp; resource visualization with D3.js rendering"><h3>Topology Map</h3><span class="card-hint">VPC &amp; subnet visualization</span><p>Interactive VPC, subnet &amp; resource visualization with D3.js rendering</p></div>
-    <div class="landing-card" title="30+ automated checks with remediation CLI, OPA Rego &amp; Checkov export"><h3>Compliance Engine</h3><span class="card-hint">30+ automated checks</span><p>30+ automated checks with remediation CLI, OPA Rego &amp; Checkov export</p></div>
-    <div class="landing-card" title="Trace ingress/egress paths, bastion chains &amp; access tier classification"><h3>Flow Analysis</h3><span class="card-hint">Trace ingress/egress paths</span><p>Trace ingress/egress paths, bastion chains &amp; access tier classification</p></div>
-    <div class="landing-card" title="Propose infrastructure changes with live preview and AWS CLI export"><h3>Design Mode</h3><span class="card-hint">Plan changes with CLI export</span><p>Propose infrastructure changes with live preview and AWS CLI export</p></div>
-    <div class="landing-card" title="Import multiple regions side-by-side with automatic boundary grouping"><h3>Multi-Region</h3><span class="card-hint">Side-by-side region import</span><p>Import multiple regions side-by-side with automatic boundary grouping</p></div>
-    <div class="landing-card" title="Audit backup coverage, retention gaps &amp; disaster recovery readiness"><h3>Backup &amp; DR</h3><span class="card-hint">Backup &amp; DR readiness</span><p>Audit backup coverage, retention gaps &amp; disaster recovery readiness</p></div>
-    <div class="landing-card" title="Generate executive, compliance &amp; architecture reports in HTML or XLSX"><h3>Report Builder</h3><span class="card-hint">HTML &amp; XLSX reports</span><p>Generate executive, compliance &amp; architecture reports in HTML or XLSX</p></div>
-    <div class="landing-card" title="Export infrastructure as CloudFormation, Terraform &amp; design change plans"><h3>IaC Export</h3><span class="card-hint">Terraform &amp; CloudFormation</span><p>Export infrastructure as CloudFormation, Terraform &amp; design change plans</p></div>
-    <div class="landing-card" title="IAM review, asset classification &amp; tiered access governance dashboard"><h3>Governance</h3><span class="card-hint">IAM &amp; access governance</span><p>IAM review, asset classification &amp; tiered access governance dashboard</p></div>
+    <div class="landing-card" title="See how your VPCs, subnets, and gateways connect."><h3>Topology Map</h3><span class="card-hint">View network connections</span><p>See how your VPCs, subnets, and gateways connect.</p></div>
+    <div class="landing-card" title="Review each rule result and export the findings."><h3>Compliance Engine</h3><span class="card-hint">Review rule results</span><p>Review each rule result and export the findings.</p></div>
+    <div class="landing-card" title="Trace inbound and outbound paths through your network configuration."><h3>Flow Analysis</h3><span class="card-hint">Trace network paths</span><p>Trace inbound and outbound paths through your network configuration.</p></div>
+    <div class="landing-card" title="Preview proposed changes and export the AWS CLI commands."><h3>Design Mode</h3><span class="card-hint">Preview proposed changes</span><p>Preview proposed changes and export the AWS CLI commands.</p></div>
+    <div class="landing-card" title="Compare network inventories across AWS regions."><h3>Multi-Region</h3><span class="card-hint">Compare regions</span><p>Compare network inventories across AWS regions.</p></div>
+    <div class="landing-card" title="Check backup coverage, retention settings, and recovery targets."><h3>Backup &amp; DR</h3><span class="card-hint">Check recovery coverage</span><p>Check backup coverage, retention settings, and recovery targets.</p></div>
+    <div class="landing-card" title="Share your assessment as an HTML, Excel, or Word report."><h3>Report Builder</h3><span class="card-hint">Build assessment reports</span><p>Share your assessment as an HTML, Excel, or Word report.</p></div>
+    <div class="landing-card" title="Export infrastructure definitions for Terraform or CloudFormation."><h3>IaC Export</h3><span class="card-hint">Export Terraform or CloudFormation</span><p>Export infrastructure definitions for Terraform or CloudFormation.</p></div>
+    <div class="landing-card" title="Review IAM permissions and classify resources by business impact."><h3>Governance</h3><span class="card-hint">Review permissions and classification</span><p>Review IAM permissions and classify resources by business impact.</p></div>
   </div>
-  <div class="landing-footer">v2.8.7 &middot; MIT License &middot; <a href="https://github.com/schylerchase/aws_mapper" target="_blank" rel="noopener noreferrer">GitHub</a></div>
+  <div class="landing-footer">v2.8.35 &middot; MIT License &middot; <a href="https://github.com/schylerchase/aws_mapper" target="_blank" rel="noopener noreferrer">GitHub</a></div>
 </div>
-  <div class="stats-bar" id="statsBar"></div>
   <svg id="mapSvg"></svg>
-  <div class="legend" id="legend">
-    <div class="legend-title" role="button" tabindex="0" aria-label="Toggle legend" onclick="this.parentElement.classList.toggle('collapsed')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.parentElement.classList.toggle('collapsed')}">Legend <span class="lg-arr">&#9660;</span></div>
+  <div class="export-bar collapsed" id="exportBar">
+    <div class="eb-row">
+      <button class="eb-toggle" id="ebToggle" aria-label="Toggle export panel" aria-expanded="false" aria-controls="exportChoices">Export</button>
+    </div>
+    <div class="eb-panel" id="exportChoices">
+      <section class="export-group" aria-label="Diagram">
+        <h2>Diagram</h2>
+        <button class="export-btn" id="expPng">PNG image<span class="export-format">.png</span></button>
+        <button class="export-btn" id="expVsdx" title="VPC overview with subnet route targets, transit gateway associations and active peering">Visio overview<span class="export-format">.vsdx</span></button>
+        <button class="export-btn" id="expLucidDl">Lucidchart diagram<span class="export-format">.lucid</span></button>
+      </section>
+      <section class="export-group" aria-label="Infrastructure as code">
+        <h2>Infrastructure as code</h2>
+        <button class="export-btn" id="expTerraform">Terraform HCL / JSON<span class="export-format">.tf / .tf.json</span></button>
+        <button class="export-btn" id="expCloudformation">CloudFormation<span class="export-format">YAML / JSON</span></button>
+      </section>
+    </div>
+    <!-- Hidden layout controls (synced from zoom panel) -->
+    <select id="layoutMode" style="display:none"><option value="grid">Grid</option><option value="landingzone">Landing Zone</option><option value="executive">Executive</option></select>
+    <input type="text" id="hubVpcName" hidden>
+  </div>
+  <div class="map-footer">
+    <div class="map-accessories">
+  <details class="legend" id="legend">
+    <summary class="legend-title">Legend <svg class="lg-arr" aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
     <div class="legend-item"><div class="legend-swatch" style="background:var(--subnet-public)"></div>Public Subnet</div>
     <div class="legend-item"><div class="legend-swatch" style="background:var(--subnet-private)"></div>Private Subnet</div>
     <div class="legend-item"><div class="legend-swatch" style="background:var(--igw-color)"></div>Internet GW</div>
@@ -148,12 +246,13 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
     <div class="legend-item"><div class="legend-swatch" style="background:var(--alb-color)"></div>Load Balancer</div>
     <div class="legend-item"><div class="legend-swatch" style="border:1.5px dashed var(--vpc-stroke);background:transparent"></div>VPC Boundary</div>
     <div class="legend-hint">Click subnets for full details | Hover to trace routes</div>
-  </div>
-  <div class="zoom-controls">
-    <button class="zoom-btn" id="zoomIn" aria-label="Zoom in">+</button>
-    <button class="zoom-btn" id="zoomOut" aria-label="Zoom out">-</button>
-    <button class="zoom-btn" id="zoomFit" aria-label="Zoom to fit">~</button>
-    <div id="zoomLevel" style="font-family:var(--font-ui);font-size:9px;color:var(--text-muted);text-align:center;padding:2px 0;min-width:32px">100%</div>
+  </details>
+  <div class="change-log" id="changeLog"></div>
+  <div class="zoom-controls" role="group" aria-label="Map controls">
+    <button class="zoom-btn zoom-symbol" id="zoomIn" aria-label="Zoom in" title="Zoom in"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 10h10M10 5v10"/></svg></button>
+    <button class="zoom-btn zoom-symbol" id="zoomOut" aria-label="Zoom out" title="Zoom out"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 10h10"/></svg></button>
+    <button class="zoom-btn zoom-symbol" id="zoomFit" aria-label="Zoom to fit" title="Zoom to fit"><svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V3h4m6 0h4v4m0 6v4h-4M7 17H3v-4"/></svg></button>
+    <div id="zoomLevel">100%</div>
     <div id="detailBtns" style="display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:4px;border-top:1px solid var(--border);padding-top:4px">
       <button class="zoom-btn wide" id="btnExpand" title="Show all resources with nested details">Expand</button>
       <button class="zoom-btn wide" id="btnCollapse" title="Collapse to VPCs and subnet names only">Collapse</button>
@@ -178,99 +277,15 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
       </div>
     </div>
   </div>
-  <div class="change-log" id="changeLog"></div>
-  <div class="export-bar collapsed" id="exportBar">
-    <div class="eb-row">
-      <button class="eb-toggle" id="ebToggle" aria-label="Toggle export panel">Export &#9654;</button>
     </div>
-    <div class="eb-panel">
-      <span style="font-family:var(--font-ui);font-size:8px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;width:100%;padding:2px 0">Visual</span>
-      <button class="export-btn" id="expPng">PNG Image<span>Auto-scaled to fit</span></button>
-      <button class="export-btn" id="expVsdx" style="border-color:var(--accent-green)">Visio VSDX<span>Import into Lucidchart</span></button>
-      <button class="export-btn" id="expLucidDl">Lucid File (.lucid)<span>Download for manual import</span></button>
-      <span style="font-family:var(--font-ui);font-size:8px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;width:100%;padding:2px 0;border-top:1px solid var(--border);margin-top:2px">Code</span>
-      <button class="export-btn" id="expTerraform" style="border-color:#c084fc">Terraform HCL<span>Infrastructure as Code</span></button>
-      <button class="export-btn" id="expCloudformation" style="border-color:#f59e0b">CloudFormation<span>YAML/JSON template</span></button>
-    </div>
-    <!-- Hidden layout controls (synced from zoom panel) -->
-    <select id="layoutMode" style="display:none"><option value="grid">Grid</option><option value="landingzone">Landing Zone</option><option value="executive">Executive</option></select>
-    <input type="text" id="hubVpcName" style="display:none">
+  <!-- Timeline Bar -->
+  <div class="timeline-bar" id="timelineBar">
+    <span class="timeline-label" id="timelineLabel">Snapshots</span>
+    <div class="timeline-dots" id="timelineDots"></div>
+    <button id="snapBtn" style="background:none;border:1px solid var(--accent-cyan);color:var(--accent-cyan);padding:3px 10px;border-radius:4px;cursor:pointer;font-size:10px;font-family:var(--font-ui)" title="Take snapshot now">Snap</button>
+    <button id="timelineClose" aria-label="Close history" title="Close history" style="background:none;border:1px solid var(--border);color:var(--text-muted);padding:3px 8px;border-radius:4px;cursor:pointer;font-size:10px;font-family:var(--font-ui)">X</button>
   </div>
-  <!-- IaC Export Modal -->
-  <div class="iac-modal" id="iacModal">
-    <div class="iac-box">
-      <div class="iac-header">
-        <h3 id="iacTitle">Export as Terraform HCL</h3>
-        <button class="iac-close" id="iacClose" aria-label="Close IaC export modal">&times;</button>
-      </div>
-      <div class="iac-opts">
-        <label>Mode <select id="iacMode"><option value="import">Import Existing</option><option value="create">Create New (Design Only)</option><option value="recreate">Full Recreate</option></select></label>
-        <label>Scope <select id="iacScope"><option value="all">All Resources</option></select></label>
-        <label><input type="checkbox" id="iacVars" checked> Variables</label>
-        <label><input type="checkbox" id="iacModular"> Modular</label>
-        <label>Format <select id="iacFormat"><option value="hcl">HCL</option><option value="json">JSON</option></select></label>
-        <button class="iac-gen" id="iacGenerate">Generate</button>
-      </div>
-      <div class="iac-preview" id="iacPreview"><div class="iac-empty">Click Generate to preview code</div></div>
-      <div class="iac-actions">
-        <button id="iacCopy">Copy to Clipboard</button>
-        <button id="iacDownload" class="primary">Download</button>
-      </div>
-    </div>
-  </div>
-  <div class="iac-modal" id="compExportModal">
-    <div class="iac-box" style="width:min(600px,90vw)">
-      <div class="iac-header">
-        <h3>Export Report</h3>
-        <button class="iac-close" id="compExportClose" aria-label="Close export report modal">&times;</button>
-      </div>
-      <div class="iac-opts" style="flex-direction:column;align-items:stretch;gap:10px;padding:12px">
-        <div style="display:flex;gap:12px;font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1))">
-          <label style="display:flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;flex:1;background:var(--bg-input)">
-            <input type="radio" name="compExpScope" value="compliance" checked id="compExpScopeComp"> Compliance Only</label>
-          <label style="display:flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;flex:1;background:var(--bg-input)">
-            <input type="radio" name="compExpScope" value="full" id="compExpScopeFull"> Full Assessment</label>
-        </div>
-        <div id="compExpFilters" style="display:flex;gap:16px;flex-wrap:wrap">
-          <fieldset style="border:1px solid var(--border);border-radius:6px;padding:8px 12px;flex:1;min-width:200px">
-            <legend style="font-family:var(--font-ui);font-size:calc(9px * var(--txt-scale,1));color:var(--text-muted);text-transform:uppercase;padding:0 4px">Frameworks</legend>
-            <div style="display:flex;flex-wrap:wrap;gap:6px 12px;font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1))">
-              <label><input type="checkbox" checked data-comp-fw="CIS"> CIS</label>
-              <label><input type="checkbox" checked data-comp-fw="WAF"> WAF</label>
-              <label><input type="checkbox" checked data-comp-fw="IAM"> IAM</label>
-              <label><input type="checkbox" checked data-comp-fw="ARCH"> Best Practices</label>
-              <label><input type="checkbox" checked data-comp-fw="SOC2"> SOC2</label>
-              <label><input type="checkbox" checked data-comp-fw="PCI"> PCI DSS</label>
-              <label><input type="checkbox" checked data-comp-fw="BUDR"> BUDR</label>
-            </div>
-          </fieldset>
-          <fieldset style="border:1px solid var(--border);border-radius:6px;padding:8px 12px;min-width:160px">
-            <legend style="font-family:var(--font-ui);font-size:calc(9px * var(--txt-scale,1));color:var(--text-muted);text-transform:uppercase;padding:0 4px">Severities</legend>
-            <div style="display:flex;flex-wrap:wrap;gap:6px 12px;font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1))">
-              <label><input type="checkbox" checked data-comp-sev="CRITICAL"> Critical</label>
-              <label><input type="checkbox" checked data-comp-sev="HIGH"> High</label>
-              <label><input type="checkbox" checked data-comp-sev="MEDIUM"> Medium</label>
-              <label><input type="checkbox" checked data-comp-sev="LOW"> Low</label>
-            </div>
-          </fieldset>
-        </div>
-        <div style="display:flex;gap:16px;align-items:center;font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1))">
-          <label id="compExpMutedWrap"><input type="checkbox" id="compExpMuted"> Include muted</label>
-          <label id="compExpRemWrap"><input type="checkbox" id="compExpRemediation" checked> Include remediation</label>
-          <label style="margin-left:auto">Format <select id="compExpFormat" style="background:var(--bg-input);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:3px 6px;font-family:inherit;font-size:inherit">
-            <option value="xlsx">Excel (.xlsx)</option>
-            <option value="csv">CSV</option>
-            <option value="html">HTML Report</option>
-          </select></label>
-        </div>
-        <div id="compExpPreview" style="font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1));color:var(--accent-cyan);padding:4px 0"></div>
-      </div>
-      <div class="iac-actions" style="padding:12px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
-        <button id="compExpCancel" style="background:var(--bg-input);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px 14px;cursor:pointer;font-family:var(--font-ui)">Cancel</button>
-        <button id="compExpDownload" style="background:var(--accent-cyan);border:none;color:#0a0e17;border-radius:4px;padding:6px 14px;cursor:pointer;font-family:var(--font-ui);font-weight:600">Download Report</button>
-      </div>
-    </div>
-  </div>
+  <div class="stats-bar" id="statsBar"></div>
   <div id="bottomToolbar" class="dock-toolbar" role="toolbar" aria-label="Main toolbar">
     <div class="dock-group" data-tb-group="file">
       <span class="dock-label">FILE</span>
@@ -287,7 +302,7 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
       <button id="flowBtn" class="dock-btn cyan" title="Trace traffic flow (Shift+T)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Trace<span class="dock-kbd">&#8679;T</span></button>
     </div>
     <div class="dock-overflow" id="tbOverflow">
-      <button class="dock-overflow-btn" id="tbOverflowBtn">More &#9662;</button>
+      <button class="dock-overflow-btn" id="tbOverflowBtn" aria-controls="tbOverflowMenu" aria-expanded="false">More &#9662;</button>
       <div class="dock-overflow-menu" id="tbOverflowMenu">
         <button class="dock-overflow-item" data-tb-click="compareBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><path d="M14 3h7v7M3 14h7v7"/></svg>Compare</button>
         <button class="dock-overflow-item" data-tb-click="timelineBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>History</button>
@@ -311,40 +326,37 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
       <button id="accountsBtn"></button>
     </div>
     <div class="dock-group" data-tb-group="help">
-      <button id="helpBtn" class="dock-btn help" title="Help and keyboard shortcuts (?)">?</button>
+      <button type="button" id="hlLockInd" class="dock-btn cyan hl-locked-indicator" title="Unlock map highlight" aria-label="Unlock map highlight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.6-1.7"/></svg><span>Unlock highlight</span></button>
+      <button id="helpBtn" class="dock-btn help" aria-label="Help and keyboard shortcuts" title="Help and keyboard shortcuts (?)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M7.75 8.75a4.25 4.25 0 0 1 8.5 0c0 3.1-4.25 3.45-4.25 6.2" fill="none" stroke="currentColor" stroke-linecap="round"/><circle cx="12" cy="19.25" r="1.375" fill="currentColor"/></svg></button>
     </div>
   </div>
+  </div><!-- .map-footer -->
   <input type="file" id="loadProjectInput" accept=".awsmap,.json" style="display:none">
   <input type="file" id="importReportInput" accept=".html,.htm" style="display:none">
   <!-- Scan AWS Modal (Electron only) -->
-  <div id="scanModal" style="display:none;position:fixed;inset:0;z-index:500;background:rgba(0,0,0,.7);align-items:center;justify-content:center">
-    <div style="background:#111827;border:1px solid var(--border);border-radius:12px;padding:28px;width:420px;max-height:80vh;overflow:auto;font-family:var(--font-ui)">
-      <h3 style="margin:0 0 16px;color:#f59e0b;font-size:14px">Scan AWS Account</h3>
-      <div id="scanForm">
-        <label style="font-size:11px;color:var(--text-secondary);display:block;margin-bottom:4px">AWS Profile (blank = default)</label>
-        <input id="scanProfile" style="width:100%;box-sizing:border-box;padding:6px 10px;background:#0b1120;border:1px solid var(--border);border-radius:6px;color:var(--text-primary);font-family:inherit;font-size:12px;margin-bottom:12px" placeholder="default">
-        <label style="font-size:11px;color:var(--text-secondary);display:block;margin-bottom:4px">Region (blank = profile default)</label>
-        <input id="scanRegion" style="width:100%;box-sizing:border-box;padding:6px 10px;background:#0b1120;border:1px solid var(--border);border-radius:6px;color:var(--text-primary);font-family:inherit;font-size:12px;margin-bottom:16px" placeholder="us-east-1">
-        <div style="display:flex;gap:8px;justify-content:flex-end">
-          <button id="scanCancel" style="padding:6px 16px;border-radius:6px;background:none;border:1px solid var(--border);color:var(--text-secondary);cursor:pointer;font-family:inherit;font-size:11px">Cancel</button>
-          <button id="scanStart" style="padding:6px 16px;border-radius:6px;background:#f59e0b;border:none;color:#000;cursor:pointer;font-family:inherit;font-size:11px;font-weight:600">Start Scan</button>
-        </div>
+  <dialog id="scanModal" class="scan-dialog" aria-labelledby="scanTitle">
+    <h2 id="scanTitle">Scan AWS account</h2>
+    <form id="scanForm">
+      <label for="scanProfile">AWS profile</label>
+      <input id="scanProfile" placeholder="Default profile" autocomplete="off" spellcheck="false">
+      <label for="scanRegion">Region</label>
+      <input id="scanRegion" placeholder="Configured AWS region" autocomplete="off" spellcheck="false">
+      <div class="scan-actions">
+        <button id="scanCancel" type="button">Cancel</button>
+        <button id="scanStart" class="scan-primary" type="submit">Start scan</button>
       </div>
-      <div id="scanProgress" style="display:none">
-        <pre id="scanLog" style="background:#0b1120;border:1px solid var(--border);border-radius:6px;padding:10px;font-size:10px;color:var(--text-secondary);max-height:300px;overflow:auto;white-space:pre-wrap;margin:0 0 12px"></pre>
-        <div style="display:flex;gap:8px;justify-content:flex-end">
-          <button id="scanAbort" style="padding:6px 16px;border-radius:6px;background:none;border:1px solid #ef4444;color:#ef4444;cursor:pointer;font-family:inherit;font-size:11px">Abort</button>
-        </div>
+    </form>
+    <div id="scanProgress" hidden>
+      <p id="scanStatus" role="status" aria-label="Scan status"></p>
+      <pre id="scanLog" aria-label="Scan log" tabindex="0"></pre>
+      <div class="scan-actions">
+        <button id="scanAbort" type="button">Stop scan</button>
+        <button id="scanDone" type="button" hidden>Close</button>
+        <button id="scanEdit" type="button" class="scan-primary" hidden>Edit scan settings</button>
       </div>
     </div>
-  </div>
-  <!-- Timeline Bar -->
-  <div class="timeline-bar" id="timelineBar">
-    <span class="timeline-label" id="timelineLabel">Snapshots</span>
-    <div class="timeline-dots" id="timelineDots"></div>
-    <button id="snapBtn" style="background:none;border:1px solid var(--accent-cyan);color:var(--accent-cyan);padding:3px 10px;border-radius:4px;cursor:pointer;font-size:10px;font-family:var(--font-ui)" title="Take snapshot now">Snap</button>
-    <button id="timelineClose" style="background:none;border:1px solid var(--border);color:var(--text-muted);padding:3px 8px;border-radius:4px;cursor:pointer;font-size:10px;font-family:var(--font-ui)">X</button>
-  </div>
+  </dialog>
+
   <!-- History viewing banner -->
   <div class="history-banner" id="historyBanner" style="display:none">
     <span id="historyLabel">VIEWING HISTORY</span>
@@ -357,6 +369,7 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
       <h3>Annotations</h3>
       <div style="display:flex;gap:6px;align-items:center">
         <span id="noteCount" style="font-size:10px;color:var(--text-muted);font-family:var(--font-ui)"></span>
+        <button type="button" id="noteAddOpen" class="btn btn-secondary">Add note</button>
         <button id="notesPanelClose" style="background:none;border:1px solid var(--border);color:var(--text-muted);padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-family:var(--font-ui)">Close [Esc]</button>
       </div>
     </div>
@@ -368,19 +381,19 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
     <div class="notes-panel-body" id="notesPanelBody"></div>
   </div>
   <!-- Dependency / Blast Radius Overlay -->
-  <div class="dep-overlay" id="depOverlay">
-    <div class="dep-hdr">
-      <h3 id="depTitle">Dependency Analysis</h3>
-      <div style="display:flex;gap:8px;align-items:center">
-        <button id="depBlastBtn" style="background:none;border:1px solid var(--accent-orange);color:var(--accent-orange);padding:4px 12px;border-radius:4px;cursor:pointer;font-size:11px;font-family:var(--font-ui)">Highlight on Map</button>
-        <button id="depCloseBtn" style="background:none;border:1px solid var(--border);color:var(--text-muted);padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-family:var(--font-ui)">Close [Esc]</button>
-      </div>
-    </div>
+  <dialog class="dep-overlay" id="depOverlay" aria-labelledby="depTitle" aria-describedby="depResource">
+    <header class="dep-hdr">
+      <div><h2 id="depTitle">Dependencies</h2><p id="depResource"></p></div>
+      <button type="button" id="depCloseBtn" class="dp-close" aria-label="Close dependencies" title="Close (Esc)">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 5l10 10M15 5 5 15"/></svg>
+      </button>
+    </header>
     <div class="dep-body" id="depBody"></div>
-  </div>
+    <footer class="dep-actions"><button type="button" id="depBlastBtn">Highlight on map</button></footer>
+  </dialog>
   <!-- Multi-Account Panel -->
   <input type="file" id="addAccountInput" accept=".awsmap,.json" style="display:none">
-  <div class="account-panel" id="accountPanel">
+  <div class="account-panel" id="accountPanel" role="region" aria-label="Accounts" inert>
     <div class="account-panel-hdr">
       <h3>Accounts</h3>
       <div style="display:flex;gap:6px;align-items:center">
@@ -442,7 +455,7 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
       <h2 style="color:#f59e0b">Compare</h2>
       <span class="diff-dash-label" id="diffDashLabel">baseline vs current</span>
       <select id="diffSnapPicker" class="diff-dash-select" title="Compare with a snapshot">
-        <option value="">— pick snapshot —</option>
+        <option value="">Select a snapshot</option>
       </select>
       <button id="diffDashFileBtn" class="diff-dash-action">Compare File…</button>
       <div id="diffDashPills" class="diff-dash-pills"></div>
@@ -482,11 +495,10 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
     </div>
   </div>
   <input type="file" id="diffFileInput" multiple accept=".awsmap,.json" style="display:none">
-  <div id="helpOverlay" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.7);z-index:100;justify-content:center;align-items:center">
-    <div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:12px;max-width:600px;width:90%;max-height:80vh;overflow-y:auto;padding:24px">
+  <dialog id="helpOverlay" class="mapper-guide" aria-labelledby="helpHeading">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-        <h2 style="font-family:var(--font-ui);font-size:16px;color:var(--accent-cyan)">AWS Mapper Guide</h2>
-        <button id="helpClose" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer">&times;</button>
+        <h2 id="helpHeading" style="font-family:var(--font-ui);font-size:18px;color:var(--accent-cyan)">AWS Mapper Guide</h2>
+        <button id="helpClose" type="button" aria-label="Close guide" autofocus>&times;</button>
       </div>
       <div style="font-size:13px;line-height:1.7;color:var(--text-secondary)">
         <h3 style="color:var(--accent-orange);font-size:13px;margin:12px 0 6px">Getting Started</h3>
@@ -500,6 +512,7 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
           <tr><td style="padding:3px 8px;color:var(--accent-cyan)">Z</td><td>Undo last design change</td></tr>
           <tr><td style="padding:3px 8px;color:var(--accent-cyan)">E</td><td>Export design plan as JSON</td></tr>
           <tr><td style="padding:3px 8px;color:var(--accent-cyan)">/</td><td>Open resource search</td></tr>
+          <tr><td style="padding:3px 8px;color:var(--accent-cyan)">?</td><td>Open this guide</td></tr>
           <tr><td style="padding:3px 8px;color:var(--accent-cyan)">Esc</td><td>Close panels / exit search</td></tr>
           <tr><td style="padding:3px 8px;color:var(--accent-cyan)">+/-</td><td>Zoom in/out</td></tr>
           <tr><td style="padding:3px 8px;color:var(--accent-cyan)">Ctrl+S</td><td>Save project to .awsmap file</td></tr>
@@ -520,17 +533,18 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
         <h3 style="color:var(--accent-orange);font-size:13px;margin:12px 0 6px">Interactions</h3>
         <p><b>Click a VPC</b> to lock highlight. <b>Click a Subnet</b> for firewall rules. <b>Click a Gateway</b> to highlight routes. <b>Hover</b> for previews.</p>
         <h3 style="color:var(--accent-orange);font-size:13px;margin:12px 0 6px">Design Mode</h3>
-        <p>Press <b>D</b> to enter. Use the palette to add VPCs, subnets, gateways, and resources. Press <b>E</b> to export a plan with CLI commands.</p>
+        <p>Press <b>D</b> to enter. Select a VPC or subnet on the map to see its available design actions. Press <b>E</b> to export a plan with CLI commands.</p>
         <h3 style="color:var(--accent-orange);font-size:13px;margin:12px 0 6px">Layouts</h3>
-        <p><b>Grid</b> — VPCs side by side. <b>Landing Zone</b> — Hub-spoke topology. <b>Executive</b> — Simplified overview.</p>
+        <p><b>Grid</b> shows VPCs side by side. <b>Hub-Spoke</b> highlights gateway connections. <b>Executive</b> summarizes each VPC.</p>
       </div>
-    </div>
-  </div>
-  <div id="udash" class="udash">
+  </dialog>
+  <div id="udash" class="udash" role="region" aria-labelledby="udashTitle">
     <div class="udash-hdr">
-      <div id="udashTabs" class="udash-tabs"></div>
-      <div id="udashAcctBar" class="udash-acct-bar" style="display:none"></div>
-      <button id="udashClose" class="dash-close" title="Close (Esc)">&times;</button>
+      <nav id="udashTabs" class="udash-tabs" aria-label="Dashboard views"></nav>
+      <button id="udashClose" class="dash-close" title="Close (Esc)" aria-label="Close dashboard">&times;</button>
+    </div>
+    <div class="udash-context"><h2 id="udashTitle"></h2>
+      <div id="udashAcctBar" class="udash-acct-bar" role="group" aria-label="Account filter" style="display:none"></div>
     </div>
     <div id="udashToolbar" class="udash-toolbar"></div>
     <div id="udashBody" class="udash-body"></div>
@@ -543,26 +557,26 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
       <div id="searchResults" style="max-height:400px;overflow-y:auto;margin-top:6px"></div>
     </div>
   </div>
-  <div class="hl-locked-indicator" id="hlLockInd">Highlight locked -- click to unlock</div>
   <div class="tooltip" id="tooltip"></div>
   <div class="detail-panel" id="detailPanel">
     <div class="dp-resize-handle" id="dpResizeHandle"></div>
     <div class="dp-drag-handle" id="dpDragHandle"><div class="dp-drag-bar"></div></div>
     <div class="dp-header">
       <div style="min-width:0;flex:1"><div class="dp-title" id="dpTitle"></div><div class="dp-subtitle" id="dpSub"></div></div>
-      <button class="dp-close" id="dpClose">x</button>
+      <button class="dp-close" id="dpClose" aria-label="Close resource details" title="Close resource details"><svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
     </div>
     <div class="dp-breadcrumbs" id="dpBreadcrumbs" style="display:none"></div>
     <div class="dp-toolbar">
-      <span class="dp-size-label">Text</span>
-      <button class="dp-size-btn" id="dpSizeDown">-</button>
-      <button class="dp-size-btn" id="dpSizeUp">+</button>
-      <button class="dp-size-btn" id="dpSizeReset" style="font-size:9px;width:auto;padding:0 6px">Reset</button>
-      <span style="flex:1"></span>
-      <span class="dp-action-btn blue" id="dpExpandAll" style="display:none">Expand All</span>
-      <span class="dp-action-btn blue" id="dpCollapseAll" style="display:none">Collapse All</span>
-      <span class="dp-action-btn cyan" id="dpTraceFrom" style="display:none">Trace</span>
-      <span class="dp-action-btn" id="dpFullscreen" title="Toggle fullscreen"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 6V1h5M15 6V1h-5M1 10v5h5M15 10v5h-5"/></svg></span>
+      <div class="dp-text-tools"><span class="dp-size-label">Text</span>
+      <button class="dp-size-btn" id="dpSizeDown" aria-label="Decrease detail text"><svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 10h12"/></svg></button>
+      <button class="dp-size-btn" id="dpSizeUp" aria-label="Increase detail text"><svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 10h12M10 4v12"/></svg></button>
+      <button class="dp-size-btn" id="dpSizeReset" aria-label="Reset detail text size" >Reset</button>
+      </div><div class="dp-view-tools">
+      <button type="button" class="dp-action-btn blue" id="dpExpandAll" style="display:none">Expand All</button>
+      <button type="button" class="dp-action-btn blue" id="dpCollapseAll" style="display:none">Collapse All</button>
+      <button type="button" class="dp-action-btn cyan" id="dpTraceFrom" style="display:none">Trace</button>
+      <button type="button" class="dp-action-btn" id="dpFullscreen" title="Open full screen" aria-label="Toggle detail fullscreen" aria-pressed="false"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 6V1h5M15 6V1h-5M1 10v5h5M15 10v5h-5"/></svg></button>
+      </div>
     </div>
     <div class="dp-body" id="dpBody"></div>
   </div>
@@ -570,13 +584,83 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
   <div id="onboardOverlay" class="onboard-overlay" style="display:none"></div>
   <div id="onboardTooltip" class="onboard-tooltip" style="display:none"></div>
 </div>
+  <!-- IaC Export Modal -->
+  <div class="iac-modal" id="iacModal">
+    <div class="iac-box">
+      <div class="iac-header">
+        <h3 id="iacTitle">Export Terraform</h3>
+        <button class="iac-close" id="iacClose" aria-label="Close IaC export modal">&times;</button>
+      </div>
+      <div class="iac-opts">
+        <label>Mode <select id="iacMode"><option value="import">Import Existing</option><option value="create">Create New (Design Only)</option><option value="recreate">Full Recreate</option></select></label>
+        <label>Scope <select id="iacScope"><option value="all">All Resources</option></select></label>
+        <label><input type="checkbox" id="iacVars" checked> Optional variables</label>
+        <label><input type="checkbox" id="iacModular"> Modular</label>
+        <label>Format <select id="iacFormat"><option value="hcl">HCL</option><option value="json">JSON</option></select></label>
+        <button class="iac-gen" id="iacGenerate">Generate</button>
+      </div>
+      <div class="iac-preview" id="iacPreview"><div class="iac-empty">Click Generate to preview code</div></div>
+      <div class="iac-actions">
+        <label id="iacFileLabel" hidden>File <select id="iacFile" aria-label="Preview Terraform file"></select></label>
+        <button id="iacCopy" disabled>Copy to Clipboard</button>
+        <button id="iacDownload" disabled class="primary">Download</button>
+      </div>
+    </div>
+  </div>
+  <div class="iac-modal" id="compExportModal">
+    <div class="iac-box" style="width:min(600px,90vw)">
+      <div class="iac-header">
+        <h3>Export Report</h3>
+        <button class="iac-close" id="compExportClose" aria-label="Close export report modal">&times;</button>
+      </div>
+      <div class="iac-opts" style="flex-direction:column;align-items:stretch;gap:10px;padding:12px">
+        <div style="display:flex;gap:12px;font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1))">
+          <label style="display:flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;flex:1;background:var(--bg-input)">
+            <input type="radio" name="compExpScope" value="compliance" checked id="compExpScopeComp"> Compliance Only</label>
+          <label style="display:flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;flex:1;background:var(--bg-input)">
+            <input type="radio" name="compExpScope" value="full" id="compExpScopeFull"> Full Assessment (all accounts)</label>
+        </div>
+        <div id="compExpFilters" style="display:flex;gap:16px;flex-wrap:wrap">
+          <fieldset style="border:1px solid var(--border);border-radius:6px;padding:8px 12px;flex:1;min-width:200px">
+            <legend style="font-family:var(--font-ui);font-size:calc(9px * var(--txt-scale,1));color:var(--text-muted);text-transform:uppercase;padding:0 4px">Frameworks</legend>
+            <div id="compExpFrameworks" style="display:flex;flex-wrap:wrap;gap:6px 12px;font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1))"></div>
+          </fieldset>
+          <fieldset style="border:1px solid var(--border);border-radius:6px;padding:8px 12px;min-width:160px">
+            <legend style="font-family:var(--font-ui);font-size:calc(9px * var(--txt-scale,1));color:var(--text-muted);text-transform:uppercase;padding:0 4px">Severities</legend>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 12px;font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1))">
+              <label><input type="checkbox" checked data-comp-sev="CRITICAL"> Critical</label>
+              <label><input type="checkbox" checked data-comp-sev="HIGH"> High</label>
+              <label><input type="checkbox" checked data-comp-sev="MEDIUM"> Medium</label>
+              <label><input type="checkbox" checked data-comp-sev="LOW"> Low</label>
+            </div>
+          </fieldset>
+        </div>
+        <div style="display:flex;gap:16px;align-items:center;font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1))">
+          <label id="compExpMutedWrap"><input type="checkbox" id="compExpMuted"> Include muted</label>
+          <label id="compExpRemWrap"><input type="checkbox" id="compExpRemediation" checked> Include remediation</label>
+          <label style="margin-left:auto">Format <select id="compExpFormat" style="background:var(--bg-input);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:3px 6px;font-family:inherit;font-size:inherit">
+            <option value="xlsx">Excel (.xlsx)</option>
+            <option value="csv">CSV</option>
+            <option value="html">HTML Report</option>
+          </select></label>
+        </div>
+        <div id="compExpPreview" style="font-family:var(--font-ui);font-size:calc(11px * var(--txt-scale,1));color:var(--accent-cyan);padding:4px 0"></div>
+      </div>
+      <div class="iac-actions" style="padding:12px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
+        <button id="compExpCancel" style="background:var(--bg-input);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px 14px;cursor:pointer;font-family:var(--font-ui)">Cancel</button>
+        <button id="compExpDownload" style="background:var(--accent-cyan);border:none;color:#0a0e17;border-radius:4px;padding:6px 14px;cursor:pointer;font-family:var(--font-ui);font-weight:600">Download Report</button>
+      </div>
+    </div>
+  </div>
 <!-- Multi-Account Merge Banner (outside .main to avoid stacking context issues) -->
+<div class="map-banner-slot">
 <div class="account-merge-banner" id="mergeBanner" style="display:none">
-  <span class="merge-label" id="mergeBannerLabel" style="cursor:pointer" title="Click to view accounts">MULTI-ACCOUNT VIEW</span>
+  <span class="merge-label" id="mergeBannerLabel" role="button" tabindex="0" aria-controls="accountPanel" style="cursor:pointer" title="Click to view accounts">MULTI-ACCOUNT VIEW</span>
   <span id="mergeAcctChips" style="display:flex;gap:4px;align-items:center"></span>
   <button id="mergeExitBtn">Exit Merge</button>
-  <button id="mergeBannerCollapse" title="Collapse banner" style="padding:2px 6px;font-size:9px">&#9650;</button>
+  <button id="mergeBannerCollapse" title="Collapse banner" aria-label="Collapse banner" aria-expanded="true" aria-controls="mergeAcctChips"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg></button>
 </div>
+</div><!-- .map-banner-slot -->
 <div class="fw-full-panel" id="fwFullPanel">
   <div class="fw-fp-header">
     <h3 id="fwFpTitle">Firewall Editor</h3>
@@ -597,7 +681,7 @@ document.addEventListener('DOMContentLoaded',_initThemeBtn);
   </div>
 </div>
 <!-- #endregion HTML MAIN CONTENT -->
-<script defer src="dist/app-core.js?v=61b9b727"></script>
+<script defer src="dist/app-core.js?v=6bdb2902"></script>
 <script defer src="dist/edge-tests.js?v=dev" onerror="/* dev-only, ignored in prod */"></script>
 <script>
 /* Load web analytics after the interface has had a chance to settle. */

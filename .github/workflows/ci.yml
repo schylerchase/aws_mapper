@@ -11,7 +11,10 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -22,31 +25,75 @@ jobs:
 
       - run: npm ci
 
+      - name: Check required collector files are included in hosted builds
+        if: runner.os == 'Linux'
+        run: |
+          if git -c core.excludesFile="$PWD/.vercelignore" check-ignore --no-index -- \
+            scripts/sync-collector-catalog.cjs scripts/collector-catalog.json \
+            scripts/export-aws-data.sh scripts/export-aws-data.ps1; then
+            echo "::error::The web upload excludes a required build input listed above."
+            exit 1
+          else
+            test "$?" = 1
+          fi
+
+      - name: Build app bundles
+        run: npm run build:web
+
       - name: Run unit tests
         run: npm run test:unit
 
-      - name: Build app bundles
-        run: node build.js
+      - name: Check standalone Bash inventory collector with a simulated AWS CLI
+        if: runner.os == 'Linux'
+        run: npm run test:collector:bash
+
+      - name: Check standalone PowerShell inventory collector with a simulated AWS CLI
+        if: runner.os == 'Windows'
+        run: node --test tests/collector/powershell.test.cjs
+
+      - name: Install Terraform for export validation
+        if: runner.os == 'Linux'
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.15.1'
+          terraform_wrapper: false
+
+      - name: Validate synthetic Terraform exports
+        if: runner.os == 'Linux'
+        run: npm run test:terraform
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
       - name: Run E2E and visual regression tests
-        run: npx playwright test
+        run: npm run test:ui-coverage -- --require-all
+
+      - name: Package Windows app for desktop tests
+        if: runner.os == 'Windows'
+        run: npx electron-builder --win dir --x64 --publish never --config.directories.output=out/electron-ci
+
+      - name: Test packaged Windows workflows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:AWS_MAPPER_ELECTRON_EXE = (Resolve-Path -LiteralPath 'out/electron-ci/win-unpacked/AWS Network Mapper.exe').Path
+          npm run test:packaged
 
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: test-results
+          name: test-results-${{ matrix.os }}
           path: test-results/
           retention-days: 7
 
   # Auto-tag on merge to main when package.json version has no matching tag.
-  # This triggers the release.yml workflow (on: push: tags: 'v*').
+  # Call the release workflow directly for this tested commit.
   auto-tag:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test]
+    outputs:
+      release_tag: ${{ steps.tag.outputs.release_tag }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,15 +101,27 @@ jobs:
           fetch-depth: 0
 
       - name: Check and create version tag
+        id: tag
         run: |
           VERSION=$(jq -r .version package.json)
           TAG="v${VERSION}"
           if git rev-parse "$TAG" >/dev/null 2>&1; then
-            echo "Tag $TAG already exists — skipping"
+            if [ "$(git rev-list -n 1 "$TAG")" != "$GITHUB_SHA" ]; then
+              echo "Version already belongs to an earlier commit. Skipping this release."
+              exit 0
+            fi
           else
             echo "Creating tag $TAG"
             git tag "$TAG"
             git push origin "$TAG"
           fi
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release-tested:
+    needs: auto-tag
+    if: needs.auto-tag.outputs.release_tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      release_tag: ${{ needs.auto-tag.outputs.release_tag }}

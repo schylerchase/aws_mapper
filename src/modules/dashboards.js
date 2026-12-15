@@ -40,13 +40,13 @@ const _UDASH_TABS = [
   }, render:function(){ _renderInventoryTab(); }}
 ];
 
-function openUnifiedDash(tabId){
+function openUnifiedDash(tabId,refresh=false){
   let tab=_UDASH_TABS.find(function(t){return t.id===tabId});
   if(!tab) return;
   if(!tab.prereq()) return;
   const el=document.getElementById('udash');
   const wasOpen=el.classList.contains('open');
-  if(wasOpen&&tabId===_udashTab) return;
+  if(wasOpen&&tabId===_udashTab&&!refresh) return;
   _udashTab=tabId;
   // Clean shared areas (prevents stale layout classes, hidden toolbars, wrong footers)
   document.getElementById('udashToolbar').innerHTML='';
@@ -271,13 +271,10 @@ function _renderBUDRDash(){
   if(xlsxBtn) xlsxBtn.addEventListener('click',async function(){
     if(!_budrAssessments.length){_showToast('No BUDR data');return}
     const data={timestamp:new Date().toISOString(),summary:_getBUDRTierCounts(),assessments:_budrAssessments,findings:_budrFindings};
-    const jsonStr=JSON.stringify(data,null,2);
     _showToast('Generating XLSX report\u2026');
     try{
-      const result=await window.electronAPI.exportBUDRXlsx(jsonStr);
-      if(!result){_showToast('Export cancelled');return}
-      if(result.error){_showToast('Error: '+result.error,'error');return}
-      _showToast('Saved: '+result.path);
+      const savedPath=await window._core.exportBudrWorkbook(data);
+      _showToast(savedPath?'Saved: '+savedPath:'Export cancelled');
     }catch(e){_showToast('XLSX export failed: '+e.message,'error')}
   });
 }
@@ -300,7 +297,7 @@ function _renderClassificationTab(){
   const body=document.getElementById('udashBody');
   const footer=document.getElementById('udashFooter');
   const st=_govDashState;
-  // Toolbar — only rebuild on tab switch
+  // Toolbar / only rebuild on tab switch
   if(_govToolbarTab!=='classification'){
     _govToolbarTab='classification';
     let th='<label>Search</label>';
@@ -351,7 +348,7 @@ function _renderClassificationTab(){
   const pageItems=items.slice(start,start+perPage);
   // Table
   const cols=[{key:'name',label:'Resource'},{key:'type',label:'Type'},{key:'tier',label:'Tier'},{key:'rpo',label:'RPO',nosort:true},{key:'rto',label:'RTO',nosort:true},{key:'vpcName',label:'VPC'},{key:'auto',label:'Source',nosort:true},{key:'actions',label:'',nosort:true}];
-  bh+='<table class="gov-table"><thead><tr>';
+  bh+='<div class="udash-table-scroll" tabindex="0" role="region" aria-label="Scrollable data table"><table class="gov-table"><thead><tr>';
   cols.forEach(function(c){
     const cls='';if(!c.nosort&&st.sort===c.key) cls=st.sortDir==='asc'?' sort-asc':' sort-desc';
     bh+='<th'+(c.nosort?'':' data-sort-col="'+c.key+'"')+' class="'+cls+'">'+c.label+'</th>';
@@ -365,14 +362,14 @@ function _renderClassificationTab(){
     bh+='<td><span class="gov-tier-badge '+r.tier+'">'+r.tier+'</span></td>';
     bh+='<td>'+_escHtml(r.rpo)+'</td>';
     bh+='<td>'+_escHtml(r.rto)+'</td>';
-    bh+='<td style="font-size:10px;color:var(--text-muted)">'+_escHtml(r.vpcName||'—')+'</td>';
+    bh+='<td style="font-size:10px;color:var(--text-muted)">'+_escHtml(r.vpcName||'Unknown')+'</td>';
     bh+='<td style="font-size:9px;color:var(--text-muted)">'+(r.auto?'Auto':'<span style="color:#8b5cf6">Manual</span>')+'</td>';
     bh+='<td><select class="gov-override-select" data-res-id="'+_escHtml(r.id)+'">';
     ['critical','high','medium','low'].forEach(function(t){bh+='<option value="'+t+'"'+(r.tier===t?' selected':'')+'>'+t+'</option>'});
     bh+='</select></td>';
     bh+='</tr>';
   });
-  bh+='</tbody></table>';
+  bh+='</tbody></table></div>';
   body.innerHTML=bh;
   body.scrollTop=0;
   // Footer
@@ -424,7 +421,7 @@ function _renderIAMTab(){
   const body=document.getElementById('udashBody');
   const footer=document.getElementById('udashFooter');
   const st=_iamDashState;
-  // Toolbar — only rebuild on tab switch
+  // Toolbar / only rebuild on tab switch
   if(_govToolbarTab!=='iam'){
     _govToolbarTab='iam';
     let th='<label>Search</label>';
@@ -480,7 +477,7 @@ function _renderIAMTab(){
   bh+='</div>';
   // Table
   const cols=[{key:'name',label:'Name'},{key:'type',label:'Type'},{key:'created',label:'Created'},{key:'lastUsed',label:'Last Used'},{key:'policies',label:'Policies',nosort:true},{key:'admin',label:'Admin',nosort:true},{key:'findings',label:'Findings',nosort:true},{key:'cross',label:'Cross-Acct',nosort:true}];
-  bh+='<table class="gov-table"><thead><tr>';
+  bh+='<div class="udash-table-scroll" tabindex="0" role="region" aria-label="Scrollable data table"><table class="gov-table"><thead><tr>';
   cols.forEach(function(c){
     const cls='';if(!c.nosort&&st.sort===c.key) cls=st.sortDir==='asc'?' sort-asc':' sort-desc';
     bh+='<th'+(c.nosort?'':' data-sort-col="'+c.key+'"')+' class="'+cls+'">'+c.label+'</th>';
@@ -492,12 +489,12 @@ function _renderIAMTab(){
     bh+='<tr data-iam-row="'+rowId+'" style="cursor:pointer">';
     bh+='<td style="color:var(--accent-cyan)">'+_escHtml(r.name)+'</td>';
     bh+='<td>'+_escHtml(r.type)+'</td>';
-    bh+='<td style="font-size:10px">'+(r.created?r.created.toISOString().split('T')[0]:'—')+'</td>';
+    bh+='<td style="font-size:10px">'+(r.created?r.created.toISOString().split('T')[0]:'Unknown')+'</td>';
     bh+='<td style="font-size:10px">'+(r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Never')+'</td>';
     bh+='<td style="text-align:center">'+r.policies+'</td>';
-    bh+='<td>'+(r.isAdmin?'<span class="gov-admin-badge">Admin</span>':'—')+'</td>';
-    bh+='<td>'+(r.findings.length>0?'<span class="gov-finding-badge">'+r.findings.length+'</span>':'—')+'</td>';
-    bh+='<td>'+(r.crossAccounts.length>0?'<span style="color:#f59e0b">'+r.crossAccounts.length+'</span>':'—')+'</td>';
+    bh+='<td>'+(r.isAdmin?'<span class="gov-admin-badge">Admin</span>':'No')+'</td>';
+    bh+='<td>'+(r.findings.length>0?'<span class="gov-finding-badge">'+r.findings.length+'</span>':'0')+'</td>';
+    bh+='<td>'+(r.crossAccounts.length>0?'<span style="color:#f59e0b">'+r.crossAccounts.length+'</span>':'0')+'</td>';
     bh+='</tr>';
     // Expandable detail row
     bh+='<tr><td colspan="'+cols.length+'" class="gov-iam-expand" id="'+rowId+'-exp">';
@@ -520,7 +517,7 @@ function _renderIAMTab(){
     }
     bh+='</td></tr>';
   });
-  bh+='</tbody></table>';
+  bh+='</tbody></table></div>';
   body.innerHTML=bh;
   body.scrollTop=0;
   // Footer
@@ -681,7 +678,7 @@ function _openRulesEditor(){
         const mc=countMatches(r);
         h+='<div class="gov-rule-row'+(r.enabled===false?' disabled':'')+((!isValid)?' invalid':'')+'" data-rule-idx="'+i+'">';
         h+='<span class="gov-rule-drag" title="Drag to reorder">⠿</span>';
-        h+='<div class="gov-rule-toggle'+(r.enabled!==false?' on':'')+'" data-toggle-idx="'+i+'" title="'+(r.enabled!==false?'Enabled — click to disable':'Disabled — click to enable')+'"></div>';
+        h+='<div class="gov-rule-toggle'+(r.enabled!==false?' on':'')+'" data-toggle-idx="'+i+'" title="'+(r.enabled!==false?'Enabled. Click to disable.':'Disabled. Click to enable.')+'"></div>';
         h+='<input class="pattern'+((!isValid)?' invalid-pattern':'')+'" type="text" value="'+_escHtml(r.pattern)+'" data-field="pattern" placeholder="regex pattern…" title="'+((!isValid)?'Invalid regex!':'Regex pattern')+'">';
         h+='<select data-field="scope" style="display:none"><option value="vpc"'+(r.scope==='vpc'?' selected':'')+'>VPC Name</option><option value="type"'+(r.scope==='type'?' selected':'')+'>Type</option><option value="name"'+(r.scope==='name'?' selected':'')+'>Name</option></select>';
         h+='<select data-field="tier"><option value="critical"'+(r.tier==='critical'?' selected':'')+'>Critical</option><option value="high"'+(r.tier==='high'?' selected':'')+'>High</option><option value="medium"'+(r.tier==='medium'?' selected':'')+'>Medium</option><option value="low"'+(r.tier==='low'?' selected':'')+'>Low</option></select>';
@@ -827,7 +824,7 @@ function _openRulesEditor(){
     _govToolbarTab=null;
     overlay.remove();
     _renderClassificationTab();
-    _showToast('Rules applied — '+_classificationData.length+' resources re-classified');
+    _showToast('Reclassified '+_classificationData.length+' resources.');
   });
 }
 

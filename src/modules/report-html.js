@@ -4,6 +4,10 @@
 
 import { safeParse, esc, gn, gv } from './utils.js';
 import { showToast } from './dom-helpers.js';
+import {POSTURE_GROUPS, getPostureRows, unpackPostureRows, validPostureSnapshots, legacyPostureSnapshots} from './security-posture.js';
+export {POSTURE_GROUPS, validPostureSnapshots, legacyPostureSnapshots};
+import { getCoveredFlowLogVpcs, getKeyRotation, getRotationPosture, scopedPosture, capturePostureSource } from './posture-evidence.js';
+export { getCoveredFlowLogVpcs, getKeyRotation, getRotationPosture, scopedPosture, capturePostureSource };
 import {
   SEV_ORDER, FW_LABELS,
   EFFORT_LABELS, EFFORT_TIME,
@@ -28,25 +32,8 @@ export const _MUTE_KEY = MUTE_KEY;
 export const _SEV_ORDER = SEV_ORDER;
 export const _FW_LABELS = FW_LABELS;
 
-// --- Muted findings (localStorage) ---
-let _mutedFindings = new Set();
-try {
-  const raw = localStorage.getItem(MUTE_KEY);
-  if (raw) _mutedFindings = new Set(JSON.parse(raw));
-} catch (e) { console.warn('Failed to load muted findings:', e); }
-
-export function _saveMuted() {
-  try { localStorage.setItem(MUTE_KEY, JSON.stringify([..._mutedFindings])); }
-  catch (e) { console.warn('Failed to save muted findings:', e); }
-}
-export function _muteKey(f) { return f.control + '::' + f.resource; }
-export function _isMuted(f) { return _mutedFindings.has(_muteKey(f)); }
-export function _toggleMute(f) {
-  const k = _muteKey(f);
-  if (_mutedFindings.has(k)) _mutedFindings.delete(k);
-  else _mutedFindings.add(k);
-  _saveMuted();
-}
+// The dashboard, score and report exports share persisted muting decisions.
+export { saveMuted as _saveMuted, muteKey as _muteKey, isMuted as _isMuted, toggleMute as _toggleMute } from './compliance-view.js';
 
 // --- Compliance reference links ---
 export const _complianceRefs = {
@@ -185,7 +172,7 @@ export function _awsConsoleUrl(type, id, region) {
     'SNS':        'sns/v3/home?region='+r+'#/topics',
     'SQS':        'sqs/v3/home?region='+r+'#/queues'
   };
-  const path = map[type];
+  const path = map[['NLB','GWLB','LB'].includes(type)?'ALB':type];
   if (!path) return '';
   return base + path;
 }
@@ -447,13 +434,60 @@ export function _rptFilterTableRows(rows, active, query) {
   return {shown:shown, attrCounts:attrCounts};
 }
 
+// A resource jump may cross a collapsed section or point beyond the current table page.
+// Keep this helper self-contained: it also runs inside downloaded, offline reports.
+export function _rptRevealInventoryRow(root,link,filter,paginate){
+  const href=link.getAttribute('href');
+  const target=href?.startsWith('#') && root.querySelector('#'+CSS.escape(href.slice(1)));
+  const table=target?.closest('.rpt-table-wrap');
+  if(!table)return false;
+  const section=table.closest('.rpt-section');
+  section?.querySelector('.rpt-section-toggle')?.classList.remove('collapsed');
+  section?.querySelector('.rpt-section-body')?.classList.remove('collapsed');
+  if(target.dataset.filtered==='0'){
+    table.querySelectorAll('.rpt-pill.active').forEach(p=>p.classList.remove('active'));
+    const search=table.querySelector('.rpt-search');if(search)search.value='';
+    filter(table.id);
+  }
+  const rows=Array.from(target.parentElement.children).filter(row=>row.dataset.filtered!=='0');
+  const pageSize=Number(table.dataset.perPage ?? 50);
+  table.dataset.page=String(pageSize>0?1+Math.floor(rows.indexOf(target)/pageSize):1);
+  paginate(table.id);
+  target.scrollIntoView({block:'center'});
+  return true;
+}
+
+// Embedded verbatim in offline HTML reports, so all ordering rules live inside this function.
+export function _rptSortTable(th,paginate) {
+  const table=th.closest('table'),body=table?.tBodies[0];
+  if(!body)return;
+  const dir=th.classList.contains('rpt-sort-desc')?0:th.classList.contains('rpt-sort-asc')?-1:1;
+  for(const header of th.parentElement.children)header.classList.remove('rpt-sort-asc','rpt-sort-desc');
+  if(dir)th.classList.add(dir===1?'rpt-sort-asc':'rpt-sort-desc');
+  const rows=[...body.rows].filter(row=>!row.classList.contains('rpt-ctrl-detail'));
+  if(!table._rptInitialOrder)table._rptInitialOrder=new Map(rows.map((row,i)=>[row,i]));
+  const ranks={severity:['CRITICAL','HIGH','MEDIUM','LOW'],tier:['at_risk','partial','protected','unknown'],strategy:['hot','warm','pilot','cold']};
+  const kind=th.dataset.sortType;
+  const value=row=>{
+    const text=row.cells[th.cellIndex]?.textContent.trim()||'';
+    if(kind==='number')return parseInt(text,10)||0;
+    if(!ranks[kind])return text;
+    const rank=ranks[kind].indexOf(kind==='severity'?text:row.dataset[kind]);
+    return rank<0?ranks[kind].length:rank;
+  };
+  const pairs=rows.map(row=>[row,row.nextElementSibling?.matches('.rpt-ctrl-detail')?row.nextElementSibling:null,value(row)]);
+  pairs.sort(([a,,av],[b,,bv])=>dir?dir*(typeof av==='number'?av-bv:av.localeCompare(bv)):table._rptInitialOrder.get(a)-table._rptInitialOrder.get(b));
+  for(const [row,detail] of pairs){body.append(row);if(detail)body.append(detail);}
+  const wrap=table.closest('.rpt-table-wrap');
+  if(wrap){wrap.dataset.page='1';paginate(wrap.id);}
+}
+
 export function _rptInteractiveJS() {
   return '<scr'+'ipt>\n'+
   '(function(){\n'+
   '  var _rptFilterTableRows='+_rptFilterTableRows.toString()+';\n'+
-  '  var SEV_ORD={CRITICAL:0,HIGH:1,MEDIUM:2,LOW:3};\n'+
-  '  var TIER_ORD={at_risk:0,partial:1,protected:2};\n'+
-  '  var STRAT_ORD={hot:0,warm:1,pilot:2,cold:3};\n'+
+  '  var revealRow='+_rptRevealInventoryRow.toString()+';\n'+
+  '  document.addEventListener("click",function(event){var link=event.target.closest(".rpt-res-link");if(link && revealRow(document,link,rptFilter,rptPaginate))event.preventDefault();});\n'+
   '\n'+
   '  /* ── Pagination ── */\n'+
   '  function rptPaginate(tableId){\n'+
@@ -465,7 +499,7 @@ export function _rptInteractiveJS() {
   '    if(!tbody)return;\n'+
   '    var allRows=Array.prototype.slice.call(tbody.querySelectorAll(":scope > tr:not(.rpt-ctrl-detail)"));\n'+
   '    var visible=allRows.filter(function(r){return r.dataset.filtered!=="0"});\n'+
-  '    var perPage=parseInt(wrap.dataset.perPage)||50;\n'+
+  '    var perPage=Number(wrap.dataset.perPage || 50);\n'+
   '    if(perPage<=0)perPage=visible.length||1;\n'+
   '    var totalPages=Math.max(1,Math.ceil(visible.length/perPage));\n'+
   '    var page=Math.min(parseInt(wrap.dataset.page)||1,totalPages);\n'+
@@ -516,33 +550,7 @@ export function _rptInteractiveJS() {
   '  }\n'+
   '\n'+
   '  /* ── Sort ── */\n'+
-  '  function rptSort(th){\n'+
-  '    var table=th.closest("table");\n'+
-  '    if(!table)return;\n'+
-  '    var idx=Array.prototype.indexOf.call(th.parentElement.children,th);\n'+
-  '    var type=th.dataset.sortType||"text";\n'+
-  '    var dir=th.classList.contains("rpt-sort-asc")?"desc":th.classList.contains("rpt-sort-desc")?"none":"asc";\n'+
-  '    th.parentElement.querySelectorAll("th").forEach(function(h){h.classList.remove("rpt-sort-asc","rpt-sort-desc")});\n'+
-  '    if(dir!=="none")th.classList.add("rpt-sort-"+dir);\n'+
-  '    var tbody=table.querySelector("tbody");\n'+
-  '    var rows=Array.prototype.slice.call(tbody.querySelectorAll(":scope > tr:not(.rpt-ctrl-detail)"));\n'+
-  '    if(dir==="none")return;\n'+
-  '    rows.sort(function(a,b){\n'+
-  '      var av=a.children[idx]?a.children[idx].textContent.trim():"";\n'+
-  '      var bv=b.children[idx]?b.children[idx].textContent.trim():"";\n'+
-  '      var cmp=0;\n'+
-  '      if(type==="severity")cmp=(SEV_ORD[av]===undefined?9:SEV_ORD[av])-(SEV_ORD[bv]===undefined?9:SEV_ORD[bv]);\n'+
-  '      else if(type==="tier")cmp=(TIER_ORD[av]===undefined?9:TIER_ORD[av])-(TIER_ORD[bv]===undefined?9:TIER_ORD[bv]);\n'+
-  '      else if(type==="strategy")cmp=(STRAT_ORD[av.toLowerCase()]===undefined?9:STRAT_ORD[av.toLowerCase()])-(STRAT_ORD[bv.toLowerCase()]===undefined?9:STRAT_ORD[bv.toLowerCase()]);\n'+
-  '      else cmp=av.localeCompare(bv);\n'+
-  '      return dir==="desc"?-cmp:cmp;\n'+
-  '    });\n'+
-  '    var pairs=rows.map(function(r){var d=r.nextElementSibling;return{row:r,detail:(d&&d.classList.contains("rpt-ctrl-detail"))?d:null}});\n'+
-  '    pairs.forEach(function(p){tbody.appendChild(p.row);if(p.detail)tbody.appendChild(p.detail)});\n'+
-  '    var wrap=th.closest(".rpt-table-wrap");\n'+
-  '    if(wrap){wrap.dataset.page="1";rptPaginate(wrap.id)}\n'+
-  '  }\n'+
-  '\n'+
+  '  function rptSort(th){('+_rptSortTable.toString()+')(th,rptPaginate)}\n'+
   '  /* ── Pill click ── */\n'+
   '  document.addEventListener("click",function(e){\n'+
   '    var pill=e.target.closest(".rpt-pill");\n'+
@@ -724,80 +732,82 @@ export function _rptGetAccountFilter() {
   return el ? el.value : 'all';
 }
 
+export function _rptVisibleContexts() {
+  return (window._loadedContexts || []).filter(context => context.visible !== false);
+}
+
+export function _rptAccountOptions() {
+  const accounts = new Map();
+  for (const {accountId,accountLabel} of _rptVisibleContexts()) {
+    if (accountId && !accounts.has(accountId)) accounts.set(accountId,{id:accountId,label:accountLabel || accountId});
+  }
+  return Array.from(accounts.values());
+}
+
 export function _rptAccountLabel(accountId) {
   if (!accountId) return '';
-  const ctx = window._loadedContexts.find(function(c) { return c.accountId === accountId; });
+  const ctx = _rptVisibleContexts().find(function(c) { return c.accountId === accountId; });
   if (ctx && ctx.accountLabel && ctx.accountLabel !== ctx.accountId) return ctx.accountLabel;
-  if (accountId.length > 12) return accountId.slice(0, 4) + '\u2026' + accountId.slice(-4);
   return accountId;
 }
 
 export function _rptFilterByAccount(items, acctId) {
   if (!acctId || acctId === 'all') return items;
-  const lbl = _rptAccountLabel(acctId);
+  const contexts = window._loadedContexts || [];
+  const label = _rptAccountLabel(acctId);
+  const hasUniqueLabel = label !== acctId && contexts.filter(c => (c.accountLabel || c.accountId) === label).length === 1;
   return items.filter(function(item) {
-    const id = item._accountId || item.account || '';
-    return id === acctId || id === lbl;
+    const id = item._raw?._accountId || item._accountId || item.account || '';
+    return id === acctId || (hasUniqueLabel && id === label && !contexts.some(c => c.accountId === id));
   });
 }
 
 export function _rptUniqueAccounts() {
-  if (window._loadedContexts.length > 1) {
-    return window._loadedContexts.map(function(c) { return {id: c.accountId, label: c.accountLabel || c.accountId}; });
-  }
-  return [];
+  const accounts = _rptAccountOptions();
+  if (accounts.length < 2) return [];
+  const selected = _rptGetAccountFilter();
+  return accounts.filter(account => selected === 'all' || account.id === selected);
 }
 
 // Security note: innerHTML in report modules follows existing app-core.js pattern.
 // All content is from parsed AWS API responses, escaped via esc().
+export function reportPostureRows(ctx, account) {
+  if(ctx) return getPostureRows(ctx,account,_rptFilterByAccount);
+  const saved=window._importedReportData?.postureSnapshots;
+  return unpackPostureRows(saved?.find(s=>s.account===account));
+}
+
+export function captureReportPosture(ctx, selected, contexts) {
+  const accounts=new Set(selected==='all' ? ['all',...contexts.map(c=>c.accountId).filter(Boolean)] : [selected]);
+  const snapshots=[];
+  for(const account of accounts) {
+    const rows=reportPostureRows(ctx,account).map(({key,status,details})=>({key,status,details}));
+    if(rows.length)snapshots.push({account,rows});
+  }
+  // "All" in a saved single-account report means only that selected account.
+  if(selected!=='all' && snapshots.length)snapshots.unshift({account:'all',rows:snapshots[0].rows});
+  return snapshots.length?snapshots:undefined;
+}
+
 export function _rptSecurityPosture(ctx, opts) {
-  const c = ctx || window._rlCtx;
-  if (!c) return '<section class="rpt-section" id="s-security-posture"><h2>Security Posture</h2><p>No data loaded.</p></section>';
-  const acctFilter = typeof _rptGetAccountFilter === 'function' ? _rptGetAccountFilter() : 'all';
-  function filt(arr) { return typeof _rptFilterByAccount === 'function' ? _rptFilterByAccount(arr || [], acctFilter) : (arr || []); }
-  const trails = filt(c.cloudtrailTrails); const gd = filt(c.guarddutyDetectors);
-  const fl = filt(c.flowLogs); const rec = filt(c.configRecorders); const rules = filt(c.configRules);
-  const sh = filt(c.securityHubStds); const aa = filt(c.accessAnalyzers);
-  const keys = filt(c.kmsKeys); const secs = filt(c.secrets); const ecr = filt(c.ecrRepos);
-  const logs = filt(c.logGroups); const apis = filt(c.apiGateways); const vpcs = filt(c.vpcs);
-  function st(ok) { return ok ? '<span style="color:#22c55e;font-weight:700">PASS</span>' : '<span style="color:#ef4444;font-weight:700">FAIL</span>'; }
-  function stp(ok, partial) { return ok ? '<span style="color:#22c55e;font-weight:700">PASS</span>' : (partial ? '<span style="color:#eab308;font-weight:700">PARTIAL</span>' : '<span style="color:#ef4444;font-weight:700">FAIL</span>'); }
-  let h = '<section class="rpt-section" id="s-security-posture"><h2>Security Posture</h2>';
-  h += '<h3>Detection &amp; Monitoring</h3><table class="rpt-tbl"><thead><tr><th>Service</th><th>Status</th><th>Details</th></tr></thead><tbody>';
-  const configuredTrails = trails.filter(function(t) { return t.IsMultiRegionTrail && t.LogFileValidationEnabled && t.KmsKeyId && t.CloudWatchLogsLogGroupArn; });
-  const loggingTrails = trails.filter(function(t) { return t.IsLogging === true; });
-  const stoppedTrails = trails.filter(function(t) { return t.IsLogging === false; });
-  const unknownTrails = trails.length - loggingTrails.length - stoppedTrails.length;
-  const trailOk = configuredTrails.some(function(t) { return t.IsLogging === true; });
-  const trailDetails = trails.length ? trails.length + ' trail(s); ' + configuredTrails.length + ' with multi-region, validation, KMS and CloudWatch configured; ' + loggingTrails.length + ' logging, ' + stoppedTrails.length + ' stopped' + (unknownTrails ? ', ' + unknownTrails + ' logging status unknown' : '') : 'No trails';
-  h += '<tr><td>CloudTrail</td><td>'+stp(trailOk, trails.some(function(t) { return t.IsLogging !== false; }) && !trailOk)+'</td><td>'+esc(trailDetails)+'</td></tr>';
-  const gdOk = gd.some(function(d) { return d.Status === 'ENABLED'; });
-  h += '<tr><td>GuardDuty</td><td>'+stp(gdOk, gd.length > 0 && !gdOk)+'</td><td>'+esc(gd.length ? gd.length + ' detector(s)' : 'No detectors')+'</td></tr>';
-  const flVpcs = new Set(fl.filter(function(f) { return f.ResourceId && f.ResourceId.startsWith('vpc-'); }).map(function(f) { return f.ResourceId; }));
-  const flCov = vpcs.length ? vpcs.filter(function(v) { return flVpcs.has(v.VpcId); }).length : 0;
-  h += '<tr><td>VPC Flow Logs</td><td>'+stp(vpcs.length > 0 && flCov === vpcs.length, flCov > 0)+'</td><td>'+esc(flCov + ' of ' + vpcs.length + ' VPCs')+'</td></tr>';
-  h += '</tbody></table>';
-  h += '<h3>Configuration &amp; Compliance</h3><table class="rpt-tbl"><thead><tr><th>Service</th><th>Status</th><th>Details</th></tr></thead><tbody>';
-  h += '<tr><td>AWS Config</td><td>'+st(rec.some(function(r) { return (r.recordingGroup || {}).allSupported; }))+'</td><td>'+esc(rec.length ? rec.length + ' recorder(s)' : 'No recorder')+'</td></tr>';
-  h += '<tr><td>Security Hub</td><td>'+st(sh.length > 0)+'</td><td>'+esc(sh.length ? sh.length + ' standard(s)' : 'Not enabled')+'</td></tr>';
-  h += '<tr><td>IAM Access Analyzer</td><td>'+st(aa.some(function(a) { return a.status === 'ACTIVE'; }))+'</td><td>'+esc(aa.length ? aa.length + ' analyzer(s)' : 'Not configured')+'</td></tr>';
-  h += '<tr><td>Config Rules</td><td>'+st(rules.length > 0)+'</td><td>'+esc(rules.length + ' rule(s)')+'</td></tr>';
-  h += '</tbody></table>';
-  h += '<h3>Encryption &amp; Secrets</h3><table class="rpt-tbl"><thead><tr><th>Service</th><th>Status</th><th>Details</th></tr></thead><tbody>';
-  const custKeys = keys.filter(function(k) { return k.KeyManager === 'CUSTOMER' && k.KeyState === 'Enabled'; });
-  const rotKeys = custKeys.filter(function(k) { return k.RotationEnabled; }).length;
-  h += '<tr><td>KMS Keys</td><td>'+stp(custKeys.length === 0 || rotKeys === custKeys.length, rotKeys > 0)+'</td><td>'+esc(rotKeys + ' of ' + custKeys.length + ' with rotation')+'</td></tr>';
-  const secRot = secs.filter(function(s) { return s.RotationEnabled; }).length;
-  h += '<tr><td>Secrets Manager</td><td>'+stp(secs.length === 0 || secRot === secs.length, secRot > 0)+'</td><td>'+esc(secRot + ' of ' + secs.length + ' with rotation')+'</td></tr>';
-  const ecrScan = ecr.filter(function(r) { return (r.imageScanningConfiguration || {}).scanOnPush; }).length;
-  const ecrImm = ecr.filter(function(r) { return r.imageTagMutability === 'IMMUTABLE'; }).length;
-  h += '<tr><td>ECR Repositories</td><td>'+stp(ecr.length > 0 && ecrScan === ecr.length && ecrImm === ecr.length, ecrScan > 0 || ecrImm > 0)+'</td><td>'+esc(ecr.length + ' repo(s): ' + ecrScan + ' scan, ' + ecrImm + ' immutable')+'</td></tr>';
-  const logRet = logs.filter(function(l) { return l.retentionInDays; }).length;
-  h += '<tr><td>Log Groups</td><td>'+stp(logs.length > 0 && logRet === logs.length, logRet > 0)+'</td><td>'+esc(logRet + ' of ' + logs.length + ' with retention')+'</td></tr>';
-  h += '</tbody></table>';
-  if (apis.length) h += '<p style="color:var(--text-muted);font-size:12px">Integration: '+esc(apis.length)+' API Gateway(s)</p>';
-  h += '</section>';
-  return h;
+  const c=ctx||window._rlCtx, account=_rptGetAccountFilter()||'all';
+  const rows=reportPostureRows(c,account);
+  let h='<section class="rpt-section" id="s-security-posture"><h2>Security Posture</h2>';
+  if(!rows.length)return h+'<p>No posture assessment available for this scope.</p></section>';
+  const colors={PASS:'#22c55e',FAIL:'#ef4444',PARTIAL:'#eab308'};
+  POSTURE_GROUPS.forEach(([,heading],index)=>{
+    const group=rows.filter(r=>r.group===index);
+    if(!group.length)return;
+    h+='<h3>'+esc(heading)+'</h3><table class="rpt-tbl"><thead><tr><th>Service</th><th>Status</th><th>Details</th></tr></thead><tbody>';
+    for(const row of group) {
+      h+='<tr><td>'+esc(row.label)+'</td><td><span style="color:'+(colors[row.status]||'#64748b')+';font-weight:700">'+
+        esc(row.status)+'</span></td><td>'+esc(row.details)+'</td></tr>';
+    }
+    h+='</tbody></table>';
+  });
+  const apis=_rptFilterByAccount(c?.apiGateways||[],account);
+  if(apis.length)h+='<p style="color:var(--text-muted);font-size:12px">Integration: '+apis.length+' API Gateway(s)</p>';
+  return h+'</section>';
 }
 
 export function _rptExecSummary(ctx, opts) {
@@ -823,7 +833,7 @@ export function _rptExecSummary(ctx, opts) {
   const counts = [
     {key:'vpcs',label:'VPCs'},{key:'subnets',label:'Subnets'},
     {key:'instances',label:'EC2'},{key:'rdsInstances',label:'RDS'},
-    {key:'albs',label:'ALBs'},{key:'ecsServices',label:'ECS'},
+    {key:'albs',label:'Load balancers'},{key:'ecsServices',label:'ECS'},
     {key:'lambdaFns',label:'Lambda'},{key:'sgs',label:'Sec Groups'}
   ];
   let h = '<section class="rpt-section" id="s-exec-summary"><h2>Executive Summary</h2>';
@@ -857,7 +867,7 @@ export function _rptExecCompliance() {
 export function _rptExecBUDR() {
   const filteredBudr = _rptFilterByAccount(window._budrAssessments || [], _rptGetAccountFilter());
   if (!filteredBudr.length) return '';
-  const counts = {protected:0,partial:0,at_risk:0};
+  const counts = {protected:0,partial:0,at_risk:0,unknown:0};
   filteredBudr.forEach(function(a) { if (a.profile && counts[a.profile.tier] !== undefined) counts[a.profile.tier]++; });
   let h = '<h3>BUDR Posture</h3><div class="stat-grid">';
   const tiers = [
@@ -865,6 +875,7 @@ export function _rptExecBUDR() {
     {k:'partial',label:'Partial',cls:'tier-partial',color:'#f59e0b'},
     {k:'at_risk',label:'At Risk',cls:'tier-at_risk',color:'#ef4444'}
   ];
+  if(counts.unknown)tiers.push({k:'unknown',label:'Unknown',color:'#64748b',cls:'tier-unknown'});
   tiers.forEach(function(t) {
     const v = counts[t.k] || 0;
     h += '<div class="stat-box" style="border-color:'+t.color+'">';
@@ -875,11 +886,11 @@ export function _rptExecBUDR() {
   return h;
 }
 
-export function _rptScopedAppRows() {
-  const account = _rptGetAccountFilter();
+export function _rptScopedAppRows(account = _rptGetAccountFilter()) {
+  const limited = !!(account && account !== 'all') || (window._loadedContexts || []).some(c => c.visible === false);
   return (window._appRegistry || []).map(function(app) {
     return {app:app, matched:_rptFilterByAccount(window._matchAppResources(app), account)};
-  }).filter(function(row) { return !account || account === 'all' || row.matched.length > 0; });
+  }).filter(function(row) { return !limited || row.matched.length > 0; });
 }
 
 export function _rptAppSummary(ctx, opts) {
@@ -953,17 +964,23 @@ export function _rptArchDiagram(ctx, opts) {
   return h;
 }
 
-export function _rptPrepareDiagramClone(svgEl, root) {
+export function _rptPrepareDiagramClone(svgEl, root, account = _rptGetAccountFilter()) {
   const clone = svgEl.cloneNode(true);
-  const account = _rptGetAccountFilter();
   if (account === 'all') {
     window._rptPrepClone(clone, root);
     return clone;
   }
   const c = window._rlCtx || {};
   const selected = function(items) { return _rptFilterByAccount(items || [], account); };
-  const selectedVpcs = new Set(selected(c.vpcs).map(function(v) { return v.VpcId; }));
-  const selectedSubnets = new Set(selected(c.subnets).filter(function(s) { return selectedVpcs.has(s.VpcId); }).map(function(s) { return s.SubnetId; }));
+  const scopedVpcs = new Set(selected(c.vpcs));
+  const selectedVpcs = new Set(Array.from(scopedVpcs, vpc => vpc.VpcId));
+  const scopedSubnets = new Set(selected(c.subnets).filter(s => selectedVpcs.has(s.VpcId)));
+  const selectedSubnets = new Set(Array.from(scopedSubnets, subnet => subnet.SubnetId));
+  // Rendered cards and route lines can aggregate children by bare resource ID.
+  const hasAmbiguousVpc = (c.vpcs || []).some(vpc =>
+    selectedVpcs.has(vpc.VpcId) && !scopedVpcs.has(vpc));
+  const hasAmbiguousSubnet = (c.subnets || []).some(subnet =>
+    selectedSubnets.has(subnet.SubnetId) && !scopedSubnets.has(subnet));
   const gatewayIds = new Set();
   ['igws', 'nats', 'vpns', 'vpces', 'tgwAttachments', 'peerings'].forEach(function(kind) {
     selected(c[kind]).forEach(function(g) {
@@ -973,6 +990,21 @@ export function _rptPrepareDiagramClone(svgEl, root) {
   selectedVpcs.forEach(function(id) { ((c.pvGws || {})[id] || []).forEach(function(g) { if (g.id) gatewayIds.add(g.id); }); });
   const cloneRoot = clone.querySelector('.map-root');
   cloneRoot.removeAttribute('transform');
+  for (const link of cloneRoot.querySelectorAll('[data-vid][data-gid]')) {
+    if (selectedVpcs.has(link.dataset.vid)) gatewayIds.add(link.dataset.gid);
+  }
+  const internetLinks = [...root.querySelectorAll('[data-net-vert][data-gid]')].filter(el =>
+    selectedVpcs.has(el.dataset.vid) && gatewayIds.has(el.dataset.gid));
+  const internetCount = new Set(internetLinks.map(el=>el.dataset.gid)).size;
+  const hasInternet = internetCount>0;
+  const countLabel = cloneRoot.querySelector('[data-internet-count]');
+  if(countLabel)countLabel.textContent=internetCount+' Gateway'+(internetCount===1?'':'s');
+  const bus = cloneRoot.querySelector('[data-net-line]');
+  if(bus && hasInternet){
+    const start=root.querySelector('[data-net-line]').getPointAtLength(0);
+    const endX=Math.max(...internetLinks.map(el=>el.getPointAtLength(0).x));
+    bus.setAttribute('d','M'+start.x+','+start.y+' H'+endX);
+  }
   // Keep positively identified account nodes. Aggregate DNS/S3/CloudFront panels,
   // region counts and hover overlays have no per-resource ownership in the map.
   const ownedNode = function(node) {
@@ -982,13 +1014,19 @@ export function _rptPrepareDiagramClone(svgEl, root) {
     if (subnet) return selectedSubnets.has(subnet);
     const gateway = node.getAttribute('data-gwid');
     if (gateway) return gatewayIds.has(gateway);
-    return node.classList.contains('internet-node') || node.classList.contains('legend');
+    return (hasInternet && node.classList.contains('internet-node')) || node.classList.contains('legend') || node.classList.contains('map-ambiguity-note');
   };
   const pruneRoutes = function(parent) {
     Array.from(parent.children).forEach(function(node) {
       const vpc = node.getAttribute('data-vid');
       const subnet = node.getAttribute('data-sid');
-      if (vpc) {
+      if (node.hasAttribute('data-net-line')) {
+        if (!hasInternet) node.remove();
+      } else if (node.hasAttribute('data-source-vpc')) {
+        if (!selectedVpcs.has(node.dataset.sourceVpc) || !selectedVpcs.has(node.dataset.targetVpc)) node.remove();
+      } else if (node.hasAttribute('data-gwid') || node.hasAttribute('data-net-vert')) {
+        if (!gatewayIds.has(node.dataset.gwid || node.dataset.gid)) node.remove();
+      } else if (vpc) {
         if (!selectedVpcs.has(vpc) || (subnet && !selectedSubnets.has(subnet))) node.remove();
       } else if (node.tagName.toLowerCase() === 'g') {
         pruneRoutes(node);
@@ -999,15 +1037,24 @@ export function _rptPrepareDiagramClone(svgEl, root) {
   Array.from(cloneRoot.children).forEach(function(layer) {
     if (layer.classList.contains('nodes-layer') || layer.classList.contains('exec-cards')) {
       Array.from(layer.children).forEach(function(node) { if (!ownedNode(node)) node.remove(); });
-    } else if (layer.classList.contains('lines-layer') || layer.classList.contains('label-layer')) pruneRoutes(layer);
+    } else if (layer.classList.contains('lines-layer') || layer.classList.contains('label-layer') || layer.classList.contains('exec-connections')) pruneRoutes(layer);
     else layer.remove();
   });
-  if (!cloneRoot.querySelector('[data-vpc-id], [data-subnet-id], [data-gwid], [data-vpc]')) {
+  for(const glyph of cloneRoot.querySelectorAll('.lz-tgw-node[data-gwid]')){
+    const links=[...cloneRoot.querySelectorAll('.summary-transit')].filter(el=>el.dataset.gid===glyph.dataset.gwid);
+    const count=new Set(links.map(el=>el.dataset.vid)).size;
+    const title=glyph.querySelector('title');
+    if(title)title.textContent=glyph.dataset.gwid+' connects to '+count+' VPC'+(count===1?'':'s')+' in this report.';
+  }
+  const hasAmbiguousIds = hasAmbiguousVpc || hasAmbiguousSubnet;
+  if (hasAmbiguousIds || !cloneRoot.querySelector('[data-vpc-id], [data-subnet-id], [data-gwid], [data-vpc]')) {
     cloneRoot.replaceChildren();
     const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
     label.setAttribute('x', '0'); label.setAttribute('y', '20');
     label.setAttribute('fill', document.documentElement.dataset.theme === 'light' ? '#1e293b' : '#e2e8f0');
-    label.textContent = 'No account-scoped map nodes rendered.';
+    label.textContent = hasAmbiguousIds
+      ? 'Diagram omitted: shared resource IDs make this merged layout ambiguous. Open the account separately to view its map.'
+      : 'No account-scoped map nodes rendered.';
     cloneRoot.appendChild(label);
   }
   // getBBox requires a rendered SVG. Measure a temporary clone, never the live
@@ -1053,7 +1100,7 @@ export function _rptCollectStyles() {
 export function _rptCompliance(ctx, opts) {
   const f = _rptFilterByAccount(window._complianceFindings || [], _rptGetAccountFilter());
   let h = '<section class="rpt-section" id="s-compliance"><h2 class="rpt-section-toggle">Compliance Findings</h2>';
-  if (!f || !f.length) { return h + '<p>No compliance findings.</p></section>'; }
+  if (!f || !f.length) { return h + '<p>No confirmed compliance findings in the supplied evidence.</p></section>'; }
   const fwMap = {};
   f.forEach(function(x) {
     const fw = x.framework || 'OTHER';
@@ -1103,7 +1150,7 @@ export function _rptGroupedFindingsTable(items) {
   h += '<table><thead class="rpt-sticky"><tr>';
   h += '<th class="rpt-sortable" data-sort-type="severity">Severity</th>';
   h += '<th class="rpt-sortable" data-sort-type="text">Control</th>';
-  h += '<th class="rpt-sortable" data-sort-type="text">Affected</th>';
+  h += '<th class="rpt-sortable" data-sort-type="number">Affected</th>';
   h += '<th>Finding</th>';
   h += '</tr></thead><tbody>';
   groups.forEach(function(g) {
@@ -1122,7 +1169,8 @@ export function _rptGroupedFindingsTable(items) {
       h += '<tr data-sev="'+esc(f.severity)+'" data-account="'+esc(f._accountId || '')+'" data-region="'+esc(f._region || '')+'" data-type="'+esc(f.resourceType || f.type || '')+'" data-resource="'+esc(f.resource || '')+'">';
       h += '<td><span class="sev-badge sev-'+esc(f.severity)+'">'+esc(f.severity)+'</span></td>';
       h += '<td>'+esc(_rptAccountLabel(f._accountId))+'</td>';
-      h += '<td>'+esc(f.resourceName || f.resource)+'</td>';
+      const id=f.resource && f.resourceName && f.resource!==f.resourceName?' ('+f.resource+')':'';
+      h += '<td>'+esc((f.resourceName || f.resource || '')+id)+'</td>';
       h += '<td>'+esc(f.message)+'</td>';
       h += '<td>'+esc(f.remediation)+'</td>';
       h += '</tr>';
@@ -1133,13 +1181,44 @@ export function _rptGroupedFindingsTable(items) {
   return h;
 }
 
+// Resolve report links against the actual inventory rows included in this report.
+export function _rptInventoryLinks(enabled){
+  const anchors=new Map(),byId=new Map();
+  if(!enabled.includes('inventory'))return {anchors,resolve:()=>null};
+  if(!window._inventoryData.length && window._rlCtx)window._buildInventoryDataSync();
+  const rows=_rptFilterByAccount(window._inventoryData,_rptGetAccountFilter());
+  const contexts=window._loadedContexts || [];
+  function account(row){
+    const owner=row._raw?._accountId || row._accountId || row.account || '';
+    if(!owner || contexts.some(c=>c.accountId===owner))return owner;
+    const matches=contexts.filter(c=>c.accountLabel===owner);
+    return matches.length>1?null:matches[0]?.accountId||owner;
+  }
+  const region=row=>row._raw?._region || row._region || row.region || '';
+  const kind=row=>row.type==='S3 Bucket'?'S3':row.type;
+  rows.forEach((row,index)=>{
+    const anchor='res-inventory-'+(index+1);
+    anchors.set(row,anchor);
+    if(!byId.has(row.id))byId.set(row.id,[]);
+    byId.get(row.id).push({owner:account(row),region:region(row),type:kind(row),anchor});
+  });
+  function resolve(assessment){
+    const owner=account(assessment),area=region(assessment);
+    if(owner===null)return null;
+    const candidates=(byId.get(assessment.id)||[]).filter(c=>c.owner!==null &&
+      (!owner||c.owner===owner) && (!area||c.region===area) && c.type===kind(assessment));
+    return candidates.length===1?candidates[0].anchor:null;
+  }
+  return {anchors,resolve};
+}
+
 export function _rptBUDR(ctx, opts) {
   const _filteredBudr = _rptFilterByAccount(window._budrAssessments || [], _rptGetAccountFilter());
   let h = '<section class="rpt-section" id="s-budr"><h2 class="rpt-section-toggle">BUDR Assessment</h2>';
   if (!_filteredBudr || !_filteredBudr.length) {
     return h + '<p>No BUDR assessments available.</p></section>';
   }
-  const counts = {protected:0,partial:0,at_risk:0};
+  const counts = {protected:0,partial:0,at_risk:0,unknown:0};
   _filteredBudr.forEach(function(a) { if (a.profile && counts[a.profile.tier] !== undefined) counts[a.profile.tier]++; });
   const filteredBudrFindings = _rptFilterByAccount(window._budrFindings || [], _rptGetAccountFilter());
   h += '<div class="rpt-section-body">';
@@ -1152,7 +1231,7 @@ export function _rptBUDR(ctx, opts) {
   h += _rptBUDRStatGrid(counts);
   h += _rptBUDRStrategyGrid(_filteredBudr);
   h += '</div>';
-  h += _rptBUDRAssessmentTable(_filteredBudr);
+  h += _rptBUDRAssessmentTable(_filteredBudr, opts?.inventoryLinks);
   if (filteredBudrFindings.length) {
     h += '<div id="s-budr-findings"><h3>BUDR Findings ('+filteredBudrFindings.length+')</h3>';
     h += '<div class="rpt-table-wrap" id="rpt-tbl-budr-findings">';
@@ -1173,6 +1252,7 @@ export function _rptBUDRStatGrid(counts) {
     {k:'at_risk',label:'At Risk',color:'#ef4444'}
   ];
   let h = '<div class="stat-grid">';
+  if(counts.unknown)tiers.push({k:'unknown',label:'Unknown',color:'#64748b',cls:'tier-unknown'});
   tiers.forEach(function(t) {
     const v = counts[t.k] || 0;
     h += '<div class="stat-box" style="border-color:'+t.color+'">';
@@ -1196,6 +1276,7 @@ export function _rptBUDRStrategyGrid(filteredAssessments) {
     counts[s] = (counts[s] || 0) + 1;
   });
   let h = '<div class="stat-grid" style="margin-top:12px">';
+  if(counts.unknown)strats.push({k:'unknown',label:'Unknown',color:'#64748b'});
   strats.forEach(function(s) {
     const v = counts[s.k] || 0;
     h += '<div class="stat-box" style="border-color:'+s.color+'">';
@@ -1208,11 +1289,11 @@ export function _rptBUDRStrategyGrid(filteredAssessments) {
 }
 
 export function _rptBUDRStrategyLegend() {
-  let h = '<div style="margin-top:10px;padding:10px 12px;background:var(--bg-tertiary);border-radius:6px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif">';
-  h += '<div style="color:var(--text-muted);font-weight:600;margin-bottom:6px;font-size:10px;letter-spacing:.5px">DR STRATEGY REFERENCE</div>';
+  let h = '<div class="budr-strategy-reference" style="display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);column-gap:8px;row-gap:3px;margin-top:10px;padding:10px 12px;background:var(--bg-tertiary);border-radius:6px;font-size:var(--strategy-body-size,11px);font-family:Segoe UI,system-ui,sans-serif">';
+  h += '<div style="grid-column:1/-1;color:var(--text-secondary);font-weight:600;margin-bottom:3px;font-size:var(--strategy-heading-size,10px)">Recovery strategy reference</div>';
   _BUDR_STRATEGY_LEGEND.forEach(function(s) {
-    h += '<div style="display:flex;align-items:baseline;gap:6px;margin-bottom:3px">';
-    h += '<span style="color:'+s.color+';font-weight:700;min-width:100px">'+s.icon+' '+esc(s.label)+'</span>';
+    h += '<div style="display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline">';
+    h += '<span class="budr-strategy-label" style="color:var(--strategy-label-ink,'+s.color+');font-weight:700">'+s.icon+' '+esc(s.label)+'</span>';
     h += '<span style="color:var(--text-secondary)">'+esc(s.desc)+'</span>';
     h += '</div>';
   });
@@ -1220,7 +1301,7 @@ export function _rptBUDRStrategyLegend() {
   return h;
 }
 
-export function _rptBUDRAssessmentTable(assessments) {
+export function _rptBUDRAssessmentTable(assessments, inventoryLinks) {
   const data = assessments || window._budrAssessments;
   const tierOrder = {at_risk:0,partial:1,protected:2};
   const sorted = data.slice().sort(function(a, b) {
@@ -1247,7 +1328,7 @@ export function _rptBUDRAssessmentTable(assessments) {
   sorted.forEach(function(a) {
     const tier = a.profile ? a.profile.tier : 'unknown';
     const cls = 'tier-' + tier;
-    const tierLabel = {protected:'Protected',partial:'Partial',at_risk:'At Risk'}[tier] || tier;
+    const tierLabel = {protected:'Protected',partial:'Partial',at_risk:'At Risk',unknown:'Unknown'}[tier] || tier;
     const rto = a.profile ? a.profile.rto : 'N/A';
     const rpo = a.profile ? a.profile.rpo : 'N/A';
     const strategy = a.profile ? a.profile.strategy : 'unknown';
@@ -1256,7 +1337,8 @@ export function _rptBUDRAssessmentTable(assessments) {
     h += '<tr data-tier="'+esc(tier)+'" data-strategy="'+esc(strategy)+'" data-account="'+esc(a.account || '')+'">';
     h += '<td>'+esc(_rptAccountLabel(a.account))+'</td>';
     h += '<td>'+esc(a.type)+'</td>';
-    h += '<td><a href="#res-'+esc(a.id)+'" class="rpt-res-link">'+esc(a.name || a.id)+'</a></td>';
+    const target=inventoryLinks?.resolve(a), label=esc(a.name || a.id);
+    h += '<td>'+(target?'<a href="#'+esc(target)+'" class="rpt-res-link">'+label+'</a>':label)+'</td>';
     h += '<td><span class="'+cls+'">'+esc(tierLabel)+'</span></td>';
     h += '<td><span class="strategy-badge strategy-'+esc(strategy)+'">'+esc(stratLabel)+'</span></td>';
     const estM = _BUDR_EST_MINUTES[a.profileKey] || {};
@@ -1271,7 +1353,7 @@ export function _rptBUDRAssessmentTable(assessments) {
 
 export function _rptFormatSignals(sigs) {
   return Object.keys(sigs).map(function(k) {
-    return k + ':' + sigs[k];
+    return k + ':' + (sigs[k] ?? 'Unknown');
   }).join(', ');
 }
 
@@ -1281,15 +1363,16 @@ export function _rptIAMReview(ctx, opts) {
     if (raw) { const p = _parseIAMData(raw); if (p) window.prepareIAMReviewData(p); }
   }
   let h = '<section class="rpt-section" id="s-iam-review"><h2 class="rpt-section-toggle">IAM Review</h2>';
-  if (!window._iamReviewData.length) { return h + '<p>No IAM data available.</p></section>'; }
+  const iamRows = _rptFilterByAccount(window._iamReviewData, _rptGetAccountFilter());
+  if (!iamRows.length) { return h + '<p>No IAM data available.</p></section>'; }
   h += '<div class="rpt-section-body">';
-  const roles = window._iamReviewData.filter(function(r) { return r.type === 'Role'; });
-  const users = window._iamReviewData.filter(function(r) { return r.type === 'User'; });
-  const admins = window._iamReviewData.filter(function(r) { return r.isAdmin; });
-  const withFindings = window._iamReviewData.filter(function(r) { return r.findings.length > 0; });
-  const crossAcct = window._iamReviewData.filter(function(r) { return r.crossAccounts.length > 0; });
+  const roles = iamRows.filter(function(r) { return r.type === 'Role'; });
+  const users = iamRows.filter(function(r) { return r.type === 'User'; });
+  const admins = iamRows.filter(function(r) { return r.isAdmin; });
+  const withFindings = iamRows.filter(function(r) { return r.findings.length > 0; });
+  const crossAcct = iamRows.filter(function(r) { return r.crossAccounts.length > 0; });
   h += '<div class="rpt-kv-grid">';
-  h += '<div class="rpt-kv"><span class="rpt-kv-label">Total Entities</span><span class="rpt-kv-val">'+window._iamReviewData.length+'</span></div>';
+  h += '<div class="rpt-kv"><span class="rpt-kv-label">Total Entities</span><span class="rpt-kv-val">'+iamRows.length+'</span></div>';
   h += '<div class="rpt-kv"><span class="rpt-kv-label">Roles</span><span class="rpt-kv-val">'+roles.length+'</span></div>';
   h += '<div class="rpt-kv"><span class="rpt-kv-label">Users</span><span class="rpt-kv-val">'+users.length+'</span></div>';
   h += '<div class="rpt-kv"><span class="rpt-kv-label" style="color:#ef4444">Admin Access</span><span class="rpt-kv-val" style="color:#ef4444">'+admins.length+'</span></div>';
@@ -1380,7 +1463,8 @@ export function _rptInventory(ctx, opts) {
     h += '</tr></thead><tbody>';
     items.forEach(function(r) {
       const acctId = r._raw && r._raw._accountId ? r._raw._accountId : (r.account || '');
-      h += '<tr id="res-'+esc(r.id)+'" data-account="'+esc(acctId)+'">';
+      const anchor=opts?.inventoryLinks?.anchors.get(r) || 'res-'+r.id;
+      h += '<tr id="'+esc(anchor)+'" data-resource-id="'+esc(r.id)+'" data-account="'+esc(acctId)+'">';
       h += '<td>'+esc(r.account || '')+'</td>';
       h += '<td>'+esc(r.name || '')+'</td>';
       h += '<td>'+_rptLink(r.type, r.id, r.region, r.id)+'</td>';
@@ -1402,9 +1486,28 @@ export function _rptTagName(o) {
   return t ? t.Value : '';
 }
 
+export function _rptConfirmedFindings(){
+  const compliance=window._complianceFindings||[], recovery=window._budrFindings||[];
+  const identity=f=>JSON.stringify([f.framework||'',f.control||'',f.resource||f.resourceName||'',
+    f._accountId||f.account||'',f._region||f.region||'',f.resourceType||f.type||'',f.severity||'',f.message||'']);
+  const included = new Map();
+  for (const row of compliance) {
+    if (row.framework !== 'BUDR') continue;
+    const key = identity(row);
+    included.set(key, (included.get(key) || 0) + 1);
+  }
+  return compliance.concat(recovery.filter(row => {
+    const key = identity(row);
+    const count = included.get(key) || 0;
+    if (!count) return true;
+    included.set(key, count - 1);
+    return false;
+  }));
+}
+
 export function _rptActionPlan(ctx, opts) {
   let h = '<section class="rpt-section" id="s-action-plan"><h2 class="rpt-section-toggle">Action Plan</h2>';
-  const view = window._buildComplianceView({findings:window._complianceFindings||[],accountFilter:_rptGetAccountFilter(),includeMuted:true});
+  const view = window._buildComplianceView({findings:_rptConfirmedFindings(),accountFilter:_rptGetAccountFilter(),includeMuted:true});
   if (!view.filtered.length) { return h + '<p>No findings to prioritize.</p></section>'; }
   h += '<div class="rpt-section-body">';
   const tiers = view.tiers;

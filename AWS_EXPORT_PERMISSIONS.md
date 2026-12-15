@@ -33,8 +33,8 @@ Use the standalone permission checker before running a full export:
 
 The checker prints each mapper action as `OK`, `MISSING`, `UNTESTED`, or
 `ERROR`. `-Quick` tests the high-signal parent permissions first; omit it for
-the slower exhaustive sweep. The existing `export-aws-data.ps1` preflight and
-`_export-log.json` checks are still kept in the exporter itself.
+the slower exhaustive sweep. The collectors attempt each permitted source independently and
+record denied or incomplete calls in `_export-log.json`.
 
 ## Full Exporter Action List
 
@@ -114,9 +114,32 @@ the slower exhaustive sweep. The existing `export-aws-data.ps1` preflight and
 - `iam:GetAccountAuthorizationDetails` is needed for the IAM Review dashboard.
   If it is denied, the network map can still render, but IAM review data will be
   missing.
-- KMS and GuardDuty calls are currently part of the PowerShell exporter. They are
-  safe read-only calls and can be omitted if those governance details are not
-  required.
+- Both collectors gather KMS customer-managed key metadata and GuardDuty detector configuration.
+  Rotation status is requested for enabled, symmetric encryption keys with AWS-managed key material.
 - If an export reports `UnauthorizedOperation`, `AccessDenied`, or
   `AccessDeniedException`, compare the missing action in `_export-log.json`
   against this list.
+
+
+## Collector output
+
+Both downloaded scripts are self-contained copies of the desktop collectors. Bash requires Python 3.7+
+and AWS CLI; PowerShell requires PowerShell 7+ and AWS CLI. Specify a fresh output directory. A
+destination containing JSON files is rejected so retries cannot mix old data with a new partial scan.
+
+`-a` / `-AllRegions` covers every enabled region returned for the selected profile, including
+regions with no VPCs. Account-wide IAM, S3, CloudFront and Route 53 files are collected once per
+profile. Other files go in regional subfolders. A single-region export stays flat. Use
+`-P dev,staging` / `-Profiles dev,staging` to keep accounts in separate profile folders.
+
+Each attempted source has one entry in `_export-log.json`. `OK` and `EMPTY` both produce
+importable JSON. `ERROR` means the collection failed or could not be completed; its data file
+is omitted and unrelated successful files are kept. Missing permission on EC2 cannot suppress
+a successful read from another service. If every source fails, the collector exits nonzero.
+
+Lambda environment keys are retained with `[REDACTED]` values. Route 53 TXT/SPF record values use
+the same marker. VPN device configuration, tunnel secrets, CloudFront custom origin headers, ECS event
+messages, alarm state-reason payloads and parameter/secret values are excluded. No API for reading
+log events, queue messages, object contents, secret values, parameter values or encryption key material
+is used. Other inventory metadata, including tags, resource names, policy documents, addresses and
+configuration, remains in the export and can itself be sensitive.

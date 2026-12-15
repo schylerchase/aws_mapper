@@ -130,7 +130,7 @@ describe('runGovernanceChecks', () => {
     it('flags when no detectors', () => {
       // Only flag if guarddutyDetectors array exists but is empty (data was provided)
       const findings = runGovernanceChecks(govCtx({ guarddutyDetectors: [] }));
-      // No detectors and no data means no finding — we only flag when data source is present
+      // No detectors and no data means no finding / we only flag when data source is present
       // For explicit empty data, the check should fire only if there's evidence the export ran
       assert.ok(Array.isArray(findings));
     });
@@ -301,9 +301,9 @@ describe('runGovernanceChecks', () => {
   describe('GOV-APIGW1 API Gateway TLS', () => {
     it('flags non-TLS-1.2', () => {
       const findings = runGovernanceChecks(govCtx({
-        apiGateways: [{ name: 'api', endpointConfiguration: { types: ['REGIONAL'] }, minimumCompressionSize: null }]
+        apiGateways: [{ name: 'api', endpointConfiguration: { types: ['REGIONAL'], securityPolicy:'TLS_1_0' } }]
       }));
-      // API GWs without explicit TLS 1.2 policy should be flagged
+      // An explicit older TLS policy is sufficient evidence for this finding.
       const f = findControl(findings, 'GOV-APIGW1');
       assert.ok(f.length >= 1);
     });

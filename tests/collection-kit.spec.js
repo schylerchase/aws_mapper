@@ -1,0 +1,136 @@
+const { test, expect } = require('./ui-controls');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const JSZip = require('../libs/jszip.min.js');
+
+const root = path.resolve(__dirname, '..');
+const vpc = { Vpcs: [{ VpcId: 'vpc-a1234567', OwnerId: '111122223333', CidrBlock: '10.0.0.0/16' }] };
+const subnets = { Subnets: [{ SubnetId: 'subnet-a1234567', VpcId: 'vpc-a1234567',
+  CidrBlock: '10.0.1.0/24', AvailabilityZone: 'us-east-1a' }] };
+
+async function openKit(page, info) {
+  const zip = await JSZip.loadAsync(await fs.readFile(path.join(root, 'dist/aws-mapper-export-kit.zip')));
+  const folder = info.outputPath('unpacked');
+  for (const file of Object.values(zip.files)) {
+    if (file.dir) continue;
+    const target = path.resolve(folder, file.name);
+    expect(target.startsWith(folder + path.sep)).toBe(true);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, await file.async('nodebuffer'));
+  }
+  const viewer = path.join(folder, 'AWS-Mapper.html');
+  // WebKit's setOffline(true) also blocks local file URLs.
+  await page.route(/^https?:/, route => route.abort());
+  await page.goto(pathToFileURL(viewer).href);
+  await expect(page.locator('#kitChooseFolder')).toBeVisible();
+  await expect(page.locator('#downloadCollectionScripts')).toBeHidden();
+}
+
+async function exportFolder(info, name) {
+  if (process.env.MAPPER_KIT_FIXTURES) return path.join(process.env.MAPPER_KIT_FIXTURES, name);
+  const dir = info.outputPath(name);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'vpcs.json'), JSON.stringify(vpc));
+  await fs.writeFile(path.join(dir, 'subnets.json'), JSON.stringify(subnets));
+  return dir;
+}
+
+async function dropFiles(page, files) {
+  await page.locator('#landingDash').evaluate((landing, files) => {
+    const dataTransfer = new DataTransfer();
+    for (const [name, text] of files) dataTransfer.items.add(new File([text], name, { type: 'application/json' }));
+    landing.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  }, files);
+}
+
+async function checkMap(page) {
+  await expect(page.locator('.vpc-group').first()).toBeVisible();
+  expect(await page.evaluate(() => [_rlCtx.vpcs.map(v => v.VpcId),
+    _rlCtx.subnets.map(s => s.SubnetId)])).toEqual([['vpc-a1234567'], ['subnet-a1234567']]);
+}
+
+test('download includes both collectors and a guided offline viewer', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto(process.env.AWS_MAPPER_TEST_URL);
+  const sidebar = await page.locator('.sidebar').boundingBox();
+  const demo = await page.locator('#landingDemo').boundingBox();
+  expect(demo.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
+  const pending = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download collection scripts' }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe('aws-mapper-export-kit.zip');
+  const zip = await JSZip.loadAsync(await fs.readFile(await download.path()));
+  expect(await zip.file('START-HERE.txt').async('string')).toContain('get-caller-identity');
+  for (const filename of ['export-aws-data.sh', 'export-aws-data.ps1']) {
+    expect(await zip.file(filename).async('string')).toBe(await fs.readFile(path.join(root,'scripts',filename),'utf8'));
+  }
+  expect(zip.file('AWS-Mapper.html')).toBeTruthy();
+  expect(Object.keys(zip.files).filter(name => name.endsWith('.json'))).toEqual([]);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.locator('#kitShell').selectOption('bash');
+  await page.locator('#kitProfile').fill('--help');
+  await expect(page.locator('#kitCommands')).toBeHidden();
+  await page.locator('#kitProfile').fill('team-read');
+  await expect(page.locator('#kitConfigure')).toHaveText('aws configure sso --profile team-read');
+  await page.locator('#kitRegion').fill('us-west-2');
+  await expect(page.locator('#kitVerify')).toHaveText('aws sts get-caller-identity --profile team-read --region us-west-2');
+  await expect(page.locator('#kitRun')).toHaveText('bash ./export-aws-data.sh -p team-read -r us-west-2');
+  await page.locator('#kitShell').selectOption('pwsh');
+  await expect(page.locator('#kitRun')).toContainText('-Profile team-read -Region us-west-2');
+  await page.locator('#kitProfile').fill('invalid profile;');
+  await expect(page.locator('#kitCommands')).toBeHidden();
+  await expect(page.locator('#kitError')).toBeVisible();
+});
+
+test('offline folder picker renders PowerShell output', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await openKit(page, info);
+  const sidebar = await page.locator('.sidebar').boundingBox();
+  const welcome = await page.locator('.kit-welcome').boundingBox();
+  expect(welcome.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
+  await page.getByRole('button', { name: 'Collection instructions' }).click();
+  const picker = page.waitForEvent('filechooser');
+  await page.locator('#kitImport').click();
+  await (await picker).setFiles(await exportFolder(info, 'powershell-output'));
+  await checkMap(page);
+});
+
+test('offline drop renders Bash output and surfaces incomplete collections', async ({ page }, info) => {
+  await openKit(page, info);
+  await dropFiles(page, [['vpcs.json', '{']]);
+  await expect(page.locator('#folderImportStatus')).toContainText('Invalid JSON');
+  await page.locator('#folderImportCancel').click();
+  const folder = await exportFolder(info, 'bash-output');
+  const files = await Promise.all(['vpcs.json','subnets.json'].map(async name =>
+    [name, await fs.readFile(path.join(folder, name), 'utf8')]));
+  files.push(['_export-log.json', JSON.stringify([
+    { file: 'vpcs.json', count: 1, status: 'OK' },
+    { file: 'subnets.json', count: 1, status: 'OK' },
+    { file: 'route-tables.json', status: 'ERROR' }
+  ])]);
+  await dropFiles(page, files);
+  await checkMap(page);
+  await expect(page.locator('#collectionWarning')).toContainText('Incomplete export');
+});
+
+test('offline folder drop reads every directory batch', async ({ page }, info) => {
+  await openKit(page, info);
+  await page.locator('#landingDash').evaluate((landing, { vpc, subnets }) => {
+    const file = (name, json) => ({
+      name, isFile: true, file: ok => ok(new File([JSON.stringify(json)], name))
+    });
+    const batches = [[file('vpcs.json', vpc)], [file('subnets.json', subnets)], []];
+    const folder = { isDirectory: true, createReader: () => ({
+      readEntries: ok => ok(batches.shift())
+    }) };
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: {
+      items: [{ webkitGetAsEntry: () => folder }]
+    } });
+    landing.dispatchEvent(event);
+  }, { vpc, subnets });
+  await checkMap(page);
+});
+

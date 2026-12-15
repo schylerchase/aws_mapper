@@ -10,7 +10,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 
 const root = path.join(__dirname, '..');
 const arg = process.argv[2];
@@ -55,7 +55,9 @@ if (fs.existsSync(lockPath)) {
 
 // 3. Run build to inject version into index.html + README.md
 console.log('\nRunning build...');
-execSync('node build.js', { cwd: root, stdio: 'inherit' });
+const buildArgs = ['build.js'];
+if (process.argv.includes('--production')) buildArgs.push('--production', '--stage-web');
+execFileSync(process.execPath, buildArgs, { cwd: root, stdio: 'inherit' });
 
 // 4. Verify all locations match
 console.log('\nVerifying version consistency...');

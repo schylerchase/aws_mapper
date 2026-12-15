@@ -1,4 +1,4 @@
-// Compliance View — scoring, grouping, tier classification, and muting
+// Compliance View / scoring, grouping, tier classification, and muting
 // DOM rendering functions (_renderCompDash, _renderExecSummary, etc.)
 // remain inline until modernized in Phase 5.
 
@@ -175,7 +175,16 @@ export function saveMuted() {
 }
 
 /** Build a mute key from a finding. */
-export function muteKey(f) { return f.control + '::' + f.resource; }
+function resourceKey(f) {
+  return JSON.stringify([f._accountId || f.account || '', f._region || f.region || '',
+    f.resourceType || f.type || '', f.resource]);
+}
+
+export function muteKey(f) {
+  if (!(f._accountId || f.account || f._region || f.region || f.resourceType || f.type))
+    return f.control + '::' + f.resource;
+  return f.control + '::' + resourceKey(f);
+}
 
 /** Check if a finding is muted. */
 export function isMuted(f) { return _mutedFindings.has(muteKey(f)); }
@@ -210,7 +219,7 @@ export function classifyTier(f) {
 export function groupByResource(findings) {
   const map = Object.create(null);
   findings.forEach(f => {
-    const k = f.resource;
+    const k = resourceKey(f);
     if (!map[k]) map[k] = { resource: f.resource, resourceName: f.resourceName || f.resource, findings: [], worstSev: 'LOW', worstTier: 'low', _accountId: f._accountId };
     const tier = classifyTier(f);
     map[k].findings.push(Object.assign({}, f, { effort: getEffort(f), tier: tier }));
@@ -246,8 +255,10 @@ export function estimateTotalEffort(resourceGroups) {
     else mins += 480;
   }); });
   if (mins < 60) return '~' + mins + ' min';
-  if (mins < 480) return '~' + Math.round(mins / 60) + ' hrs';
-  return '~' + Math.round(mins / 480) + ' days';
+  const hours = mins < 480;
+  const value = Math.round(mins / (hours ? 60 : 480));
+  const unit = hours ? 'hr' : 'day';
+  return '~' + value + ' ' + unit + (value === 1 ? '' : 's');
 }
 
 // === Scoring ===
@@ -255,7 +266,7 @@ export function estimateTotalEffort(resourceGroups) {
 /** Calculate compliance score (0-100) with letter grade. */
 export function calcComplianceScore(findings) {
   const active = findings.filter(f => !isMuted(f));
-  if (!active.length) return { score: 100, grade: 'A', color: '#22c55e' };
+  if (!active.length) return { score: null, grade: null, color: '#64748b' };
   const w = { CRITICAL: 10, HIGH: 5, MEDIUM: 2, LOW: 0.5 };
   const penalty = active.reduce((s, f) => s + (w[f.severity] || 0), 0);
   const maxPenalty = active.length * 10;
@@ -269,14 +280,16 @@ export function calcComplianceScore(findings) {
 export function aggregateTopResources(findings, limit) {
   const map = Object.create(null);
   findings.forEach(f => {
-    const r = f.resourceName || f.resource;
-    if (!r || r === 'Multiple') return;
-    if (!map[r]) map[r] = { count: 0, worst: 'LOW', sevs: {} };
+    const r = resourceKey(f);
+    const name = f.resourceName || f.resource;
+    if (!name || name === 'Multiple') return;
+    const label = [name, f._accountId || f.account, f._region || f.region, f.resourceType || f.type].filter(Boolean).join(' · ');
+    if (!map[r]) map[r] = { label, count: 0, worst: 'LOW', sevs: {} };
     map[r].count++;
     map[r].sevs[f.severity] = (map[r].sevs[f.severity] || 0) + 1;
     if ((SEV_ORDER[f.severity] || 9) < (SEV_ORDER[map[r].worst] || 9)) map[r].worst = f.severity;
   });
-  return Object.entries(map).sort((a, b) => {
+  return Object.values(map).map(({ label, ...stats }) => [label, stats]).sort((a, b) => {
     const sd = (SEV_ORDER[a[1].worst] || 9) - (SEV_ORDER[b[1].worst] || 9);
     return sd !== 0 ? sd : b[1].count - a[1].count;
   }).slice(0, limit);
@@ -295,13 +308,14 @@ function _rptFilterByAccount(items, acctId) {
 }
 
 /**
- * Build a unified compliance view — single source of truth for all filter/count consumers.
+ * Build a unified compliance view / single source of truth for all filter/count consumers.
  * @param {Object} [opts] - Filter options
  * @returns {Object} View with base, filtered, tiers, sevCounts, score, etc.
  */
 export function buildComplianceView(opts) {
   opts = opts || {};
-  let src = (opts.findings || complianceFindings || []).slice();
+  const live = typeof window !== 'undefined' ? window._complianceFindings : null;
+  let src = (opts.findings ?? live ?? complianceFindings ?? []).slice();
   // Account filter (reports)
   if (opts.accountFilter) src = _rptFilterByAccount(src, opts.accountFilter);
   // Framework filter
@@ -321,6 +335,7 @@ export function buildComplianceView(opts) {
       (f.remediation || '').toLowerCase().indexOf(q) !== -1
     );
   }
+  const mutedCount = src.filter(isMuted).length;
   // Mute filter
   if (!opts.includeMuted) src = src.filter(f => !isMuted(f));
   // Stamp _tier and _effort on every finding ONCE
@@ -346,15 +361,15 @@ export function buildComplianceView(opts) {
     sevCounts, tierCounts, filteredTierCounts, filteredSevCounts,
     score: calcComplianceScore(base),
     effort: estimateTotalEffort(groupByResource(base)),
-    mutedCount: (complianceFindings || []).filter(f => isMuted(f)).length
+    mutedCount
   };
 }
 
 // Bridge: expose to window for legacy callers in app-core.js
 // TODO: replace with proper imports when app-core.js is modularized
 if (typeof window !== 'undefined') {
-  // === Window bridge — legacy callers require these globals ===
-  // _EFFORT_MAP and _complianceRefs removed — already on window via AppModules spread in main.js
+  // === Window bridge / legacy callers require these globals ===
+  // _EFFORT_MAP and _complianceRefs removed / already on window via AppModules spread in main.js
   Object.defineProperty(window, '_compDashState', {
     get() { return _compDashState; },
     set(v) { _compDashState = v; },

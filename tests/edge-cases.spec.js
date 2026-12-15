@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { loadDemo, clickSubnet, openDashTab, captureErrors } = require('./helpers');
 
 test.describe('State Collisions & Edge Cases', () => {

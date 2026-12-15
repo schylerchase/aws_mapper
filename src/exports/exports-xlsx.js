@@ -129,7 +129,7 @@ function _xlsxAutoWidth(ws,data,minWidths){
   ws['!cols']=colWidths.map(function(w){return {wch:Math.min(w,60)}});
 }
 
-function _xlsxAddSheet(wb,name,headers,rows,opts){
+export function _xlsxAddSheet(wb,name,headers,rows,opts){
   opts=opts||{};
   var data=[headers].concat(rows);
   var ws=XLSX.utils.aoa_to_sheet(data);
@@ -139,7 +139,7 @@ function _xlsxAddSheet(wb,name,headers,rows,opts){
     var addr=XLSX.utils.encode_cell({r:0,c:i});
     if(ws[addr]) ws[addr].s=hdrStyle;
   });
-  // Style severity column — colored text + tinted fill (cache by value)
+  // Style severity column / colored text + tinted fill (cache by value)
   if(typeof opts.sevCol==='number'){
     var _sevCache={};
     for(let r=1;r<data.length;r++){
@@ -210,11 +210,11 @@ function _xlsxAddSheet(wb,name,headers,rows,opts){
   }
   // Row height for header
   ws['!rows']=[{hpx:28}];
-  // Autofilter — enables sort/filter dropdowns
+  // Autofilter / enables sort/filter dropdowns
   var lastCol=XLSX.utils.encode_col(headers.length-1);
   var lastRow=data.length;
   ws['!autofilter']={ref:'A1:'+lastCol+lastRow};
-  // Freeze panes — freeze header row
+  // Freeze panes / freeze header row
   ws['!views']=[{state:'frozen',ySplit:1}];
   XLSX.utils.book_append_sheet(wb,ws,name);
 }
@@ -247,9 +247,8 @@ function _xlsxSummaryRow(ws,row,label,value,cols){
   }
 }
 
-function _rptBuildXlsxSummary(wb, preFilteredFindings){
+function _rptBuildXlsxSummary(wb, preFilteredFindings, acctFilter=_rptGetAccountFilter()){
   var c=_rlCtx;
-  var acctFilter=_rptGetAccountFilter();
   function _sf(arr){return _rptFilterByAccount(arr||[],acctFilter)}
   var cols=4;
   var ws={};
@@ -257,7 +256,7 @@ function _rptBuildXlsxSummary(wb, preFilteredFindings){
   var hasLogo=!!_rptState.logo;
   // When logo present, offset title/subtitle to col 1 so logo gets col 0
   var tCol=hasLogo?1:0;
-  // Title row — merged across columns (skip col 0 when logo present)
+  // Title row / merged across columns (skip col 0 when logo present)
   var titleAddr=XLSX.utils.encode_cell({r:r,c:tCol});
   ws[titleAddr]={v:_rptState.title||'AWS Infrastructure Assessment',t:'s',
     s:{font:{bold:true,sz:18,color:{rgb:_XLSX_COLORS.titleFg},name:'Calibri'},
@@ -321,6 +320,11 @@ function _rptBuildXlsxSummary(wb, preFilteredFindings){
     }
     r++;
   }
+  if(!c && typeof _importedReportData !== 'undefined' && _importedReportData){
+    _xlsxSummarySection(ws,r++,'IMPORTED REPORT',cols);
+    _xlsxSummaryRow(ws,r++,'Inventory Resources',_sf(_inventoryData).length,cols);
+    _xlsxSummaryRow(ws,r++,'IAM Entities',_sf(_iamReviewData).length,cols);
+  }
   // Compliance Findings section (use pre-filtered if provided, otherwise account-filter)
   var _sumFindings=preFilteredFindings||_rptFilterByAccount(_complianceFindings||[],_rptGetAccountFilter());
   if(_sumFindings.length){
@@ -339,7 +343,7 @@ function _rptBuildXlsxSummary(wb, preFilteredFindings){
     });
     // Framework breakdown
     r++;
-    var fws=[].concat(Object.keys(_FW_LABELS));
+    var fws=[...new Set(_sumFindings.map(f=>f.framework).filter(Boolean))];
     var fwHdr=XLSX.utils.encode_cell({r:r,c:0});
     ws[fwHdr]={v:'Framework',t:'s',s:xlsxHeaderStyle()};
     ws[XLSX.utils.encode_cell({r:r,c:1})]={v:'Findings',t:'s',s:xlsxHeaderStyle()};
@@ -361,13 +365,13 @@ function _rptBuildXlsxSummary(wb, preFilteredFindings){
     r++;
   }
   // BUDR section (account-filtered to match detail sheets)
-  var _sumBudr=_rptFilterByAccount(_budrAssessments||[],_rptGetAccountFilter());
+  var _sumBudr=_rptFilterByAccount(_budrAssessments||[],acctFilter);
   if(_sumBudr.length){
     _xlsxSummarySection(ws,r,'BACKUP & DISASTER RECOVERY',cols);r++;
     _xlsxSummaryRow(ws,r,'Total Assessments',_sumBudr.length,cols);r++;
-    var tc={protected:0,partial:0,at_risk:0};
+    var tc={protected:0,partial:0,at_risk:0,unknown:0};
     _sumBudr.forEach(function(a){if(a.profile&&tc[a.profile.tier]!==undefined)tc[a.profile.tier]++});
-    [['Protected',tc.protected||0,'protected'],['Partial',tc.partial||0,'partial'],['At Risk',tc.at_risk||0,'at_risk']].forEach(function(t){
+    [['Protected',tc.protected||0,'protected'],['Partial',tc.partial||0,'partial'],['At Risk',tc.at_risk||0,'at_risk'],...(tc.unknown?[['Unknown',tc.unknown,'unknown']]:[])].forEach(function(t){
       ws[XLSX.utils.encode_cell({r:r,c:0})]={v:t[0],t:'s',s:_xlsxTierStyle(t[2])};
       ws[XLSX.utils.encode_cell({r:r,c:1})]={v:t[1],t:'n',s:{font:{bold:true,sz:11,name:'Calibri'},alignment:{horizontal:'center'},border:xlsxBorder()}};
       for(let cc=2;cc<cols;cc++) ws[XLSX.utils.encode_cell({r:r,c:cc})]={v:'',t:'s',s:{border:xlsxBorder()}};
@@ -382,10 +386,17 @@ function _rptBuildXlsxSummary(wb, preFilteredFindings){
   XLSX.utils.book_append_sheet(wb,ws,'Summary');
 }
 
-function _rptBuildXlsxCompliance(wb, preFiltered){
+function _rptBuildXlsxPosture(wb){
+  const posture = _RPT_MODULES.find(section => section.id === 'security-posture');
+  const doc = new DOMParser().parseFromString(posture.render(_rlCtx, {}), 'text/html');
+  const rows = Array.from(doc.querySelectorAll('tbody tr'), row =>
+    Array.from(row.cells, cell => cell.textContent));
+  _xlsxAddSheet(wb, 'Security Posture', ['Service','Status','Details'], rows);
+}
+
+function _rptBuildXlsxCompliance(wb, preFiltered, includeRemediation=true){
   var f=preFiltered||_rptFilterByAccount(_complianceFindings||[], _rptGetAccountFilter());
-  if(!f||!f.length) return;
-  var headers=['Account','Region','Priority','Effort','Severity','Framework','Control','CKV','Resource','Finding','Remediation'];
+  var headers=['Account','Region','Priority','Effort','Severity','Framework','Control','CKV','Resource','Finding',...(includeRemediation?['Remediation']:[]),'Resource ID','Account ID'];
   var sorted=f.slice().sort(function(a,b){
     var ta=_classifyTier(a),tb=_classifyTier(b);
     if(ta!==tb) return(_PRIORITY_ORDER[ta]||9)-(_PRIORITY_ORDER[tb]||9);
@@ -395,10 +406,10 @@ function _rptBuildXlsxCompliance(wb, preFiltered){
     var tier=_classifyTier(x);
     var effort=_EFFORT_LABELS[_getEffort(x)]||'Med';
     return [_rptAccountLabel(x._accountId)||'',x._region||'',_TIER_META[tier].name,effort,x.severity,_FW_LABELS[x.framework]||x.framework||'',x.control,
-      x.ckv||'',x.resourceName||x.resource,x.message,x.remediation];
+      x.ckv||'',x.resourceName||x.resource,x.message,...(includeRemediation?[x.remediation]:[]),x.resource||'',x._accountId||''];
   });
   _xlsxAddSheet(wb,'Compliance',headers,rows,{sevCol:4,tierCol:2,effortCol:3,
-    minWidths:[16,14,14,14,12,20,14,14,28,40,40]});
+    minWidths:[16,14,14,14,12,20,14,14,28,40,...(includeRemediation?[40]:[]),28,18]});
 }
 
 function _rptBuildXlsxBUDR(wb){
@@ -407,13 +418,13 @@ function _rptBuildXlsxBUDR(wb){
   var headers=['Account','Region','VPC','Resource Type','Resource ID','Name','DR Tier','RTO','RPO','Backup Signals'];
   var tierOrder={at_risk:0,partial:1,protected:2};
   var sorted=filteredBudr.slice().sort(function(a,b){
-    return (tierOrder[a.profile?a.profile.tier:'']||9)-(tierOrder[b.profile?b.profile.tier:'']||9);
+    return (tierOrder[a.profile?.tier] ?? 9)-(tierOrder[b.profile?.tier] ?? 9);
   });
   var rows=sorted.map(function(a){
     var tier=a.profile?a.profile.tier:'unknown';
     var rto=a.profile?a.profile.rto:'N/A';
     var rpo=a.profile?a.profile.rpo:'N/A';
-    var sigs=a.signals?Object.keys(a.signals).map(function(k){return k+': '+a.signals[k]}).join(', '):'';
+    var sigs=a.signals?Object.keys(a.signals).map(function(k){return k+': '+(a.signals[k] ?? 'Unknown')}).join(', '):'';
     return [_rptAccountLabel(a._accountId||a.account)||'',a.region||'',a.vpcId||'',a.type,a.id,a.name||'',tier,rto,rpo,sigs];
   });
   var budrLinks=[];
@@ -428,7 +439,15 @@ function _rptBuildXlsxBUDR(wb){
 
 function _rptBuildXlsxInventory(wb){
   var c=_rlCtx;
-  if(!c) return;
+  if(!c){
+    const imported = _rptFilterByAccount(_inventoryData || [], _rptGetAccountFilter());
+    if(!imported.length) return;
+    const headers = ['Account','Region','VPC','Type','ID','Name','Configuration','State / AZ','Details'];
+    const rows = imported.map(r => [r.account || r._accountId || '', r.region || r._region || '',
+      r.vpcId || '', r.type, r.id, r.name || '', r.config ?? '', r.state ?? '', r.details ?? '']);
+    _xlsxAddSheet(wb, 'Inventory', headers, rows);
+    return;
+  }
   var acctFilter=_rptGetAccountFilter();
   var headers=['Account','Region','VPC','Type','ID','Name','Configuration','State / AZ','Details'];
   var rows=[];
@@ -446,7 +465,7 @@ function _rptBuildXlsxInventory(wb){
     rows.push([_a(v),_r(v),v.VpcId,'VPC',v.VpcId,_rptTagName(v),v.CidrBlock,v.State||'available','']);
   });
   _af(c.subnets).forEach(function(s){
-    var pub=c.pubSubs&&c.pubSubs.has(s.SubnetId)?'Public':'Private';
+    var pub=getSubnetVisibility(c,s);
     rows.push([_a(s),_r(s),s.VpcId||'','Subnet',s.SubnetId,_rptTagName(s),s.CidrBlock,s.AvailabilityZone,pub]);
   });
   _af(c.instances).forEach(function(i){
@@ -459,7 +478,7 @@ function _rptBuildXlsxInventory(wb){
     rows.push([_a(d),_r(d),vpc,'RDS',d.DBInstanceIdentifier,d.DBInstanceIdentifier,d.Engine+' / '+d.DBInstanceClass,d.MultiAZ?'Multi-AZ':'Single-AZ',d.StorageType||'']);
   });
   _af(c.albs).forEach(function(a){
-    rows.push([_a(a),_r(a),a.VpcId||'','ALB',a.LoadBalancerName||'',a.LoadBalancerName,a.Type||'application',a.Scheme||'',(a.AvailabilityZones||[]).length+' AZs']);
+    rows.push([_a(a),_r(a),a.VpcId||'',getLoadBalancerLabel(a.Type),a.LoadBalancerName||'',a.LoadBalancerName,a.Type||'Unknown',a.Scheme||'',(a.AvailabilityZones||[]).length+' AZs']);
   });
   _af(c.ecsServices).forEach(function(s){
     var nc=s.networkConfiguration&&s.networkConfiguration.awsvpcConfiguration;
@@ -550,11 +569,11 @@ function _rptBuildXlsxInventory(wb){
   _xlsxAddSheet(wb,'Inventory',headers,rows,{minWidths:[16,14,16,16,24,22,22,18,14],links:links});
 }
 
-function _rptBuildXlsxActionPlan(wb, preFiltered){
-  var all=preFiltered||_rptFilterByAccount((_complianceFindings||[]).concat(_budrFindings||[]), _rptGetAccountFilter());
+function _rptBuildXlsxActionPlan(wb, preFiltered, includeRemediation=true){
+  var all=preFiltered||_rptFilterByAccount(_rptConfirmedFindings(), _rptGetAccountFilter());
   if(!all.length) return;
   var headers=['Account','Region','Priority','Severity','Effort','Framework','Control','Resource','Finding',
-    'Remediation','Owner','Target Date','Status'];
+    ...(includeRemediation?['Remediation']:[]),'Owner','Target Date','Status'];
   var tiers=_getTierGroups(all);
   var rows=[];
   _PRIORITY_KEYS.forEach(function(t){
@@ -566,12 +585,12 @@ function _rptBuildXlsxActionPlan(wb, preFiltered){
         var effort=_EFFORT_MAP[f.control]||'med';
         rows.push([_rptAccountLabel(f._accountId)||'',f._region||'',tierName,f.severity,_EFFORT_LABELS[effort]||effort,
           _FW_LABELS[f.framework]||f.framework||'',f.control,
-          f.resourceName||f.resource,f.message,f.remediation,'','','Open']);
+          f.resourceName||f.resource,f.message,...(includeRemediation?[f.remediation]:[]),'','','Open']);
       });
     });
   });
   _xlsxAddSheet(wb,'Action Plan',headers,rows,{sevCol:3,tierCol:2,effortCol:4,
-    minWidths:[16,14,14,12,14,20,14,28,40,40,14,14,12]});
+    minWidths:[16,14,14,12,14,20,14,28,40,...(includeRemediation?[40]:[]),14,14,12]});
 }
 
 // Inject company logo into XLSX zip (Summary sheet, top-right corner)
@@ -599,7 +618,7 @@ async function _xlsxInjectLogo(zip){
     var w=914400,h=457200;
     var aspect=logo.width/logo.height;
     if(aspect>2){h=w/aspect;}else if(aspect<2){w=h*aspect;}
-    // Drawing XML — oneCellAnchor at A1 (col 0, row 0) with padding
+    // Drawing XML / oneCellAnchor at A1 (col 0, row 0) with padding
     var drawXml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
       '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'+
       '<xdr:oneCellAnchor>'+
@@ -612,13 +631,13 @@ async function _xlsxInjectLogo(zip){
       '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>'+
       '</xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>';
     zip.file('xl/drawings/drawing1.xml',drawXml);
-    // Drawing rels — link image
+    // Drawing rels / link image
     zip.file('xl/drawings/_rels/drawing1.xml.rels',
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.'+ext+'"/>'+
       '</Relationships>');
-    // Sheet1 rels — link drawing
+    // Sheet1 rels / link drawing
     var wsRelsPath='xl/worksheets/_rels/sheet1.xml.rels';
     var wsRels;
     try{wsRels=await zip.file(wsRelsPath).async('string');}catch(e){wsRels=null;}
@@ -646,7 +665,7 @@ async function _xlsxPostProcess(wbBuf,sheetNames){
     var f=zip.file(path);
     if(!f) continue;
     var xml=await f.async('string');
-    // Skip Summary sheet (index 0) — it's a dashboard, not a data table
+    // Skip Summary sheet (index 0) / it's a dashboard, not a data table
     if(i===0) continue;
     // Inject pane into sheetView to freeze row 1
     var paneXml='<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>';
@@ -671,11 +690,11 @@ export async function exportComplianceXlsx(opts){
     var XLSX=await loadSheetJS();
     var wb=XLSX.utils.book_new();
     // Filter findings by selected frameworks/severities/muted
-    var view=_buildComplianceView({frameworks:opts.frameworks,severities:opts.severities,includeMuted:opts.includeMuted});
+    var view=_buildComplianceView({findings:opts.findings,frameworks:opts.frameworks,severities:opts.severities,includeMuted:opts.includeMuted});
     var filtered=view.filtered;
-    _rptBuildXlsxSummary(wb, filtered);
-    _rptBuildXlsxCompliance(wb, filtered);
-    _rptBuildXlsxActionPlan(wb, filtered);
+    _rptBuildXlsxSummary(wb, filtered, opts.accountFilter);
+    _rptBuildXlsxCompliance(wb, filtered, opts.includeRemediation);
+    _rptBuildXlsxActionPlan(wb, filtered, opts.includeRemediation);
     if(wb.SheetNames.length<1){_showToast('No data to export','error');return}
     var date=new Date().toISOString().slice(0,10);
     var fname='compliance-report-'+date+'.xlsx';
@@ -685,9 +704,8 @@ export async function exportComplianceXlsx(opts){
     await new Promise(function(r){setTimeout(r,0)});
     var blob=await _xlsxPostProcess(wbBuf,sheetNames);
     wbBuf=null;
-    downloadBlob(blob,fname);
+    await downloadBlob(blob,fname,'Compliance report exported');
     blob=null;
-    _showToast('Compliance report exported');
   }catch(e){
     console.error('Compliance XLSX export failed:',e);
     _showToast('Export failed: '+e.message,'error');
@@ -705,6 +723,7 @@ export async function exportFullXlsx(){
     _rptBuildXlsxAppSummary(wb);
     _rptBuildXlsxIAMReview(wb);
     _rptBuildXlsxCompliance(wb);
+    _addRuleResultSheet(wb,'all');
     _rptBuildXlsxFirewall(wb);
     _rptBuildXlsxBUDR(wb);
     _rptBuildXlsxActionPlan(wb);
@@ -718,9 +737,8 @@ export async function exportFullXlsx(){
     await new Promise(function(r){setTimeout(r,0)});
     var blob=await _xlsxPostProcess(wbBuf,sheetNames);
     wbBuf=null;
-    downloadBlob(blob,fname);
+    await downloadBlob(blob,fname,'Full assessment exported');
     blob=null;
-    _showToast('Full assessment exported');
   }catch(e){
     console.error('Full XLSX export failed:',e);
     _showToast('Export failed: '+e.message,'error');
@@ -773,10 +791,11 @@ function _rptBuildXlsxIAMReview(wb){
     return b.findings.length-a.findings.length;
   }).map(function(r){
     return [r.name,r.type,r.isAdmin?'YES':'No',
-      r.hasMFA?'Yes':'No',r.hasConsole?'Yes':'No',
+      r.type==='Role'?'N/A':(r.hasMFA==null?'Unknown':r.hasMFA?'Yes':'No'),
+      r.type==='Role'?'N/A':(r.hasConsole==null?'Unknown':r.hasConsole?'Yes':'No'),
       r.policies,r.findings.length,
-      r.crossAccounts.length?r.crossAccounts.join(', '):'—',
-      r.created?r.created.toISOString().split('T')[0]:'—',
+      r.crossAccounts.length?r.crossAccounts.join(', '):'Unknown',
+      r.created?r.created.toISOString().split('T')[0]:'Unknown',
       r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Never'];
   });
   _xlsxAddSheet(wb,'IAM Review',headers,rows,{minWidths:[24,10,10,8,10,10,10,28,14,14]});
@@ -798,7 +817,7 @@ function _rptBuildXlsxClassification(wb){
   if(!_classificationData||!_classificationData.length) return;
   var headers=['Resource ID','Name','Type','Tier','RPO','RTO','VPC','Auto-Classified'];
   var tierPri={critical:1,high:2,medium:3,low:4};
-  var rows=_classificationData.slice().sort(function(a,b){
+  var rows=_rptFilterByAccount(_classificationData,_rptGetAccountFilter()).slice().sort(function(a,b){
     return (tierPri[a.tier]||99)-(tierPri[b.tier]||99);
   }).map(function(r){
     var meta=_TIER_RPO_RTO[r.tier]||_TIER_RPO_RTO.low;
@@ -854,7 +873,7 @@ function _rptBuildXlsxFirewall(wb){
     var naclRows=nacls.map(function(n){
       var subs=(n.Associations||[]).map(function(a){return a.SubnetId}).filter(Boolean).join(', ');
       return [_rptAccountLabel(n._accountId)||'',n._region||'',n.NetworkAclId,_rptTagName(n),
-        n.VpcId||'',(n.Entries||[]).length,n.IsDefault?'Yes':'No',subs||'—'];
+        n.VpcId||'',(n.Entries||[]).length,n.IsDefault?'Yes':'No',subs||'Unknown'];
     });
     _xlsxAddSheet(wb,'NACLs',naclHeaders,naclRows,{minWidths:[16,14,22,22,22,10,10,30]});
   }
@@ -871,6 +890,11 @@ function _rptBuildXlsxFirewall(wb){
   }
 }
 
+function _addRuleResultSheet(wb,account){
+  const results=_getRuleResults(account);
+  if(results.length)_xlsxAddSheet(wb,'Rule Results',ruleResultHeaders,results.map(ruleResultCells));
+}
+
 export async function generateXlsx(){
   var btn=document.getElementById('rptExportXLSX');
   if(btn){btn.textContent='Loading...';btn.disabled=true;}
@@ -880,8 +904,12 @@ export async function generateXlsx(){
     if(!enabled.length){_showToast('No sections enabled');return;}
     var wb=XLSX.utils.book_new();
     _rptBuildXlsxSummary(wb);
+    if(enabled.includes('security-posture')) _rptBuildXlsxPosture(wb);
     if(enabled.indexOf('classification')>=0) _rptBuildXlsxClassification(wb);
-    if(enabled.indexOf('compliance')>=0) _rptBuildXlsxCompliance(wb);
+    if(enabled.includes('compliance')){
+      _rptBuildXlsxCompliance(wb);
+      _addRuleResultSheet(wb,_rptGetAccountFilter());
+    }
     if(enabled.indexOf('budr')>=0) _rptBuildXlsxBUDR(wb);
     if(enabled.indexOf('iam-review')>=0) _rptBuildXlsxIAMReview(wb);
     if(enabled.indexOf('firewall')>=0) _rptBuildXlsxFirewall(wb);
@@ -899,9 +927,8 @@ export async function generateXlsx(){
     await new Promise(function(r){setTimeout(r,0)}); // yield for GC
     var blob=await _xlsxPostProcess(wbBuf,sheetNames);
     wbBuf=null; // release raw buffer
-    downloadBlob(blob,fname);
+    await downloadBlob(blob,fname,'XLSX report exported');
     blob=null;
-    _showToast('XLSX report exported');
   }catch(e){
     console.error('XLSX export failed:',e);
     _showToast('XLSX export failed: '+e.message);

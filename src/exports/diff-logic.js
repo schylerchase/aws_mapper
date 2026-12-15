@@ -1,5 +1,7 @@
+import {getDiffPairs} from './diff-identity.js';
+
 /**
- * Pure diff logic — resource normalization, field diffing, change classification.
+ * Pure diff logic / resource normalization, field diffing, change classification.
  * No DOM dependencies. Consumed by app-core.js via window._core at call time.
  */
 
@@ -18,7 +20,7 @@ const DIFF_VOLATILE = new Set([
   'StatusMessage','TransitionReason','LastModifiedTime',
   'InstanceCreateTime','LatestRestorableTime','ReadyDateTime',
   'ClusterCreateTime',
-  '_accountId','_accountLabel','_sourceFile','_vpcId'
+  '_accountId','_accountLabel','_region','_sourceFile','_vpcId'
 ]);
 
 const DIFF_STRUCTURAL = new Set([
@@ -126,44 +128,22 @@ function computeDiff(baseline, current) {
   Object.entries(DIFF_KEYS).forEach(([type, pk]) => {
     const bArr = baseline[type] || [];
     const cArr = current[type] || [];
-    const bMap = new Map();
-    const cMap = new Map();
-    bArr.forEach(r => { const key = r[pk]; if (key) bMap.set(key, r); });
-    cArr.forEach(r => { const key = r[pk]; if (key) cMap.set(key, r); });
-    cMap.forEach((res, key) => {
-      if (!bMap.has(key)) {
-        results.added.push({ type, key, name: _diffResName(res, key), resource: res });
-        results.total.added++;
-      }
-    });
-    bMap.forEach((res, key) => {
-      if (!cMap.has(key)) {
-        results.removed.push({ type, key, name: _diffResName(res, key), resource: res });
-        results.total.removed++;
-      }
-    });
-    bMap.forEach((bRes, key) => {
-      if (!cMap.has(key)) return;
-      const cRes = cMap.get(key);
-      const normB = type === 'sgs' ? normalizeSG(bRes) : normalizeResource(bRes);
-      const normC = type === 'sgs' ? normalizeSG(cRes) : normalizeResource(cRes);
-      const sB = JSON.stringify(normB);
-      const sC = JSON.stringify(normC);
-      if (sB === sC) {
-        results.unchanged.push({ type, key, name: _diffResName(cRes, key), resource: cRes });
-        results.total.unchanged++;
+    for (const {key,before,after,sharedKey,scopeLabel} of getDiffPairs(bArr,cArr,pk)) {
+      const resource=after||before;
+      const item={type,key,name:_diffResName(resource,key),resource};
+      if(sharedKey) Object.assign(item,{sharedKey,scopeLabel});
+      let category;
+      if (!before || !after) {
+        category=before?'removed':'added';
       } else {
-        const fields = _fieldDiff(normB, normC, '');
-        if (fields.length === 0) {
-          results.unchanged.push({ type, key, name: _diffResName(cRes, key), resource: cRes });
-          results.total.unchanged++;
-        } else {
-          const hasStructural = fields.some(f => f.kind === 'structural');
-          results.modified.push({ type, key, name: _diffResName(cRes, key), fields, hasStructural, resource: cRes, baseline: bRes });
-          results.total.modified++;
-        }
+        const normalize=type==='sgs'?normalizeSG:normalizeResource;
+        const fields=_fieldDiff(normalize(before),normalize(after),'');
+        category=fields.length?'modified':'unchanged';
+        if (fields.length) Object.assign(item,{baseline:before,fields,hasStructural:fields.some(f=>f.kind==='structural')});
       }
-    });
+      results[category].push(item);
+      results.total[category]++;
+    }
   });
   return results;
 }

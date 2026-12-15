@@ -121,7 +121,9 @@ function inlineFunction(name) {
   const next = /\r?\nfunction\s/.exec(inlineSource.slice(start+1));
   return inlineSource.slice(start,start+1+next.index);
 }
-const sandbox = {console,safeParse:utils.safeParse,ext:utils.ext,
+const {indexZoneRecordSets} = await import('../../src/modules/map-counts.js');
+const {distributionsByLoadBalancer}=await import('../../src/modules/cloudfront-origins.js');
+const sandbox = {console,indexZoneRecordSets,distributionsByLoadBalancer,getEcsSubnetIds:utils.getEcsSubnetIds,safeParse:utils.safeParse,ext:utils.ext,
   detectAccountId:r => r.OwnerId || '111111111111',detectRegion:r => r.AvailabilityZone?.replace(/[a-z]$/,'') || 'us-east-1',
   window:{AppModules:{FlowTracing:tracing}}};
 vm.createContext(sandbox);

@@ -21,7 +21,7 @@ test('a stopped configured CloudTrail fails while preserving configuration evide
 test('configuration-only CloudTrail data cannot claim verified logging', () => {
   for (const IsLogging of [undefined, null]) {
     const result = row([{ ...configured, IsLogging }]);
-    assert.match(result, />PARTIAL</);
+    assert.match(result, />UNKNOWN</);
     assert.doesNotMatch(result, /PASS/);
     assert.match(result, /1 logging status unknown/);
   }

@@ -1,17 +1,40 @@
+import {distributionsByLoadBalancer} from './modules/cloudfront-origins.js';
+import {folderInventorySources,reconcileCollectorDirectory} from './modules/collector-evidence.js';
 // Main entry point for AWS Network Mapper
 // Imports all modules and initializes the application
 // This file is bundled by esbuild into dist/app.bundle.js
 
 import { injectSpeedInsights } from '@vercel/speed-insights';
 
+import {observeDetailLayout} from './modules/detail-layout.js';
+import {getSubnetIPv4Capacity,subnetCapacityView} from './modules/subnet-capacity.js';
+import {buildExecutiveVpcStats} from './modules/executive-counts.js';
+import {drawMapSummaryLinks} from './modules/map-summary-links.js';
+import {getMapTopology,hasOverlappingNetworkIds} from './modules/map-topology.js';
+import * as MapGatewayRoutes from './modules/map-gateway-routes.js';
+import * as MapLabels from './modules/map-labels.js';
+import {executiveLayout,drawExecutiveHeading} from './modules/executive-layout.js';
+import {positionVpcGateways, subnetRouteY} from './modules/gateway-layout.js';
+import {getMapResourceRows, getSubnetVisibility, mapCollectionState, mapCountCollection, getMapCollectionGaps, uniqueMapInventory, getPrivateZonesByVpc, indexZoneRecordSets, getZoneRecordLabel} from './modules/map-counts.js';
+import {buildGatewayIndex, getMappedEndpoint, getGatewayLabel, renderGatewayRecord} from './modules/gateway-record.js';
+import {renderSubnetPaths} from './modules/subnet-flow-paths.js';
+import {loadBalancerRecord} from './modules/load-balancer-record.js';
+import {renderDatabaseRecord} from './modules/database-record.js';
+import {renderVpcRecord} from './modules/vpc-record.js';
+import {renderPrincipalRecord} from './modules/iam-principal-record.js';
+
+import {registerMapCard,mapCardPlacement,selectMapCard,cardDependencyContext,extraMapFacts,mapFindingMatchesCard,findRelatedCard} from './modules/map-card-selection.js';
+
 // Core utilities
 import { SEV_ORDER, FW_LABELS, EOL_RUNTIMES, EFFORT_LABELS, EFFORT_TIME, PRIORITY_META, TIER_META, PRIORITY_ORDER, PRIORITY_KEYS, MUTE_KEY, NOTES_KEY, SNAP_KEY, SAVE_KEY, MAX_SNAPSHOTS, SAVE_INTERVAL, NOTE_CATEGORIES } from './modules/constants.js';
-import { safeParse, ext, esc, gn, sid, clsGw, isShared, gcv, gch, gv, resourceOverrideKey } from './modules/utils.js';
+import { safeParse, ext, esc, gn, sid, clsGw, isShared, gcv, gch, gv, getEcsSubnetIds, getLoadBalancerLabel, resourceOverrideKey } from './modules/utils.js';
 import { showToast, closeAllDashboards, toggleClass, setVisible, getEl, qs, qsa } from './modules/dom-helpers.js';
 import { _prefs, loadPrefs, savePrefs } from './modules/prefs.js';
 
+import { collectRuleResults, validRuleResults, ruleResultHeaders, ruleResultCells, groupRuleResults, ruleResultTable, showRuleResults } from './modules/rule-results.js';
+
 // Feature engines
-import { generateDemo } from './modules/demo-data.js';
+import { generateDemo, generateDemoContexts } from './modules/demo-data.js';
 import { ipToInt, intToIp, parseCIDR, cidrToString, splitCIDR, cidrContains, cidrOverlap, ipInCIDR } from './modules/cidr-engine.js';
 import { runComplianceChecks, invalidateComplianceCache } from './modules/compliance-engine.js';
 
@@ -36,11 +59,11 @@ import {
   _budrFindings, _budrAssessments, _budrOverrides
 } from './modules/budr-engine.js';
 
-// Dependency graph (pure logic — DOM display functions remain inline)
+// Dependency graph (pure logic / DOM display functions remain inline)
 import {
   buildDependencyGraph, getBlastRadius, getResType, getResName,
   clearBlastRadius, resetDepGraph, isBlastActive,
-  depGraph, blastActive
+  depGraph, blastActive, showDependencies
 } from './modules/dep-graph.js';
 
 // IAM engine (policy analysis and compliance checks)
@@ -50,44 +73,46 @@ import {
   _iamData, _showIAM, setIamData, setShowIAM, getIamData, getShowIAM
 } from './modules/iam-engine.js';
 
-// Timeline & Annotations (state + pure logic — DOM rendering remains inline)
+// Timeline & Annotations (state + pure logic / DOM rendering remains inline)
 import * as Timeline from './modules/timeline.js';
 
 // Phase 3: Feature Engines
-// Design mode (validation, apply functions, CLI generation — DOM forms remain inline)
+// Design mode (validation, apply functions, CLI generation / DOM forms remain inline)
 import * as DesignMode from './modules/design-mode.js';
 
-// Flow tracing (trace engine, network position — DOM/SVG rendering remains inline)
+// Flow tracing (trace engine, network position / DOM/SVG rendering remains inline)
 import * as FlowTracing from './modules/flow-tracing.js';
 
-// Flow analysis (traffic flow discovery — dashboard rendering remains inline)
+// Flow analysis (traffic flow discovery / dashboard rendering remains inline)
 import * as FlowAnalysis from './modules/flow-analysis.js';
 
-// Firewall editor (rule CRUD, validation, CLI — DOM editor remains inline)
+// Firewall editor (rule CRUD, validation, CLI / DOM editor remains inline)
 import * as FirewallEditor from './modules/firewall-editor.js';
 
-// Multi-account (context building, merging — DOM panels remain inline)
+// Multi-account (context building, merging / DOM panels remain inline)
 import * as MultiAccount from './modules/multi-account.js';
 
 // Phase 4: Dashboards & Reports
-// Compliance view (scoring, grouping, muting — DOM rendering remains inline)
+// Compliance view (scoring, grouping, muting / DOM rendering remains inline)
 import * as ComplianceView from './modules/compliance-view.js';
 
-// Unified dashboard (state + filter — DOM orchestration remains inline)
+// Unified dashboard (state + filter / DOM orchestration remains inline)
 import * as UnifiedDashboard from './modules/unified-dashboard.js';
 
-// Governance & Inventory (classification, inventory, IAM permissions — DOM rendering remains inline)
+// Governance & Inventory (classification, inventory, IAM permissions / DOM rendering remains inline)
 import * as Governance from './modules/governance.js';
 
 // Phase 5: Core
-// Export utilities (VSDX layout, XML builders, downloadBlob — DOM export handlers remain inline)
+// Export utilities (VSDX layout, XML builders, downloadBlob / DOM export handlers remain inline)
 import * as ExportUtils from './modules/export-utils.js';
 
-// IAC generator (Terraform, CloudFormation, Checkov — DOM modal remains inline)
+// IAC generator (Terraform, CloudFormation, Checkov / DOM modal remains inline)
 import * as IacGenerator from './modules/iac-generator.js';
 
-// Report HTML generators (section renderers, CSS, interactive JS — extracted from app-core.js)
+// Report HTML generators (section renderers, CSS, interactive JS / extracted from app-core.js)
 import * as ReportHtml from './modules/report-html.js';
+import { installCollectionKit } from './modules/collection-kit.js';
+import { installScanGuide } from './modules/scan-guide.js';
 
 // NOTE: Diff and report code lives in app-core.js (DOM-coupled).
 // Pure diff logic extracted to src/exports/diff-logic.js (bundled into core.bundle.js).
@@ -115,9 +140,18 @@ function enableSpeedInsights() {
 }
 
 enableSpeedInsights();
+observeDetailLayout(document.getElementById('detailPanel'));
 
 // Export to global scope for backward compatibility with inline code
 window.AppModules = {
+  registerMapCard,mapCardPlacement,selectMapCard,cardDependencyContext,extraMapFacts,mapFindingMatchesCard,findRelatedCard,
+  getSubnetIPv4Capacity,subnetCapacityView,
+  distributionsByLoadBalancer,
+  getMapTopology, hasOverlappingNetworkIds, drawMapSummaryLinks,
+  collectRuleResults, validRuleResults, ruleResultHeaders, ruleResultCells, groupRuleResults, ruleResultTable, showRuleResults,
+  buildExecutiveVpcStats, folderInventorySources, reconcileCollectorDirectory,
+  getMapResourceRows, getSubnetVisibility, mapCollectionState, mapCountCollection, getMapCollectionGaps, uniqueMapInventory, getPrivateZonesByVpc, indexZoneRecordSets, getZoneRecordLabel,
+  MapGatewayRoutes, MapLabels, executiveLayout, drawExecutiveHeading, positionVpcGateways, subnetRouteY, buildGatewayIndex, getMappedEndpoint, getGatewayLabel, renderGatewayRecord, renderPrincipalRecord, renderVpcRecord, renderDatabaseRecord, loadBalancerRecord, renderSubnetPaths,
   // Constants (clean + underscore-prefixed aliases for inline code)
   SEV_ORDER, FW_LABELS, EOL_RUNTIMES, EFFORT_LABELS, EFFORT_TIME,
   PRIORITY_META, TIER_META, PRIORITY_ORDER, PRIORITY_KEYS,
@@ -126,7 +160,7 @@ window.AppModules = {
   _FW_LABELS: FW_LABELS,
 
   // Utils
-  safeParse, ext, esc, gn, sid, clsGw, isShared, gcv, gch, gv, resourceOverrideKey,
+  safeParse, ext, esc, gn, sid, clsGw, isShared, gcv, gch, gv, getEcsSubnetIds, getLoadBalancerLabel, resourceOverrideKey,
 
   // DOM helpers
   showToast, closeAllDashboards, toggleClass, setVisible, getEl, qs, qsa,
@@ -141,7 +175,7 @@ window.AppModules = {
   runComplianceChecks, invalidateComplianceCache,
 
   // Engines
-  generateDemo,
+  generateDemo, generateDemoContexts,
 
   // Network rules
   ipToNum, ipFromCidr, nrCidrContains, protoMatch, portInRange, protoName,
@@ -165,7 +199,7 @@ window.AppModules = {
   // Dependency graph
   buildDependencyGraph, getBlastRadius, getResType, getResName,
   clearBlastRadius, resetDepGraph, isBlastActive,
-  _clearBlastRadius: clearBlastRadius,
+  showDependencies, _clearBlastRadius: clearBlastRadius,
 
   // IAM engine
   _stmtArr, _safePolicyParse,
@@ -190,7 +224,7 @@ window.AppModules = {
   // Phase 5: Core (flattened)
   ExportUtils, ...ExportUtils,
   IacGenerator, ...IacGenerator,
-  ReportHtml, ...ReportHtml,
+  ReportHtml, ...ReportHtml, installCollectionKit, installScanGuide,
 
   // Note: diff/report code lives in app-core.js; pure diff logic in src/exports/diff-logic.js
 };

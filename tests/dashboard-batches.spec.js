@@ -52,5 +52,5 @@ test('keyboard focus reaches a deferred BUDR card', async ({ page }) => {
   const section = page.locator('.budr-section[data-tier="at_risk"]');
   const count = await section.locator('.budr-res').count();
   await section.locator('[data-card-batch]').first().focus();
-  await expect(section.locator('.budr-cfg-btn').nth(count)).toBeFocused();
+  await expect(section.locator('.br-name').nth(count)).toBeFocused();
 });

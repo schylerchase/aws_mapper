@@ -1,4 +1,4 @@
-// Unified Dashboard — state and pure logic
+// Unified Dashboard / state and pure logic
 // DOM rendering functions (openUnifiedDash, _switchUdashTab, _renderBUDRDash, etc.)
 // remain inline until modernized in Phase 5.
 
@@ -10,7 +10,8 @@ let _budrDashState = { tierFilter: 'all', search: '', sort: 'tier' };
 export const BUDR_TIER_META = {
   protected: { name: 'Protected', color: '#10b981', icon: '' },
   partial: { name: 'Partially Protected', color: '#f59e0b', icon: '' },
-  at_risk: { name: 'At Risk', color: '#ef4444', icon: '' }
+  at_risk: { name: 'At Risk', color: '#ef4444', icon: '' },
+  unknown: { name: 'Unknown', color: '#64748b', icon: '' }
 };
 
 // === State Accessors ===

@@ -6,7 +6,7 @@
 
 ## Overview
 
-Add 18 new AWS data sources (exported by `scripts/export-aws-data.ps1`) to the mapper's import pipeline, compliance engine, dashboards, and reports. No topology/SVG rendering changes — all new data is governance posture, not network topology.
+Add 18 new AWS data sources (exported by `scripts/export-aws-data.ps1`) to the mapper's import pipeline, compliance engine, dashboards, and reports. No topology/SVG rendering changes / all new data is governance posture, not network topology.
 
 ## Data Sources
 
@@ -47,17 +47,17 @@ None of these resources belong on the network topology map:
 - ASGs manage EC2 instances already on the map
 
 ### Integration Points
-1. **Textarea import pipeline** — 18 new textareas + file mapping in `matchFile()`
-2. **Context parsing** — `_renderMapInner()` parses into `ctx.*` fields
-3. **Resource enrichment** — Cross-reference maps link new data to existing resources
-4. **Compliance findings** — New `runGovernanceChecks(ctx)` in compliance-engine.js
-5. **Security Posture dashboard** — New unified dashboard tab
-6. **Detail panel enrichment** — Existing resource panels show related new data
-7. **Report module** — New `security-posture` module in report builder
+1. **Textarea import pipeline** / 18 new textareas + file mapping in `matchFile()`
+2. **Context parsing** / `_renderMapInner()` parses into `ctx.*` fields
+3. **Resource enrichment** / Cross-reference maps link new data to existing resources
+4. **Compliance findings** / New `runGovernanceChecks(ctx)` in compliance-engine.js
+5. **Security Posture dashboard** / New unified dashboard tab
+6. **Detail panel enrichment** / Existing resource panels show related new data
+7. **Report module** / New `security-posture` module in report builder
 
 ## Section 1: Data Import Pipeline
 
-18 new textareas in `index.html` sidebar in two new sections ("Governance" and "Integration"). File patterns added to `fileMap` in `matchFile()` with content-based fallback via `_hasKey()`. Project save/load works automatically — existing serialization loop covers all `in_` prefix textareas.
+18 new textareas in `index.html` sidebar in two new sections ("Governance" and "Integration"). File patterns added to `fileMap` in `matchFile()` with content-based fallback via `_hasKey()`. Project save/load works automatically / existing serialization loop covers all `in_` prefix textareas.
 
 ## Section 2: Context Parsing & Resource Enrichment
 

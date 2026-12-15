@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -28,12 +33,17 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Create tag
-        run: |
-          git tag "v${{ steps.version.outputs.version }}"
-          git push origin "v${{ steps.version.outputs.version }}"
+      - name: Create or verify tag
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            test "$(git rev-list -n 1 "$TAG")" = "$GITHUB_SHA"
+          else
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
 
   build:
     if: always() && !failure() && !cancelled()
@@ -55,7 +65,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - run: npm ci
@@ -95,16 +105,20 @@ jobs:
         id: tag
         env:
           DISPATCH_TAG: ${{ needs.version.outputs.tag }}
+          CALL_TAG: ${{ inputs.release_tag }}
           REF_TAG: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ -n "$CALL_TAG" ]; then
+            TAG="$CALL_TAG"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TAG="$DISPATCH_TAG"
           else
             TAG="$REF_TAG"
           fi
-          if [ -z "$TAG" ] || [ "$TAG" = "v" ]; then
-            echo "::error::Tag resolved to empty or 'v' — aborting release"
+          EXPECTED="v$(jq -r .version package.json)"
+          if [ "$TAG" != "$EXPECTED" ]; then
+            echo "::error::Release tag $TAG differs from the package version $EXPECTED."
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"

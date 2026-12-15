@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 globalThis.window = globalThis;
 globalThis.document = { getElementById: () => null, querySelectorAll: () => [], querySelector: () => null };
 
-// Mock trace functions — return blocked by default
+// Mock trace functions / return blocked by default
 globalThis._traceInternetToResource = () => ({ blocked: true, path: [] });
 globalThis._traceResourceToInternet = () => ({ blocked: true, path: [] });
 globalThis._traceFlowLeg = () => ({ blocked: true, path: [] });

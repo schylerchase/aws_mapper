@@ -33,7 +33,7 @@ function parseIAMData(raw){
     if(p.Document){const doc=_safePolicyParse(p.Document);return _stmtArr(doc.Statement)}
     // Managed policy reference: look up from policyMap (O(1) instead of O(n))
     if(p.PolicyArn||p.PolicyName){
-      const pol=policyMap.get(p.PolicyArn)||policyMap.get(p.PolicyName);
+      const pol=policyMap.get(p.PolicyArn||p.PolicyName);
       if(pol){const ver=(pol.PolicyVersionList||[]).find(v=>v.IsDefaultVersion);if(ver){let dd=ver.Document;if(typeof dd==='string'){try{dd=JSON.parse(dd)}catch(e){dd={}}}return _stmtArr(dd.Statement)}}
     }
     return[];
@@ -121,10 +121,10 @@ function runIAMChecks(iamData){
       });
       if(unguarded)f.push({severity:'MEDIUM',control:'IAM-3',framework:'IAM',resource:role.RoleName||'',resourceName:role.RoleName||'',message:'Cross-account role without MFA condition',remediation:'Add Condition with aws:MultiFactorAuthPresent'});
     }
-    // IAM-4: Service wildcard actions (s3:*, ec2:* but not *) — scan both inline and managed
+    // IAM-4: Service wildcard actions (s3:*, ec2:* but not *) / scan both inline and managed
     const allStmts4=[];
     (role.RolePolicyList||[]).forEach(p=>{_stmtArr((_safePolicyParse(p.PolicyDocument)).Statement).forEach(s=>allStmts4.push(s))});
-    (role.AttachedManagedPolicies||[]).forEach(mp=>{const pol=policyByArn.get(mp.PolicyArn)||policyByArn.get(mp.PolicyName);if(pol){const ver=(pol.PolicyVersionList||[]).find(v=>v.IsDefaultVersion);if(ver){_stmtArr((_safePolicyParse(ver.Document)).Statement).forEach(s=>allStmts4.push(s))}}});
+    (role.AttachedManagedPolicies||[]).forEach(mp=>{const pol=policyByArn.get(mp.PolicyArn||mp.PolicyName);if(pol){const ver=(pol.PolicyVersionList||[]).find(v=>v.IsDefaultVersion);if(ver){_stmtArr((_safePolicyParse(ver.Document)).Statement).forEach(s=>allStmts4.push(s))}}});
     let hasIAM4=false;
     allStmts4.forEach(stmt=>{
       if(hasIAM4)return;
@@ -134,13 +134,13 @@ function runIAMChecks(iamData){
     });
     // IAM-5: Unused role (>90 days or never used)
     const lastUsed=role.RoleLastUsed?.LastUsedDate;
-    if(!lastUsed||(Date.now()-new Date(lastUsed).getTime())>90*86400000)f.push({severity:'LOW',control:'IAM-5',framework:'IAM',resource:role.RoleName||'',resourceName:role.RoleName||'',message:'Role unused for >90 days or never used',remediation:'Review and remove unused roles'});
+    if((role.RoleLastUsed && Object.keys(role.RoleLastUsed).length===0)||(lastUsed && (Date.now()-new Date(lastUsed).getTime())>90*86400000))f.push({severity:'LOW',control:'IAM-5',framework:'IAM',resource:role.RoleName||'',resourceName:role.RoleName||'',message:'Role unused for >90 days or never used',remediation:'Review and remove unused roles'});
     // IAM-6: Cross-account without ExternalId
     if(role.AssumeRolePolicyDocument){
       const tr6=_safePolicyParse(role.AssumeRolePolicyDocument);
       _stmtArr(tr6.Statement).forEach(s=>{
         const pr=s.Principal||{};const awsPr=pr.AWS||'';const awsList=Array.isArray(awsPr)?awsPr:[awsPr];
-        const isCross=awsList.some(a=>{if(!a||!a.includes(':root'))return false;const m=a.match(/arn:aws:iam::(\d+):/);return m&&m[1]!==_iamOwnAccountId});
+        const isCross=s.Effect==='Allow'&&awsList.some(a=>{if(typeof a!=='string'||!a.includes(':root'))return false;const m=a.match(/arn:aws:iam::(\d+):/);return m&&m[1]!==_iamOwnAccountId});
         const hasExtId=s.Condition&&(s.Condition.StringEquals?.['sts:ExternalId']||s.Condition.StringLike?.['sts:ExternalId']);
         if(isCross&&!hasExtId)f.push({severity:'HIGH',control:'IAM-6',framework:'IAM',resource:role.RoleName||'',resourceName:role.RoleName||'',message:'Cross-account trust without ExternalId condition',remediation:'Add sts:ExternalId condition to assume role policy'});
       });
@@ -169,7 +169,7 @@ function runIAMChecks(iamData){
     });
     // Check managed policies for admin
     (user.AttachedManagedPolicies||[]).forEach(mp=>{
-      const pol=policyByArn.get(mp.PolicyArn)||policyByArn.get(mp.PolicyName);
+      const pol=policyByArn.get(mp.PolicyArn||mp.PolicyName);
       if(pol){
         const ver=(pol.PolicyVersionList||[]).find(v=>v.IsDefaultVersion);
         if(ver){const dd=_safePolicyParse(ver.Document);_stmtArr(dd.Statement).forEach(s=>{
@@ -179,11 +179,12 @@ function runIAMChecks(iamData){
     });
     if(uIsAdmin)f.push({severity:'CRITICAL',control:'IAM-1',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User has admin (*:*) permissions',remediation:'Apply least-privilege: scope actions and resources'});
     if(uHasWildcard&&!uIsAdmin)f.push({severity:'HIGH',control:'IAM-2',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User has wildcard Resource: "*"',remediation:'Scope Resource ARNs to specific resources'});
-    if(!(user.MFADevices||[]).length)f.push({severity:'HIGH',control:'IAM-3',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User has no MFA device configured',remediation:'Enable MFA for all IAM users'});
+    const hasNoMfa=Array.isArray(user.MFADevices)&&!user.MFADevices.length;
+    if(hasNoMfa)f.push({severity:'HIGH',control:'IAM-3',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User has no MFA device configured',remediation:'Enable MFA for all IAM users'});
     if(user.UserPolicyList?.length>0)f.push({severity:'LOW',control:'IAM-7',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User uses inline policies instead of managed',remediation:'Convert inline policies to managed policies'});
-    // Service wildcard check for users — scan both inline and managed
+    // Service wildcard check for users / scan both inline and managed
     const uStmts=[];(user.UserPolicyList||[]).forEach(p=>{_stmtArr((_safePolicyParse(p.PolicyDocument)).Statement).forEach(s=>uStmts.push(s))});
-    (user.AttachedManagedPolicies||[]).forEach(mp=>{const pol=policyByArn.get(mp.PolicyArn)||policyByArn.get(mp.PolicyName);if(pol){const ver=(pol.PolicyVersionList||[]).find(v=>v.IsDefaultVersion);if(ver){_stmtArr((_safePolicyParse(ver.Document)).Statement).forEach(s=>uStmts.push(s))}}});
+    (user.AttachedManagedPolicies||[]).forEach(mp=>{const pol=policyByArn.get(mp.PolicyArn||mp.PolicyName);if(pol){const ver=(pol.PolicyVersionList||[]).find(v=>v.IsDefaultVersion);if(ver){_stmtArr((_safePolicyParse(ver.Document)).Statement).forEach(s=>uStmts.push(s))}}});
     let uHasIAM4=false;uStmts.forEach(stmt=>{if(uHasIAM4)return;if(stmt.Effect==='Allow'){const acts=Array.isArray(stmt.Action)?stmt.Action:[stmt.Action||''];if(acts.some(a=>/^[a-z0-9]+:\*$/i.test(a))){uHasIAM4=true;f.push({severity:'MEDIUM',control:'IAM-4',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User uses service-level wildcard actions',remediation:'Scope actions to specific API calls needed'})}}});
     // IAM-9: Access key age >90 days
     (user.AccessKeys||[]).forEach(ak=>{
@@ -194,18 +195,18 @@ function runIAMChecks(iamData){
     const activeKeys=(user.AccessKeys||[]).filter(ak=>ak.Status==='Active');
     if(activeKeys.length>1)f.push({severity:'LOW',control:'IAM-10',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User has '+activeKeys.length+' active access keys',remediation:'Maintain only one active key; rotate and deactivate old keys'});
     // IAM-11: Console password without MFA
-    if(user.LoginProfile&&!(user.MFADevices||[]).length)f.push({severity:'CRITICAL',control:'IAM-11',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'Console login enabled without MFA',remediation:'Enable MFA immediately; enforce MFA via IAM policy condition'});
+    if(user.LoginProfile&&hasNoMfa)f.push({severity:'CRITICAL',control:'IAM-11',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'Console login enabled without MFA',remediation:'Enable MFA immediately; enforce MFA via IAM policy condition'});
     // IAM-12: Excessive managed policy attachments (>10)
     if((user.AttachedManagedPolicies||[]).length>10)f.push({severity:'LOW',control:'IAM-12',framework:'IAM',resource:user.UserName||'',resourceName:user.UserName||'',message:'User has '+(user.AttachedManagedPolicies||[]).length+' managed policies attached',remediation:'Consolidate policies; use groups with managed policies instead'});
   });
   // IAM-13: Password policy checks (account-level)
   if(iamData.passwordPolicy){
     const pp=iamData.passwordPolicy;
-    if(!pp.RequireUppercaseCharacters||!pp.RequireLowercaseCharacters||!pp.RequireNumbers||!pp.RequireSymbols)
+    if([pp.RequireUppercaseCharacters,pp.RequireLowercaseCharacters,pp.RequireNumbers,pp.RequireSymbols].includes(false))
       f.push({severity:'MEDIUM',control:'IAM-13',framework:'IAM',resource:'AccountPasswordPolicy',resourceName:'Password Policy',message:'Password policy does not require all character types',remediation:'Require uppercase, lowercase, numbers, and symbols'});
-    if((pp.MinimumPasswordLength||0)<14)
+    if(Number.isInteger(pp.MinimumPasswordLength)&&pp.MinimumPasswordLength>=0&&pp.MinimumPasswordLength<14)
       f.push({severity:'MEDIUM',control:'IAM-13',framework:'IAM',resource:'AccountPasswordPolicy',resourceName:'Password Policy',message:'Minimum password length is '+(pp.MinimumPasswordLength||'not set')+' (should be 14+)',remediation:'Set MinimumPasswordLength to at least 14 characters'});
-    if((pp.MaxPasswordAge||0)>90||!pp.MaxPasswordAge)
+    if(pp.ExpirePasswords===false || (Number.isInteger(pp.MaxPasswordAge)&&(pp.MaxPasswordAge===0||pp.MaxPasswordAge>90)))
       f.push({severity:'MEDIUM',control:'IAM-13',framework:'IAM',resource:'AccountPasswordPolicy',resourceName:'Password Policy',message:'Password max age is '+(pp.MaxPasswordAge||'unlimited')+' days',remediation:'Set MaxPasswordAge to 90 days or less'});
   }
   return f;

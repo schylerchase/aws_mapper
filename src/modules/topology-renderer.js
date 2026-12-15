@@ -1,6 +1,11 @@
+import {getEcsSubnetIds} from './utils.js';
+import {distributionsByLoadBalancer} from './cloudfront-origins.js';
+import {positionVpcGateways, subnetRouteY} from './gateway-layout.js';
+import * as MapLabels from './map-labels.js';
+
 // Network topology visualization and D3 graph rendering
 // Handles VPC diagram layout, subnet positioning, and resource visualization
-// TODO: convert to ES module — export renderMap, _renderMapInner and import
+// TODO: convert to ES module / export renderMap, _renderMapInner and import
 // dependencies (d3, _rlCtx, _designMode, etc.) instead of reading globals
 
 let _zoomRafPending = false;
@@ -220,11 +225,11 @@ function _buildLookupMaps(d){
   const tgByAlb={};tgs.forEach(tg=>{(tg.LoadBalancerArns||[]).forEach(arn=>{(tgByAlb[arn]=tgByAlb[arn]||[]).push(tg)})});
   const wafByAlb={};wafAcls.forEach(acl=>{(acl.ResourceArns||[]).forEach(arn=>{(wafByAlb[arn]=wafByAlb[arn]||[]).push(acl)})});
   const rdsBySub={};rdsInstances.forEach(db=>{const sg=db.DBSubnetGroup;if(!sg)return;(sg.Subnets||[]).forEach(s=>{if(s.SubnetIdentifier)(rdsBySub[s.SubnetIdentifier]=rdsBySub[s.SubnetIdentifier]||[]).push(db)})});
-  const ecsBySub={};ecsServices.forEach(svc=>{const nc=svc.networkConfiguration?.awsvpcConfiguration;if(!nc)return;(nc.subnets||[]).forEach(sid2=>{(ecsBySub[sid2]=ecsBySub[sid2]||[]).push(svc)})});
+  const ecsBySub={};ecsServices.forEach(svc=>{getEcsSubnetIds(svc).forEach(sid2=>{(ecsBySub[sid2]=ecsBySub[sid2]||[]).push(svc)})});
   const lambdaBySub={};lambdaFns.forEach(fn=>{(fn.VpcConfig?.SubnetIds||[]).forEach(sid2=>{(lambdaBySub[sid2]=lambdaBySub[sid2]||[]).push(fn)})});
   const ecacheByVpc={};ecacheClusters.forEach(c=>{if(c.VpcId)(ecacheByVpc[c.VpcId]=ecacheByVpc[c.VpcId]||[]).push(c)});
   const redshiftByVpc={};redshiftClusters.forEach(c=>{if(c.VpcId)(redshiftByVpc[c.VpcId]=redshiftByVpc[c.VpcId]||[]).push(c)});
-  const cfByAlb={};cfDistributions.forEach(dd=>{(dd.Origins?.Items||[]).forEach(o=>{const matchAlb=albs.find(a=>a.DNSName&&o.DomainName&&o.DomainName.includes(a.DNSName));if(matchAlb)(cfByAlb[matchAlb.LoadBalancerArn]=cfByAlb[matchAlb.LoadBalancerArn]||[]).push(dd)})});
+  const cfByAlb=distributionsByLoadBalancer(cfDistributions,albs);
   const pvGws={},shGws=[],vpceByVpc={},vpceIds=new Set();
   [...gwSet.values()].forEach(gw=>{
     if(gw.type==='VPCE'){(vpceByVpc[gw.vpcId]=vpceByVpc[gw.vpcId]||[]).push(gw);vpceIds.add(gw.id);return}
@@ -269,7 +274,7 @@ function _renderMapInner(){
       document.getElementById('landingDash').style.display='none';
       document.getElementById('emptyState').style.display='flex';
       document.getElementById('emptyTitle').textContent='Design Mode';
-      document.getElementById('emptyDesc').textContent='No infrastructure loaded — create your first VPC to start designing';
+      document.getElementById('emptyDesc').textContent='Create a VPC to start designing your network.';
       const eBtn=document.getElementById('emptyDesignBtn');
       eBtn.style.display='inline-block';
       eBtn.onclick=function(){showDesignForm('add_vpc',{})};
@@ -491,23 +496,7 @@ function _renderMapInner(){
     unknownVL.forEach(v=>{v.x+=offX2;v.subs.forEach(s=>s.x+=offX2)});
   }
 
-  // Pre-pass: determine which subnets connect to each per-VPC gateway
-  // This lets us position gateways near their connected subnets instead of at VPC bottom
-  // Uses subRT (which includes Main route table fallback) for complete coverage
-  const gwSubnetYs=new Map(); // gwId -> [subnet Y midpoints]
-  const preAllS=vL.flatMap(v=>v.subs).filter(sl=>sl.sub);
-  preAllS.forEach(sl=>{
-    const rt=subRT[sl.sub.SubnetId];if(!rt)return;
-    (rt.Routes||[]).forEach(r=>{
-      if(r.GatewayId==='local')return;
-      const tid=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId;
-      if(!tid||vpceIds.has(tid))return;
-      if(!gwSubnetYs.has(tid))gwSubnetYs.set(tid,[]);
-      gwSubnetYs.get(tid).push(sl.y+sl.h/2);
-    });
-  });
-
-  // per-VPC gateways positioned near connected subnet centroid
+  // Place per-VPC gateways on actual route junctions where the lane has room.
   const gwP=new Map();
   const gwOrder={IGW:0,NAT:1,VGW:2,EIGW:3,LGW:4};
   vL.forEach(vl=>{
@@ -516,31 +505,7 @@ function _renderMapInner(){
     const gx=vl.gwSide==='left'?(vl.x-gwOff):(vl.x+vl.w+gwOff);
     const minGap=GR*2+30; // minimum vertical gap between gateway circles (room for label below)
 
-    // Compute ideal Y for each gateway at centroid of its connected subnets
-    const gwYs=gs.map(gw=>{
-      const subYs=gwSubnetYs.get(gw.id);
-      if(subYs&&subYs.length>0){
-        const avgY=subYs.reduce((a,b)=>a+b,0)/subYs.length;
-        let gy=avgY;
-        gy=Math.min(gy, vl.y+vl.h-GR-10);
-        gy=Math.max(gy, vl.y+GR+20);
-        return {gw,gy};
-      }
-      return {gw,gy:vl.y+vl.h-GR-10}; // fallback: near bottom
-    });
-
-    // Resolve overlaps: push later gateways down if too close
-    for(let i=1;i<gwYs.length;i++){
-      if(gwYs[i].gy-gwYs[i-1].gy<minGap){
-        gwYs[i].gy=gwYs[i-1].gy+minGap;
-      }
-    }
-    // Final clamp to VPC bounds (don't let pushed gateways escape VPC)
-    gwYs.forEach(g=>{
-      g.gy=Math.min(g.gy, vl.y+vl.h-GR-10);
-      g.gy=Math.max(g.gy, vl.y+GR+20);
-    });
-
+    const gwYs=positionVpcGateways(vl,gs,subRT,GR,minGap);
     gwYs.forEach(({gw,gy})=>gwP.set(gw.id,{x:gx,y:gy,gw}));
   });
 
@@ -602,7 +567,7 @@ function _renderMapInner(){
   // Highlight lock state for click-to-toggle
   let _hlLocked=false, _hlKey=null, _hlType=null;
   const lockInd=document.getElementById('hlLockInd');
-  function showLockInd(v){lockInd.style.display=v?'block':'none'}
+  function showLockInd(v){lockInd.style.display=v?'inline-flex':'none'}
   function setGwHl(gid){
     ndL.selectAll('.gw-node').classed('gw-hl',false);
     if(gid) ndL.selectAll('.gw-node').each(function(){
@@ -651,7 +616,7 @@ function _renderMapInner(){
       if(el.hasAttribute('data-net-vert')) hasNet=true;
       clonePathToOl(el);
     });
-    // Also clone paths with just data-gid (no data-vid) — e.g. bus-bar-to-gateway verticals
+    // Also clone paths with just data-gid (no data-vid) / e.g. bus-bar-to-gateway verticals
     // (already included above since querySelectorAll matches all with data-gid)
 
     if(hasNet){
@@ -752,12 +717,12 @@ function _renderMapInner(){
       // 1. Clone this subnet's route-lines + junctions for this gateway
       sNode.querySelectorAll('[data-gid="'+gid+'"][data-sid="'+sid+'"]').forEach(el=>clonePathToOl(el));
 
-      // 2. Clone trunk/L-bend/junction paths — but TRIM vertical trunks to subnet↔gateway range
+      // 2. Clone trunk/L-bend/junction paths / but TRIM vertical trunks to subnet↔gateway range
       // First, find the L-bend/connector Y to use as trim target
       let bendY=gwY;
       sNode.querySelectorAll('[data-gid="'+gid+'"][data-vid="'+subVid+'"]:not([data-sid]):not([data-net-vert])').forEach(el=>{
         if(el.style.strokeDasharray==='none'&&!el.classList.contains('route-junction')){
-          // This is the L-bend or L-connector — extract its Y
+          // This is the L-bend or L-connector / extract its Y
           const bm=el.getAttribute('d').match(/^M[\d.]+,([\d.]+)/);
           if(bm) bendY=parseFloat(bm[1]);
         }
@@ -1070,9 +1035,8 @@ function _renderMapInner(){
     if(vpn.State!=='available')return;
     const vgwId=vpn.VpnGatewayId;if(!vgwId||!gwP.has(vgwId))return;
     const pos=gwP.get(vgwId);
-    const vpnLbl='VPN: '+gn(vpn,'VPN');const vpnLblY=pos.y-GR-12;const vpnTw=vpnLbl.length*5.2+14;
-    ndL.append('rect').attr('x',pos.x-vpnTw/2).attr('y',vpnLblY-9).attr('width',vpnTw).attr('height',14).attr('rx',4).attr('class','gw-label-bg').attr('fill','var(--overlay-bg)').attr('stroke','rgba(249,115,22,.3)').attr('stroke-width',.5);
-    ndL.append('text').attr('x',pos.x).attr('y',vpnLblY).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','#f97316').text(vpnLbl);
+    MapLabels.caption(ndL, {x:pos.x, y:pos.y-GR-14, value:'VPN: '+gn(vpn,'VPN'),
+      width:220, className:'vpn-map-label', stroke:'rgba(249,115,22,.4)'});
   });
 
   // route trunks
@@ -1180,6 +1144,9 @@ function _renderMapInner(){
       seenSubs.add(c.sid);return true;
     });
 
+    const straight = !sh && uniqueConns.length === 1 && gp.y === subnetRouteY(uniqueConns[0].sl);
+    if (straight) tx = gp.x + (gwLeft ? GR : -GR);
+
     // Collect all per-VPC gateway positions for this VPC to avoid crossing them
     const vpcGwPositions=[];
     gwP.forEach((pos,id)=>{
@@ -1191,11 +1158,11 @@ function _renderMapInner(){
 
     uniqueConns.forEach(c=>{
       // Exit from top of subnet if going UP, bottom if going DOWN
-      const sy=goingUp?(c.sl.y+6):(c.sl.y+c.sl.h-6);
+      const sy=subnetRouteY(c.sl,sh);
 
       // Stagger: 2nd+ connections get a visible step outside the subnet edge
       const exitIdx=subExitCount[c.sid]=(subExitCount[c.sid]||0)+1;
-      const stepN=exitIdx-1; // 0 for first connection, 1+ for subsequent
+      const stepN=sh ? exitIdx-1 : 0; // Per-VPC routes retain their actual subnet junction.
       const stepX=10; // horizontal distance of notch past subnet edge
       const stepY=8;  // vertical shift per stagger level
 
@@ -1232,9 +1199,11 @@ function _renderMapInner(){
       }
       const rl=structG.append('path').attr('class','route-line route-structural').attr('d',d).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid).attr('data-sid',c.sid);
       if(gwLeft) rl.style('animation-direction','reverse');
-      // Solid filled square at trunk junction to cover dash-pattern gaps
-      const jd=`M${tx-3},${endY-3} L${tx+3},${endY-3} L${tx+3},${endY+3} L${tx-3},${endY+3} Z`;
-      structG.append('path').attr('class','route-junction route-structural').attr('d',jd).attr('stroke',col).attr('fill',col).attr('stroke-width',1).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vid).attr('data-sid',c.sid);
+      if (!straight) {
+        // Solid filled square at trunk junction to cover dash-pattern gaps
+        const jd=`M${tx-3},${endY-3} L${tx+3},${endY-3} L${tx+3},${endY+3} L${tx-3},${endY+3} Z`;
+        structG.append('path').attr('class','route-junction route-structural').attr('d',jd).attr('stroke',col).attr('fill',col).attr('stroke-width',1).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vid).attr('data-sid',c.sid);
+      }
       lnL.append('path').attr('class','route-hitarea').attr('d',d)
         .on('mouseenter',()=>{if(!_hlLocked)hlSub(c.sid)}).on('mouseleave',clr)
         .on('click',function(event){event.stopPropagation();
@@ -1250,33 +1219,35 @@ function _renderMapInner(){
 
     if(!sh){
       // Per-VPC gateway: trunk spans ALL connected subnets AND gateway, then L-connector
-      const gwEdgeX=gwLeft?(gp.x+GR+4):(gp.x-GR-4);
+      if (!straight) {
+        const gwEdgeX=gwLeft?(gp.x+GR+4):(gp.x-GR-4);
 
-      // Compute actual min/max Y across ALL connected subnets (not just first/last)
-      const allSubYs=uniqueConns.map(c=>goingUp?(c.sl.y+6):(c.sl.y+c.sl.h-6));
-      // Trunk must cover ALL subnet Ys AND the gateway Y
-      const vertTop=Math.min(...allSubYs,gp.y);
-      const vertBot=Math.max(...allSubYs,gp.y);
+        // Compute actual min/max Y across ALL connected subnets (not just first/last)
+        const allSubYs=uniqueConns.map(c=>subnetRouteY(c.sl,sh));
+        // Trunk must cover ALL subnet Ys AND the gateway Y
+        const vertTop=Math.min(...allSubYs,gp.y);
+        const vertBot=Math.max(...allSubYs,gp.y);
 
-      // Vertical trunk covering full range + L-bend to gateway
-      const fullPath=`M${tx},${vertTop} L${tx},${vertBot}`;
-      const lbendPath=`M${tx},${gp.y} L${gwEdgeX},${gp.y}`;
-      const combinedPath=`M${tx},${vertTop} L${tx},${vertBot} M${tx},${gp.y} L${gwEdgeX},${gp.y}`;
-      // Dashed vertical trunk spanning all subnets
-      structG.append('path').attr('class','route-trunk route-structural').attr('d',fullPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid).attr('data-vert','1');
-      // Solid L-bend connector from trunk to gateway
-      const lb=structG.append('path').attr('class','route-trunk route-structural').attr('d',lbendPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid);
-      if(gwLeft) lb.style('animation-direction','reverse');
-      // Solid patch at L-bend corner
-      const bendPatch=`M${tx-3},${gp.y-3} L${tx+3},${gp.y-3} L${tx+3},${gp.y+3} L${tx-3},${gp.y+3} Z`;
-      structG.append('path').attr('class','route-junction route-structural').attr('d',bendPatch).attr('stroke',col).attr('fill',col).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vid);
-      lnL.append('path').attr('class','route-hitarea').attr('d',combinedPath)
-        .on('mouseenter',()=>{if(!_hlLocked){hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true)}}).on('mouseleave',()=>{clr()})
-        .on('click',function(event){event.stopPropagation();
-          if(_hlLocked&&_hlKey===gid&&_hlType==='gw'){forceClr();return}
-          forceClr();hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true);
-          _hlLocked=true;_hlKey=gid;_hlType='gw';showLockInd(true);
-        });
+        // Vertical trunk covering full range + L-bend to gateway
+        const fullPath=`M${tx},${vertTop} L${tx},${vertBot}`;
+        const lbendPath=`M${tx},${gp.y} L${gwEdgeX},${gp.y}`;
+        const combinedPath=`M${tx},${vertTop} L${tx},${vertBot} M${tx},${gp.y} L${gwEdgeX},${gp.y}`;
+        // Dashed vertical trunk spanning all subnets
+        structG.append('path').attr('class','route-trunk route-structural').attr('d',fullPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid).attr('data-vert','1');
+        // Solid L-bend connector from trunk to gateway
+        const lb=structG.append('path').attr('class','route-trunk route-structural').attr('d',lbendPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid);
+        if(gwLeft) lb.style('animation-direction','reverse');
+        // Solid patch at L-bend corner
+        const bendPatch=`M${tx-3},${gp.y-3} L${tx+3},${gp.y-3} L${tx+3},${gp.y+3} L${tx-3},${gp.y+3} Z`;
+        structG.append('path').attr('class','route-junction route-structural').attr('d',bendPatch).attr('stroke',col).attr('fill',col).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vid);
+        lnL.append('path').attr('class','route-hitarea').attr('d',combinedPath)
+          .on('mouseenter',()=>{if(!_hlLocked){hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true)}}).on('mouseleave',()=>{clr()})
+          .on('click',function(event){event.stopPropagation();
+            if(_hlLocked&&_hlKey===gid&&_hlType==='gw'){forceClr();return}
+            forceClr();hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true);
+            _hlLocked=true;_hlKey=gid;_hlType='gw';showLockInd(true);
+          });
+      }
 
       // Route label between gateway and VPC (on the trunk-line side)
       ly=gp.y;
@@ -1315,7 +1286,7 @@ function _renderMapInner(){
     const allVpcBotForBus=Math.max(...vpcConns.map(v=>v.ov.y+v.ov.h));
     const busY=allVpcBotForBus+30;
 
-    // Each VPC trunk: dashed trunk spanning subnets + solid connector to bus bar
+    // Connect the subnet trunk to the shared gateway bus.
     vpcConns.forEach(vc=>{
       const uniqueC=vc.conns.sort((a,b)=>a.sl.y-b.sl.y);
       const vpcId=vc.ov.vpc.VpcId;
@@ -1329,9 +1300,9 @@ function _renderMapInner(){
         structG.append('path').attr('class','route-trunk route-structural').attr('d',trunkPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vpcId).attr('data-vert','1');
       }
 
-      // Solid L-connector from bottom of trunk down to bus Y, then horizontal to TGW X
+      // Continue the subnet route down to the bus and across to the gateway.
       const connPath=`M${vc.tx},${trunkBot} L${vc.tx},${busY} L${gp.x},${busY}`;
-      structG.append('path').attr('class','route-trunk route-structural').attr('d',connPath).attr('stroke',col).style('stroke-dasharray','none').style('opacity',0.45).attr('data-gid',gid).attr('data-vid',vpcId);
+      structG.append('path').attr('class','route-trunk route-structural').attr('d',connPath).attr('stroke',col).style('opacity',0.45).attr('data-gid',gid).attr('data-vid',vpcId);
       // Solid patch at trunk-to-connector junction
       const tgwJunc=`M${vc.tx-3},${trunkBot-3} L${vc.tx+3},${trunkBot-3} L${vc.tx+3},${trunkBot+3} L${vc.tx-3},${trunkBot+3} Z`;
       structG.append('path').attr('class','route-junction route-structural').attr('d',tgwJunc).attr('stroke',col).attr('fill',col).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vpcId);
@@ -1349,7 +1320,7 @@ function _renderMapInner(){
 
     // Single vertical from bus bar to gateway circle
     const gwConnect=`M${gp.x},${busY} L${gp.x},${gp.y-GR-4}`;
-    structG.append('path').attr('class','route-trunk route-structural').attr('d',gwConnect).attr('stroke',col).style('stroke-dasharray','none').style('opacity',0.45).attr('data-gid',gid);
+    structG.append('path').attr('class','route-trunk route-structural').attr('d',gwConnect).attr('stroke',col).style('opacity',0.45).attr('data-gid',gid);
   });
 
   // (Per-VPC verticals to gateway drawn inline above)
@@ -1417,19 +1388,12 @@ function _renderMapInner(){
     if(mr){
       // Pill badge label centered at top
       const labelText=rg.region+' ('+rg.vpcs.length+' VPC'+(rg.vpcs.length>1?'s':'')+')';
-      const pillW=labelText.length*6.5+16;
-      const pillX=rx+rw/2-pillW/2;
-      const pillY=ry-16;
-      ndL.append('rect').attr('x',pillX).attr('y',pillY).attr('width',pillW).attr('height',18)
-        .attr('rx',9).attr('fill','rgba(59,130,246,.12)').attr('stroke','rgba(59,130,246,.3)').attr('stroke-width',1);
-      ndL.append('text').attr('x',pillX+pillW/2).attr('y',pillY+12.5)
-        .attr('text-anchor','middle').attr('fill','#60a5fa')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(9px * var(--txt-scale,1))')
-        .attr('font-weight','600').text(labelText);
+      MapLabels.caption(ndL, {x:rx+rw/2, y:ry-9, value:labelText, width:rw-12,
+        className:'region-map-label', fill:'var(--bg-secondary)', stroke:'var(--accent-blue)', radius:8});
     }else{
       ndL.append('text').attr('class','region-label')
         .attr('x',rx+10).attr('y',ry-6)
-        .attr('fill',isDisconnected?'var(--accent-red)':'var(--text-muted)')
+        .attr('fill',isDisconnected?'var(--accent-red)':'var(--text-secondary)')
         .text(rg.region);
     }
   });
@@ -1439,21 +1403,14 @@ function _renderMapInner(){
     const vG=ndL.append('g').attr('class','vpc-group').attr('data-vpc-id',vl.vpc.VpcId);
     vG.append('rect').attr('x',vl.x).attr('y',vl.y).attr('width',vl.w).attr('height',vl.h).attr('fill','rgba(59,130,246,.03)').attr('stroke','var(--vpc-stroke)').attr('stroke-width',1.5);
     const _vpcName=gn(vl.vpc,vl.vpc.VpcId);
-    vG.append('text').attr('class','vpc-label').attr('x',vl.x+14).attr('y',vl.y+16)
-      .attr('textLength',Math.min(_vpcName.length*8,vl.w*0.7)).attr('lengthAdjust','spacing').text(_vpcName);
     const regionTag=vpcRegionMap[vl.vpc.VpcId]||'';
     const acctTag=_multiAccount&&vl.vpc._accountId&&vl.vpc._accountId!=='default'?(' ['+vl.vpc._accountId+']'):'';
-    vG.append('text').attr('class','vpc-cidr').attr('x',vl.x+14).attr('y',vl.y+34).text(vl.vpc.CidrBlock+(regionTag?' | '+regionTag:'')+(acctTag?acctTag:''));
+    MapLabels.vpcHeader(vG,vl,_vpcName,vl.vpc.CidrBlock+(regionTag?' | '+regionTag:'')+acctTag,VP);
     // Account color stripe for multi-account
     if(_multiAccount&&vl.vpc._accountId!=='default'){
       const acCol=vl.vpc._ctxColor||getAccountColor(vl.vpc._accountId);
       if(acCol){
-        vG.append('rect').attr('x',vl.x).attr('y',vl.y).attr('width',8).attr('height',vl.h).attr('fill',acCol).attr('rx',2).attr('opacity',.7);
-        const acLbl=vl.vpc._accountLabel||vl.vpc._accountId;
-        const maxChars=Math.floor(vl.h/7);
-        vG.append('text').attr('x',vl.x+5).attr('y',vl.y+vl.h-6).attr('transform','rotate(-90,'+((vl.x+5))+','+((vl.y+vl.h-6))+')')
-          .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','#fff').attr('font-weight','600').attr('letter-spacing','.5px')
-          .text(acLbl.length>maxChars?acLbl.slice(0,maxChars-1)+'…':acLbl);
+        MapLabels.accountStripe(vG,vl,acCol,vl.vpc._accountLabel||vl.vpc._accountId);
       }
     }
     // show indicator for VPCs with no subnets
@@ -1587,14 +1544,9 @@ function _renderMapInner(){
     if(vpceIds.has(id))return;
     const gw=pos.gw,gG=ndL.append('g').attr('class','gw-node').attr('data-gwid',id),col=gcv(gw.type);
     gG.append('circle').attr('cx',pos.x).attr('cy',pos.y).attr('r',GR).attr('fill','var(--bg-primary)').attr('stroke',col).attr('stroke-width',2);
-    gG.append('text').attr('class','gw-label').attr('x',pos.x).attr('y',pos.y+1).attr('text-anchor','middle').attr('dominant-baseline','middle').attr('fill',col).text(gw.type);
-    const nm=gwNames[gw.id];
-    const lblY=pos.y+GR+14;
-    const lblTxt=nm&&nm!==gw.id?nm:sid(gw.id);
-    const lblClass=nm&&nm!==gw.id?'gw-name':'gw-id';
-    const tw=lblTxt.length*7+18;
-    gG.append('rect').attr('x',pos.x-tw/2).attr('y',lblY-10).attr('width',tw).attr('height',18).attr('rx',4).attr('class','gw-label-bg').attr('fill','var(--overlay-bg)').attr('stroke','var(--hover-bg)').attr('stroke-width',.5);
-    gG.append('text').attr('class',lblClass).attr('x',pos.x).attr('y',lblY).attr('text-anchor','middle').text(lblTxt);
+    MapLabels.gateway(gG, {x:pos.x, y:pos.y, radius:GR, type:gw.type, color:col,
+      name:gwNames[id]!==id?gwNames[id]:'', id:sid(id), width:isShared(gw.type)?66:220});
+    const nm=gwNames[id];
     gG.on('mouseenter',function(){
       if(_hlLocked) return;
       hlGw(id);
@@ -1641,7 +1593,7 @@ function _renderMapInner(){
     
     // Draw NET connections: L-shaped paths from bus-bar to each IGW.
     // Each IGW gets its own L-bend: horizontal from NET node at bus-bar Y,
-    // then vertical down to IGW. No continuous bus bar — eliminates dead ends.
+    // then vertical down to IGW. No continuous bus bar / eliminates dead ends.
     const connectedIgwIds=new Set(Object.keys(tG).map(k=>k.split('|')[0]));
     const connectedIgwList=iGwList.filter(p=>connectedIgwIds.has(p.gw.id));
     // Group by X to handle stacked gateways at same position
@@ -1688,9 +1640,7 @@ function _renderMapInner(){
     const vpcVpces=vpceByVpc[vl.vpc.VpcId]||[];
     if(!vpcVpces.length)return;
     const nw=70,nh=16;
-    // Position at bottom-left inside VPC; shift right past account stripe if present
-    const stripeOff=(_multiAccount&&vl.vpc._accountId!=='default')?14:0;
-    const gx=vl.x+nw/2+8+stripeOff;
+    const gx=vl.x+VP+nw/2;
     const ny=vl.y+vl.h-nh-8;
     const eG=ndL.append('g').attr('class','vpce-summary').style('cursor','pointer');
     eG.append('rect').attr('x',gx-nw/2).attr('y',ny).attr('width',nw).attr('height',nh).attr('rx',3)
@@ -2091,12 +2041,12 @@ function _renderMapInner(){
     _setMapContentBounds({x:contentLeft,y:contentTop,width:contentRight-contentLeft,height:contentBottom-contentTop});
   }
   document.getElementById('legend').style.display='flex';
-  if(_isMobile())document.getElementById('legend').classList.add('collapsed');
+  if(_isMobile())document.getElementById('legend').open=false;
   document.getElementById('exportBar').style.display='flex';
   document.getElementById('bottomToolbar').style.display='flex';
   if(typeof _fitMapWhenReady==='function')_fitMapWhenReady();
-  else setTimeout(()=>d3.select('#zoomFit').dispatch('click'),100);
-  }catch(e){console.error('renderMap error:',e);showToast('Render error — see console',4000);document.getElementById('loadingOverlay').style.display='none'}
+  else { MapLabels.layout(document.getElementById('mapSvg')); setTimeout(()=>d3.select('#zoomFit').dispatch('click'),100); }
+  }catch(e){console.error('renderMap error:',e);showToast('The map could not be drawn. See the console for details.',4000);document.getElementById('loadingOverlay').style.display='none'}
 }
 
 document.getElementById('renderBtn').addEventListener('click',function(){

@@ -2,8 +2,9 @@
 // DOM rendering functions (_renderClassificationTab, _renderIAMTab, _openRulesEditor)
 // live in app-core.js due to dual-state and unified dashboard coupling.
 
+import { getSubnetVisibility } from './map-counts.js';
 import { rlCtx, complianceFindings } from './state.js';
-import { esc, gn, safeParse, resourceOverrideKey } from './utils.js';
+import { esc, gn, safeParse, getLoadBalancerLabel, resourceOverrideKey } from './utils.js';
 import { _stmtArr, _safePolicyParse, parseIAMData } from './iam-engine.js';
 import { escHtml } from './timeline.js';
 
@@ -134,8 +135,8 @@ function _buildInventoryData() {
   });
   // 2. Subnets
   (ctx.subnets || []).forEach(function(s) {
-    const isPub = ctx.pubSubs && ctx.pubSubs.has(s.SubnetId);
-    rows.push(mkRow(s.SubnetId, 'Subnet', tag(s) || s.SubnetId, s, { vpcId: s.VpcId, az: s.AvailabilityZone || '', config: (s.CidrBlock || '') + ' ' + (isPub ? 'public' : 'private'), state: s.State || '' }));
+    const visibility = getSubnetVisibility(ctx,s).toLowerCase();
+    rows.push(mkRow(s.SubnetId, 'Subnet', tag(s) || s.SubnetId, s, { vpcId: s.VpcId, az: s.AvailabilityZone || '', config: (s.CidrBlock || '') + ' ' + visibility, state: s.State || '' }));
   });
   // 3. EC2
   (ctx.instances || []).forEach(function(i) {
@@ -165,7 +166,7 @@ function _buildInventoryData() {
   });
   // 7. ALB
   (ctx.albs || []).forEach(function(a) {
-    rows.push(mkRow(a.LoadBalancerName, 'ALB', a.LoadBalancerName, a, { vpcId: a.VpcId || '', config: (a.Type || 'application') + ' ' + (a.Scheme || ''), state: a.State ? a.State.Code || '' : '' }));
+    rows.push(mkRow(a.LoadBalancerName, getLoadBalancerLabel(a.Type), a.LoadBalancerName, a, { vpcId: a.VpcId || '', config: [a.Type,a.Scheme].filter(Boolean).join(' '), state: a.State ? a.State.Code || '' : '' }));
   });
   // 8. ElastiCache
   (ctx.ecacheClusters || []).forEach(function(ec) {
@@ -488,7 +489,7 @@ function runClassificationEngine(ctx) {
     const sc = _scoreClassification(name, 'alb', vpcName, null, tm);
     const tier = overrideFor(alb,'ALB',name) || sc.tier;
     const meta = _TIER_RPO_RTO[tier];
-    addResult(alb,{ id: name, name: name, type: 'ALB', tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(alb,'ALB',name), vpcId: vpcId, vpcName: vpcName, tags: tm });
+    addResult(alb,{ id: name, name: name, type: getLoadBalancerLabel(alb.Type), tier: tier, rpo: meta.rpo, rto: meta.rto, auto: !overrideFor(alb,'ALB',name), vpcId: vpcId, vpcName: vpcName, tags: tm });
   });
   // Classify Lambda
   (ctx.lambdaFns || []).forEach(function(fn) {

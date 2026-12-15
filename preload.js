@@ -18,17 +18,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportFile: (data, defaultName, filters) =>
     ipcRenderer.invoke('file:export', { data, defaultName, filters }),
 
-  // ── BUDR Export ──────────────────────────────────────────────
-  exportBUDRXlsx: (jsonData) =>
-    ipcRenderer.invoke('budr:export-xlsx', { jsonData }),
-
   // ── AWS CLI ───────────────────────────────────────────────────
 
   checkCli: () =>
     ipcRenderer.invoke('aws:check-cli'),
 
-  scanAWS: (opts) =>
-    ipcRenderer.invoke('aws:scan', opts),
+  scanProfiles: () => ipcRenderer.invoke('aws:profiles'),
+  checkScanIdentity: input => ipcRenderer.invoke('aws:identity', input),
+  discardScanIdentity: () => ipcRenderer.send('aws:identity:discard'),
+  scanAWS: ({profile, region}) =>
+    ipcRenderer.invoke('aws:scan', {profile, region, guided:true}),
 
   abortScan: () =>
     ipcRenderer.send('aws:scan:abort'),

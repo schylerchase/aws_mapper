@@ -1,4 +1,4 @@
-// Design Mode — pure logic, state, constants, and validation engine
+// Design Mode / pure logic, state, constants, and validation engine
 // Extracted from index.html DESIGN MODE region (lines 3535-4502)
 // DOM-dependent functions (showDesignForm, renderChangeLog, injectDesignToolbar,
 // exportDesignPlan) remain inline in index.html.
@@ -106,7 +106,7 @@ export function validateDesignChange(change, ctx) {
     if (prefix < _awsConstraints.vpc.cidrPrefixMin || prefix > _awsConstraints.vpc.cidrPrefixMax)
       errors.push('VPC CIDR must be /16 to /28, got /' + prefix);
     const isRfc1918 = _awsConstraints.vpc.rfc1918.some(r => cidrContains(r, p.CidrBlock));
-    if (!isRfc1918) warnings.push('CIDR ' + p.CidrBlock + ' is not RFC 1918 — private subnets may have issues');
+    if (!isRfc1918) warnings.push('CIDR ' + p.CidrBlock + ' is outside the private RFC 1918 address ranges.');
     if (_awsConstraints.vpc.reservedCidrs.some(r => cidrOverlap(p.CidrBlock, r)))
       warnings.push('172.17.0.0/16 conflicts with Docker/SageMaker internal ranges');
     vpcs.forEach(v => { if (cidrOverlap(p.CidrBlock, v.CidrBlock)) errors.push('Overlaps existing VPC ' + gn(v, v.VpcId) + ' (' + v.CidrBlock + ')'); });
@@ -130,7 +130,7 @@ export function validateDesignChange(change, ctx) {
     warnings.push(usable + ' usable IPs (' + _awsConstraints.subnet.reservedIps + ' reserved by AWS)');
     // HA check: is there a subnet in another AZ for this VPC?
     const otherAZSubs = vpcSubs.filter(s => s.AvailabilityZone && s.AvailabilityZone !== p.AZ);
-    if (vpcSubs.length > 0 && otherAZSubs.length === 0) warnings.push('All subnets in same AZ — consider multi-AZ for high availability');
+    if (vpcSubs.length > 0 && otherAZSubs.length === 0) warnings.push('All subnets are in one availability zone. Use multiple zones for high availability.');
   }
 
   if (change.action === 'split_subnet') {
@@ -140,7 +140,7 @@ export function validateDesignChange(change, ctx) {
       const newPrefix = prefix + 1;
       const usable = Math.pow(2, 32 - newPrefix) - _awsConstraints.subnet.reservedIps;
       warnings.push('Each half: /' + newPrefix + ' = ' + usable + ' usable IPs');
-      if (usable < 16) warnings.push('Very small subnets — limited IP capacity');
+      if (usable < 16) warnings.push('These subnets have few available IP addresses.');
     }
     const insts = ctx ? (ctx.instBySub || {})[change.target.SubnetId] || [] : [];
     if (insts.length) warnings.push(insts.length + ' instance(s) will require IP-based migration');
@@ -162,7 +162,7 @@ export function validateDesignChange(change, ctx) {
       if (subnetAZ) {
         const azNats = nats.filter(n => n.State !== 'deleted' && (subnets.find(s => s.SubnetId === n.SubnetId) || {}).AvailabilityZone === subnetAZ);
         if (azNats.length >= _awsConstraints.nat.maxPerAz) errors.push('Exceeds limit of ' + _awsConstraints.nat.maxPerAz + ' NAT Gateways in ' + subnetAZ);
-        else if (azNats.length > 0) warnings.push(subnetAZ + ' already has ' + azNats.length + ' NAT GW(s) — AWS recommends 1 per AZ');
+        else if (azNats.length > 0) warnings.push(subnetAZ + ' already has ' + azNats.length + ' NAT gateways in this zone. Check whether another is needed.');
       }
     }
   }
@@ -195,7 +195,7 @@ export function validateDesignChange(change, ctx) {
       errors.push('Exceeds limit of ' + _awsConstraints.securityGroup.maxInboundRules + ' inbound rules per SG');
     (p.IngressRules || []).forEach(r => {
       if (r.CidrIp === '0.0.0.0/0' && r.FromPort !== 80 && r.FromPort !== 443 && r.Protocol !== '-1')
-        warnings.push('Rule allows 0.0.0.0/0 on port ' + r.FromPort + ' — consider restricting source CIDR');
+        warnings.push('Rule allows 0.0.0.0/0 on port ' + r.FromPort + '. Restrict the source CIDR where possible.');
     });
   }
 
@@ -219,11 +219,11 @@ export function validateDesignChange(change, ctx) {
     const t = change.target;
     if (t.ResourceType === 'IGW') {
       const affectedRts = rts.filter(rt => (rt.Routes || []).some(r => r.GatewayId === t.ResourceId));
-      if (affectedRts.length) warnings.push(affectedRts.length + ' route table(s) reference this IGW — subnets will lose internet access');
+      if (affectedRts.length) warnings.push(affectedRts.length + ' route table(s) reference this internet gateway. Removing it will affect those routes.');
     }
     if (t.ResourceType === 'NAT') {
       const affectedRts = rts.filter(rt => (rt.Routes || []).some(r => r.NatGatewayId === t.ResourceId));
-      if (affectedRts.length) warnings.push(affectedRts.length + ' route table(s) route through this NAT — private subnets will lose outbound access');
+      if (affectedRts.length) warnings.push(affectedRts.length + ' route table(s) use this NAT gateway. Removing it will affect those routes.');
     }
     if (t.ResourceType === 'Subnet') {
       const sub = subnets.find(s => s.SubnetId === t.ResourceId);
@@ -289,12 +289,12 @@ export function validateDesignState(changes, ctx) {
     // HA analysis: single-AZ VPCs
     Object.entries(subsByVpc).forEach(([vid, subs]) => {
       const azs = new Set(subs.map(s => s.AvailabilityZone).filter(Boolean));
-      if (subs.length > 1 && azs.size === 1) { const v = (ctx.vpcs || []).find(x => x.VpcId === vid); warnings.push('VPC ' + (v ? gn(v, vid) : vid) + ' — all ' + subs.length + ' subnets in single AZ (' + [...azs][0] + ') — no HA'); }
+      if (subs.length > 1 && azs.size === 1) { const v = (ctx.vpcs || []).find(x => x.VpcId === vid); warnings.push('VPC ' + (v ? gn(v, vid) : vid) + ' / all ' + subs.length + ' subnets in single AZ (' + [...azs][0] + '). These subnets share one failure zone.'); }
     });
     // NAT in private subnet check
     (ctx.nats || []).forEach(n => {
       if (n.SubnetId && ctx.pubSubs && !ctx.pubSubs.has(n.SubnetId))
-        warnings.push('NAT Gateway ' + gn(n, n.NatGatewayId) + ' is in a private subnet — will not function');
+        warnings.push('NAT Gateway ' + gn(n, n.NatGatewayId) + ' is in a private subnet. Check its connectivity type and upstream route.');
     });
     // Peering CIDR overlap check
     const peerPairs = [];
@@ -302,7 +302,7 @@ export function validateDesignState(changes, ctx) {
       const rv = p.RequesterVpcInfo, av = p.AccepterVpcInfo;
       if (rv && av && rv.CidrBlock && av.CidrBlock) {
         if (cidrOverlap(rv.CidrBlock, av.CidrBlock))
-          errors.push('VPC Peering ' + gn(p, p.VpcPeeringConnectionId) + ' — CIDRs overlap: ' + rv.CidrBlock + ' / ' + av.CidrBlock);
+          errors.push('VPC Peering ' + gn(p, p.VpcPeeringConnectionId) + ' has overlapping CIDRs: ' + rv.CidrBlock + ' / ' + av.CidrBlock);
         const pair = [rv.VpcId, av.VpcId].sort().join(':');
         if (peerPairs.includes(pair)) warnings.push('Duplicate peering between ' + rv.VpcId + ' and ' + av.VpcId);
         peerPairs.push(pair);
@@ -313,7 +313,7 @@ export function validateDesignState(changes, ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// Design Apply Functions — mutate textarea JSON via getter/setter callbacks
+// Design Apply Functions / mutate textarea JSON via getter/setter callbacks
 //
 // Each function receives:
 //   ch        - the design change object
@@ -433,13 +433,13 @@ function _applyAddResource(ch, getTa, setTa) {
   } else if (type === 'RDS') {
     const raw = safeParse(getTa('in_rds')); const rds = raw ? ext(raw, ['DBInstances']) : [];
     const id = ch.params.ResourceId || ('db-design-' + Date.now()); ch.params.ResourceId = id;
-    rds.push({ DBInstanceIdentifier: id, DBSubnetGroup: { VpcId: ch.params.VpcId, Subnets: [{ SubnetIdentifier: ch.params.SubnetId }] }, DBInstanceClass: ch.params.InstanceClass || 'db.t3.micro', Engine: ch.params.Engine || 'mysql', DBInstanceStatus: 'available' });
+    rds.push({ DBInstanceIdentifier: id, Tags:[{Key:'Name',Value:ch.params.Name||id}], DBSubnetGroup: { VpcId: ch.params.VpcId, Subnets: [{ SubnetIdentifier: ch.params.SubnetId }] }, DBInstanceClass: ch.params.InstanceClass || 'db.t3.micro', Engine: ch.params.Engine || 'mysql', DBInstanceStatus: 'available' });
     setTa('in_rds', JSON.stringify({ DBInstances: rds }));
     ch._addedIds = [id];
   } else if (type === 'ElastiCache') {
     const raw = safeParse(getTa('in_elasticache')); const clusters = raw ? ext(raw, ['CacheClusters']) : [];
     const id = ch.params.ResourceId || ('cache-design-' + Date.now()); ch.params.ResourceId = id;
-    clusters.push({ CacheClusterId: id, CacheNodeType: ch.params.NodeType || 'cache.t3.micro', Engine: ch.params.Engine || 'redis', CacheClusterStatus: 'available', CacheNodes: [{ CacheNodeId: '0001', Endpoint: { Address: id + '.cache.amazonaws.com', Port: 6379 } }], ConfigurationEndpoint: { Address: id + '.cache.amazonaws.com', Port: 6379 } });
+    clusters.push({ CacheClusterId: id, VpcId:ch.params.VpcId, Tags:[{Key:'Name',Value:ch.params.Name||id}], CacheNodeType: ch.params.NodeType || 'cache.t3.micro', Engine: ch.params.Engine || 'redis', CacheClusterStatus: 'available', CacheNodes: [{ CacheNodeId: '0001', Endpoint: { Address: id + '.cache.amazonaws.com', Port: 6379 } }], ConfigurationEndpoint: { Address: id + '.cache.amazonaws.com', Port: 6379 } });
     setTa('in_elasticache', JSON.stringify({ CacheClusters: clusters }));
     ch._addedIds = [id];
   } else if (type === 'Lambda') {
@@ -457,7 +457,7 @@ function _applyAddResource(ch, getTa, setTa) {
   } else if (type === 'Redshift') {
     const raw = safeParse(getTa('in_redshift')); const clusters = raw ? ext(raw, ['Clusters']) : [];
     const id = ch.params.ResourceId || ('redshift-design-' + Date.now()); ch.params.ResourceId = id;
-    clusters.push({ ClusterIdentifier: id, NodeType: ch.params.NodeType || 'dc2.large', ClusterStatus: 'available', DBName: ch.params.DBName || 'dev', Endpoint: { Address: id + '.redshift.amazonaws.com', Port: 5439 }, VpcId: ch.params.VpcId, ClusterSubnetGroupName: 'design-subnet-group' });
+    clusters.push({ ClusterIdentifier: id, Tags:[{Key:'Name',Value:ch.params.Name||id}], NodeType: ch.params.NodeType || 'dc2.large', ClusterStatus: 'available', DBName: ch.params.DBName || 'dev', Endpoint: { Address: id + '.redshift.amazonaws.com', Port: 5439 }, VpcId: ch.params.VpcId, ClusterSubnetGroupName: 'design-subnet-group' });
     setTa('in_redshift', JSON.stringify({ Clusters: clusters }));
     ch._addedIds = [id];
   }
@@ -511,8 +511,8 @@ function _applyRemoveResource(ch, getTa, setTa) {
 /**
  * Map of action names to apply functions.
  * Each apply fn signature: (change, getTa, setTa)
- *   getTa(id) => string   — read textarea value
- *   setTa(id, val)        — write textarea value
+ *   getTa(id) => string   / read textarea value
+ *   setTa(id, val)        / write textarea value
  */
 export const _designApplyFns = {
   add_vpc: _applyAddVpc,
@@ -595,7 +595,7 @@ export function _generateWarnings() {
   const splits = _designChanges.filter(c => c.action === 'split_subnet');
   if (splits.length) w.push(splits.length + ' subnet split(s) require instance migration');
   const removes = _designChanges.filter(c => c.action === 'remove_resource');
-  if (removes.length) w.push(removes.length + ' resource removal(s) — verify dependencies first');
+  if (removes.length) w.push(removes.length + ' resources marked for removal. Check dependencies first.');
   return w;
 }
 
@@ -638,7 +638,7 @@ export function detectAZs(subnets) {
 // ---------------------------------------------------------------------------
 // Window bridge: expose to inline code that still calls these functions
 // ---------------------------------------------------------------------------
-// Controlled access to design state — prevents unaudited external mutations
+// Controlled access to design state / prevents unaudited external mutations
 Object.defineProperty(window, '_designMode', {
   get() { return _designMode; },
   set(v) { _designMode = v; },
@@ -674,4 +674,4 @@ Object.defineProperty(window, '_designRegion', {
   set(v) { _designRegion = v; },
   configurable: true
 });
-// Window assignments removed — all exports are on window via AppModules spread in main.js
+// Window assignments removed / all exports are on window via AppModules spread in main.js

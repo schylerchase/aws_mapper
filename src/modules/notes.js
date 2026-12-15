@@ -168,7 +168,7 @@ function _renderNoteBadges(){
     const topCat=notes.reduce((best,n)=>{const pri={incident:0,warning:1,todo:2,status:3,owner:4,info:5};return(pri[n.category]||5)<(pri[best]||5)?n.category:best},notes[0].category);
     const badge=nodesLayer.append('g').attr('class','note-badge cat-'+topCat).attr('transform','translate('+(bb.x+bb.width-4)+','+(bb.y+4)+')').style('cursor','pointer');
     badge.append('circle').attr('r',6);
-    badge.append('text').attr('text-anchor','middle').attr('dy','2.5').text(notes.length>1?notes.length:'N');
+    badge.append('text').attr('text-anchor','middle').attr('dominant-baseline','central').text(notes.length>1?notes.length:'N');
     badge.on('click',()=>{openNotesPanel();const f=document.getElementById('notesSearch');if(f){f.value=rid;f.dispatchEvent(new Event('input'))}});
   });
 }
@@ -203,7 +203,7 @@ function _renderComplianceBadges(){
   const vpcRollup={};
   Object.entries(lookup).forEach(([rid,data])=>{
     const el=_mapG.node().querySelector('[data-vpc-id="'+rid+'"],[data-subnet-id="'+rid+'"],[data-gwid="'+rid+'"],[data-id="'+rid+'"]');
-    if(el)return; // Has its own node — badge goes directly on it
+    if(el)return; // Has its own node / badge goes directly on it
     // Try to find VPC for this resource
     let vpcId=null;
     if(_rlCtx){
@@ -229,7 +229,7 @@ function _renderComplianceBadges(){
     const badge=nodesLayer.append('g').attr('class','comp-badge sev-'+data.worst).attr('transform',_compBadgeTransform(el,bb)).style('cursor','pointer');
     badge.node()._compRid=rid;
     badge.append('circle').attr('r',7);
-    badge.append('text').attr('text-anchor','middle').attr('dy','2').text(data.count>9?'9+':data.count);
+    badge.append('text').attr('text-anchor','middle').attr('dominant-baseline','central').text(data.count>9?'9+':data.count);
     badge.on('click',()=>{
       if(_complianceFindings.length){
         renderCompliancePanel(_complianceFindings,{search:rid});
@@ -243,7 +243,7 @@ function _renderComplianceBadges(){
       const existing=lookup[vpcId];
       data.count+=existing.count;
       if((sevOrder[existing.worst]||9)<(sevOrder[data.worst]||9))data.worst=existing.worst;
-      // Remove the direct badge we already placed — we'll replace with merged
+      // Remove the direct badge we already placed / we'll replace with merged
       _mapG.selectAll('.comp-badge').filter(function(){return d3.select(this).attr('transform')&&this._compRid===vpcId}).remove();
     }
     const el=_mapG.node().querySelector('[data-vpc-id="'+vpcId+'"]');
@@ -253,7 +253,7 @@ function _renderComplianceBadges(){
     const badge=nodesLayer.append('g').attr('class','comp-badge sev-'+data.worst).attr('transform',_compBadgeTransform(el,bb)).style('cursor','pointer');
     badge.node()._compRid=vpcId;
     badge.append('circle').attr('r',7);
-    badge.append('text').attr('text-anchor','middle').attr('dy','2').text(data.count>9?'9+':data.count);
+    badge.append('text').attr('text-anchor','middle').attr('dominant-baseline','central').text(data.count>9?'9+':data.count);
     badge.on('click',()=>{
       if(_complianceFindings.length){
         renderCompliancePanel(_complianceFindings,{search:vpcId});

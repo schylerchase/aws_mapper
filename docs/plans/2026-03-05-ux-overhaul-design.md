@@ -1,8 +1,8 @@
-# UX Overhaul Design — Progressive Disclosure
+# UX Overhaul Design / Progressive Disclosure
 
 **Goal**: Reduce information overload for new users while preserving power-user workflows, through progressive disclosure, contextual visibility, and better signposting.
 
-**Approach**: Show less by default, reveal on demand, guide with context. No visual identity changes — refine spacing, hierarchy, and flow within the existing dark-theme aesthetic.
+**Approach**: Show less by default, reveal on demand, guide with context. No visual identity changes / refine spacing, hierarchy, and flow within the existing dark-theme aesthetic.
 
 ---
 
@@ -16,7 +16,7 @@
 - Clicking "Paste JSON" reveals current textarea sections, all collapsed by default except Network
 - Hint text: "Expand sections and paste AWS CLI JSON output"
 - **Sticky "Render Map" button** at sidebar bottom, always visible regardless of scroll
-- After folder import: show **data summary** ("3 VPCs, 12 subnets, 8 EC2, 2 RDS — us-east-1, eu-west-2") with Render button and "Edit Raw Data" link
+- After folder import: show **data summary** ("3 VPCs, 12 subnets, 8 EC2, 2 RDS / us-east-1, eu-west-2") with Render button and "Edit Raw Data" link
 - Text size controls and theme toggle move to a **gear icon popover** in the sidebar header
 
 ## 2. Toolbar Reorganization
@@ -50,7 +50,7 @@
 **Solution**:
 - **Empty state per dashboard tab**: one-line description + required data + action button ("Import Data" or "Load Demo")
 - **First-visit onboarding overlay** (4 steps, tooltip-style popovers):
-  1. "Start here — import your AWS data or try the demo" (sidebar)
+  1. "Start here / import your AWS data or try the demo" (sidebar)
   2. "Your infrastructure map renders here" (canvas)
   3. "Analyze with dashboards" (toolbar dashboard group)
   4. "Export diagrams and reports" (export bar area)
@@ -93,7 +93,7 @@
 ## Success Criteria
 
 - New user can go from app open to rendered map in < 3 clicks
-- No blank/empty panel states — every view has actionable context
+- No blank/empty panel states / every view has actionable context
 - Toolbar shows <= 8 buttons by default on a 1440px-wide screen
 - Power users can access all features within 1 extra click of current workflow
 - All 263 unit tests and 54 E2E tests continue to pass

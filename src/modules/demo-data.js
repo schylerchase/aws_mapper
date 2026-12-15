@@ -1,3 +1,5 @@
+import {partitionDemo, mergeDemoAccounts} from './demo-accounts.js';
+
 // Demo data generator for AWS Network Mapper
 // Generates realistic multi-account AWS topology with compliance findings
 // Extracted from index.html for modularization
@@ -7,8 +9,7 @@
  * Uses seeded PRNG for deterministic output across reloads
  * @returns {Object} AWS infrastructure data (VPCs, subnets, instances, etc.)
  */
-export 
-function generateDemo(){
+function generateTopology(){
   // OPTIMIZED: Seeded PRNG for deterministic demo data (reproducible across reloads)
   let _seed=12345;
   const _random=()=>{_seed=((_seed*1664525+1013904223)|0);return((_seed>>>0)/0x100000000)};
@@ -324,8 +325,8 @@ function generateDemo(){
   // RDS instances - placed in private subnets
   const rdsInstances=[];
   const rdsConfigs=[
-    {vpc:0,name:'prod-primary-db',engine:'aurora-mysql',cls:'db.r6g.xlarge',multi:true,storage:500},
-    {vpc:0,name:'prod-replica-db',engine:'aurora-mysql',cls:'db.r6g.large',multi:false,storage:500},
+    {vpc:0,name:'prod-primary-db',engine:'mysql',cls:'db.r6g.xlarge',multi:true,storage:500},
+    {vpc:0,name:'prod-replica-db',engine:'mysql',cls:'db.r6g.large',multi:false,storage:500},
     {vpc:1,name:'staging-db',engine:'postgres',cls:'db.t3.medium',multi:false,storage:100},
     {vpc:3,name:'data-warehouse-db',engine:'aurora-postgresql',cls:'db.r6g.2xlarge',multi:true,storage:2000},
     {vpc:6,name:'pci-db',engine:'mysql',cls:'db.r6g.large',multi:true,storage:200},
@@ -351,7 +352,7 @@ function generateDemo(){
     {vpc:0,name:'prod-api',cluster:'prod-cluster',tasks:4,cpu:'512',mem:'1024'},
     {vpc:0,name:'prod-worker',cluster:'prod-cluster',tasks:2,cpu:'1024',mem:'2048'},
     {vpc:1,name:'staging-api',cluster:'staging-cluster',tasks:2,cpu:'256',mem:'512'},
-    {vpc:3,name:'data-pipeline',cluster:'data-cluster',tasks:3,cpu:'2048',mem:'4096'},
+    {vpc:7,name:'data-pipeline',cluster:'data-cluster',tasks:3,cpu:'2048',mem:'4096'},
   ];
   ecsConfigs.forEach(ec=>{
     const vpcId=vpcs[ec.vpc]?.VpcId;if(!vpcId)return;
@@ -375,7 +376,7 @@ function generateDemo(){
   const lambdaConfigs=[
     {vpc:0,name:'prod-auth-handler',runtime:'nodejs20.x',mem:256,timeout:30},
     {vpc:0,name:'prod-image-processor',runtime:'python3.12',mem:1024,timeout:300},
-    {vpc:3,name:'data-etl-trigger',runtime:'python3.12',mem:512,timeout:900},
+    {vpc:7,name:'data-etl-trigger',runtime:'python3.12',mem:512,timeout:900},
     {vpc:4,name:'shared-log-shipper',runtime:'nodejs20.x',mem:128,timeout:60},
   ];
   lambdaConfigs.forEach(lc=>{
@@ -399,7 +400,7 @@ function generateDemo(){
   const ecConfigs=[
     {vpc:0,name:'prod-redis',engine:'redis',type:'cache.r6g.large',nodes:3},
     {vpc:1,name:'staging-redis',engine:'redis',type:'cache.t3.micro',nodes:1},
-    {vpc:3,name:'data-redis',engine:'redis',type:'cache.r6g.xlarge',nodes:2},
+    {vpc:7,name:'data-redis',engine:'redis',type:'cache.r6g.xlarge',nodes:2},
   ];
   ecConfigs.forEach(ec=>{
     const vpcId=vpcs[ec.vpc]?.VpcId;if(!vpcId)return;
@@ -418,13 +419,13 @@ function generateDemo(){
 
   // Redshift
   const redshiftClusters=[];
-  if(vpcs[3]){
-    const vpcId=vpcs[3].VpcId;
+  for(const vi of [3,7]){
+    const vpcId=vpcs[vi].VpcId;
     const prvSubs=subnets.filter(s=>s.VpcId===vpcId&&!(s.Tags[0]?.Value||'').includes('public'));
     redshiftClusters.push({
-      ClusterIdentifier:'data-analytics-cluster',NodeType:'ra3.xlplus',
+      ClusterIdentifier:vi===3?'data-analytics-cluster':'dr-analytics-cluster',NodeType:'ra3.xlplus',
       ClusterStatus:'available',NumberOfNodes:4,DBName:'analytics',
-      Endpoint:{Address:'data-analytics-cluster.abc.us-east-1.redshift.amazonaws.com',Port:5439},
+      Endpoint:{Address:(vi===3?'data':'dr')+'-analytics-cluster.abc.us-east-1.redshift.amazonaws.com',Port:5439},
       VpcId:vpcId,ClusterSubnetGroupName:'data-redshift-subnet-group',
       VpcSecurityGroups:sgs.filter(sg=>sg.VpcId===vpcId).slice(0,1).map(sg=>({VpcSecurityGroupId:sg.GroupId,Status:'active'})),
       Encrypted:true,
@@ -487,7 +488,7 @@ function generateDemo(){
        {Effect:'Allow',Action:['logs:CreateLogGroup','logs:CreateLogStream','logs:PutLogEvents'],Resource:'arn:aws:logs:*:111222333444:*'}
      ]}}],
      AttachedManagedPolicies:[{PolicyArn:'arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore',PolicyName:'AmazonSSMManagedInstanceCore'}],
-     RoleLastUsed:{LastUsedDate:new Date().toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-11-15T12:00:00Z'}},
     {RoleName:'LambdaExecutionRole',Arn:'arn:aws:iam::111222333444:role/LambdaExecutionRole',
      CreateDate:'2024-02-01T00:00:00Z',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{Service:'lambda.amazonaws.com'},Action:'sts:AssumeRole'}]},
@@ -496,7 +497,7 @@ function generateDemo(){
        {Effect:'Allow',Action:['dynamodb:GetItem','dynamodb:PutItem','dynamodb:Query','dynamodb:UpdateItem','dynamodb:DeleteItem'],Resource:'arn:aws:dynamodb:us-east-1:111222333444:table/prod-*'}
      ]}}],
      AttachedManagedPolicies:[],
-     RoleLastUsed:{LastUsedDate:new Date().toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-11-15T12:00:00Z'}},
     {RoleName:'ECSTaskRole',Arn:'arn:aws:iam::111222333444:role/ECSTaskRole',
      CreateDate:'2024-03-10T00:00:00Z',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{Service:'ecs-tasks.amazonaws.com'},Action:'sts:AssumeRole'}]},
@@ -506,13 +507,13 @@ function generateDemo(){
        {Effect:'Allow',Action:['sqs:SendMessage','sqs:ReceiveMessage','sqs:DeleteMessage'],Resource:'arn:aws:sqs:us-east-1:111222333444:prod-*'}
      ]}}],
      AttachedManagedPolicies:[],
-     RoleLastUsed:{LastUsedDate:new Date().toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-11-15T12:00:00Z'}},
     {RoleName:'AdminRole',Arn:'arn:aws:iam::111222333444:role/AdminRole',
      CreateDate:'2023-06-01T00:00:00Z',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{AWS:'arn:aws:iam::111222333444:root'},Action:'sts:AssumeRole'}]},
      RolePolicyList:[],
      AttachedManagedPolicies:[{PolicyArn:'arn:aws:iam::aws:policy/AdministratorAccess',PolicyName:'AdministratorAccess'}],
-     RoleLastUsed:{LastUsedDate:new Date(Date.now()-86400000).toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-11-14T12:00:00Z'}},
     {RoleName:'ReadOnlyRole',Arn:'arn:aws:iam::111222333444:role/ReadOnlyRole',
      CreateDate:'2024-04-15T00:00:00Z',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{AWS:'arn:aws:iam::111222333444:root'},Action:'sts:AssumeRole'}]},
@@ -520,7 +521,7 @@ function generateDemo(){
        {Effect:'Allow',Action:['ec2:Describe*','s3:Get*','s3:List*','rds:Describe*','lambda:List*','lambda:Get*','ecs:Describe*','ecs:List*','iam:Get*','iam:List*','cloudwatch:Get*','cloudwatch:List*','logs:Describe*','logs:Get*'],Resource:'*'}
      ]}}],
      AttachedManagedPolicies:[],
-     RoleLastUsed:{LastUsedDate:new Date().toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-11-15T12:00:00Z'}},
     {RoleName:'DeployRole',Arn:'arn:aws:iam::111222333444:role/DeployRole',
      CreateDate:'2024-05-20T00:00:00Z',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{AWS:'arn:aws:iam::111222333444:root'},Action:'sts:AssumeRole',Condition:{Bool:{'aws:MultiFactorAuthPresent':'true'}}}]},
@@ -530,7 +531,7 @@ function generateDemo(){
        {Effect:'Allow',Action:['ec2:DescribeInstances','ec2:DescribeInstanceStatus'],Resource:'*'}
      ]}}],
      AttachedManagedPolicies:[],
-     RoleLastUsed:{LastUsedDate:new Date().toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-11-15T12:00:00Z'}},
     {RoleName:'CrossAccountRole',Arn:'arn:aws:iam::111222333444:role/CrossAccountRole',
      CreateDate:'2024-06-01T00:00:00Z',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{AWS:'arn:aws:iam::555666777888:root'},Action:'sts:AssumeRole'}]},
@@ -538,7 +539,7 @@ function generateDemo(){
        {Effect:'Allow',Action:['s3:GetObject','s3:ListBucket'],Resource:['arn:aws:s3:::shared-data','arn:aws:s3:::shared-data/*']}
      ]}}],
      AttachedManagedPolicies:[],
-     RoleLastUsed:{LastUsedDate:new Date(Date.now()-7776000000).toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-06-01T00:00:00Z'}},
     {RoleName:'DataAnalystRole',Arn:'arn:aws:iam::111222333444:role/DataAnalystRole',
      CreateDate:'2024-07-01T00:00:00Z',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{AWS:'arn:aws:iam::111222333444:root'},Action:'sts:AssumeRole'}]},
@@ -547,13 +548,13 @@ function generateDemo(){
        {Effect:'Allow',Action:'redshift:*',Resource:'*'}
      ]}}],
      AttachedManagedPolicies:[],
-     RoleLastUsed:{LastUsedDate:new Date().toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-11-15T12:00:00Z'}},
     {RoleName:'AWSServiceRoleForECS',Arn:'arn:aws:iam::111222333444:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS',
      CreateDate:'2023-01-01T00:00:00Z',Path:'/aws-service-role/ecs.amazonaws.com/',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{Service:'ecs.amazonaws.com'},Action:'sts:AssumeRole'}]},
      RolePolicyList:[],
      AttachedManagedPolicies:[{PolicyArn:'arn:aws:iam::aws:policy/aws-service-role/AmazonECSServiceRolePolicy',PolicyName:'AmazonECSServiceRolePolicy'}],
-     RoleLastUsed:{LastUsedDate:new Date().toISOString()}},
+     RoleLastUsed:{LastUsedDate:'2026-11-15T12:00:00Z'}},
     {RoleName:'SecurityAuditRole',Arn:'arn:aws:iam::111222333444:role/SecurityAuditRole',
      CreateDate:'2024-08-01T00:00:00Z',
      AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{AWS:'arn:aws:iam::111222333444:root'},Action:'sts:AssumeRole'}]},
@@ -562,7 +563,7 @@ function generateDemo(){
        {PolicyArn:'arn:aws:iam::aws:policy/SecurityAudit',PolicyName:'SecurityAudit'},
        {PolicyArn:'arn:aws:iam::aws:policy/ReadOnlyAccess',PolicyName:'ReadOnlyAccess'}
      ],
-     RoleLastUsed:{LastUsedDate:new Date().toISOString()}}
+     RoleLastUsed:{LastUsedDate:'2026-11-15T12:00:00Z'}}
   ];
   const iamUsers=[
     {UserName:'admin-user',Arn:'arn:aws:iam::111222333444:user/admin-user',
@@ -623,4 +624,12 @@ function generateDemo(){
     cf:{DistributionList:{Items:cfDistributions}},
     iam:{RoleDetailList:iamRoles,UserDetailList:iamUsers,Policies:iamPolicies}
   };
+}
+
+export function generateDemoContexts(){
+  return partitionDemo(generateTopology());
+}
+
+export function generateDemo(contexts=generateDemoContexts()){
+  return mergeDemoAccounts(contexts);
 }

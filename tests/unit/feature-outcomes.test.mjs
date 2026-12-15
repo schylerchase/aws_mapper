@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const {placementKey}=require('../support/placement-coverage.cjs');
+const {featureOutcomes}=require('../support/feature-outcomes.cjs');
+
+test('interacting with a control cannot satisfy a missing placement or feature outcome',()=>{
+  const clicks=[{id:'resource-card/grid/RDS',interactedIn:['passing click test']}];
+  const empty=featureOutcomes(new Set(),new Map(),clicks);
+  assert.equal(empty.placements.length,20);
+  assert.ok(empty.missing.includes('grid/RDS'));
+  assert.ok(empty.missing.includes('Dashboard: reports'));
+  assert.ok(empty.workflows.every(row=>row.evidence),'each registered dashboard needs a named outcome test');
+  const knownTests=new Set(empty.workflows.map(row=>row.evidence));
+  const checked=new Map(empty.placements.map(row=>[row.placement,'synthetic assertion']));
+  const compared=new Map(empty.visuals.map(row=>[row.view,'reviewed screenshot']));
+  const visualGap=featureOutcomes(knownTests,checked,clicks,new Map(),'win32');
+  assert.ok(visualGap.missing.includes('Visual: map/selected-copy'));
+  const complete=featureOutcomes(knownTests,checked,clicks,compared);
+  assert.deepEqual(complete.missing,[]);
+  const noTransitions=featureOutcomes(knownTests,checked,clicks,compared,'win32',new Map());
+  assert.ok(noTransitions.missing.includes('Network trace'));
+  assert.ok(noTransitions.missing.includes('Dashboard: appsummary'));
+  const extra=featureOutcomes(knownTests,checked,[...clicks,{id:'resource-card/grid/NewCard',interactedIn:['passing click test']}],compared);
+  assert.deepEqual(extra.missing,['grid/NewCard']);
+  checked.delete('landingzone/RDS');
+  assert.deepEqual(featureOutcomes(knownTests,checked,clicks,compared).missing,['landingzone/RDS']);
+  assert.equal(placementKey('grid','VOL'),'grid/EBS');
+  assert.equal(placementKey('landingzone','FN'),'landingzone/Lambda');
+});

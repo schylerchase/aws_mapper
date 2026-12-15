@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { BASE, loadDemo, countElements, captureErrors } = require('./helpers');
 
 test.describe('App Load & Demo Data', () => {
@@ -55,6 +55,10 @@ test.describe('App Load & Demo Data', () => {
   test('zoom controls keep map transform finite', async ({ page }) => {
     await loadDemo(page);
     const root = page.locator('#mapSvg .map-root');
+    await page.locator('#zoomFit').click();
+    await expect.poll(()=>root.evaluate(node=>node.getScreenCTM().a)).toBeLessThan(0.8);
+    await expect(page.locator('#mapSvg')).not.toHaveClass(/map-moving|map-rendering/);
+    const initialScale=await root.evaluate(node=>node.getScreenCTM().a);
     const before = await root.getAttribute('transform');
     await page.locator('#zoomIn').click();
     await page.waitForFunction((initial) => {
@@ -62,26 +66,31 @@ test.describe('App Load & Demo Data', () => {
       const transform = rootEl && rootEl.getAttribute('transform');
       return transform && transform !== initial && !/NaN|Infinity/.test(transform);
     }, before, { timeout: 5000 });
+    await expect.poll(()=>root.evaluate(node=>node.getScreenCTM().a)).toBeGreaterThan(initialScale);
     await expect(page.locator('#zoomLevel')).toContainText('%');
   });
 
   test('zoom controls pause expensive SVG animation while easing', async ({ page }) => {
     await loadDemo(page);
-    const state = await page.evaluate(async () => {
-      const main = document.querySelector('.main');
-      const line = document.querySelector('.route-trunk.animated,.route-line.route-structural,.peering-line');
-      const before = document.querySelector('#mapSvg .map-root')?.getAttribute('transform') || '';
-      document.getElementById('zoomIn').click();
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      return {
-        moving: main?.classList.contains('map-moving'),
-        playState: line ? getComputedStyle(line).animationPlayState : null,
-        changed: (document.querySelector('#mapSvg .map-root')?.getAttribute('transform') || '') !== before
-      };
+    await expect(page.locator('#mapSvg')).not.toHaveClass(/map-moving|map-rendering/);
+    const state = await page.evaluate(() => {
+      const main=document.querySelector('.main'),root=document.querySelector('#mapSvg .map-root');
+      const line=document.querySelector('.route-trunk.animated,.route-line.route-structural,.peering-line');
+      const before=root.getAttribute('transform');
+      return new Promise((resolve,reject)=>{
+        const observer=new MutationObserver(()=>{
+          if(root.getAttribute('transform')===before)return;
+          observer.disconnect();clearTimeout(timer);
+          resolve({moving:main.classList.contains('map-moving'),playState:getComputedStyle(line).animationPlayState,before,after:root.getAttribute('transform')});
+        });
+        const timer=setTimeout(()=>{observer.disconnect();reject(new Error('Zoom never changed the map transform'))},5000);
+        observer.observe(root,{attributes:true,attributeFilter:['transform']});
+        document.getElementById('zoomIn').click();
+      });
     });
     expect(state.moving).toBe(true);
     expect(state.playState).toBe('paused');
-    expect(state.changed).toBe(true);
+    expect(state.after).not.toBe(state.before);
     await page.waitForFunction(() => !document.querySelector('.main')?.classList.contains('map-moving'), null, { timeout: 5000 });
   });
 
@@ -121,29 +130,27 @@ test.describe('App Load & Demo Data', () => {
 
   test('Safari zoom uses live CSS transform without stopping idle dash flow', async ({ page }) => {
     await loadDemo(page);
-    const state = await page.evaluate(async () => {
+    const svg=page.locator('#mapSvg'),root=svg.locator('.map-root');
+    await expect(svg).not.toHaveClass(/map-moving|map-rendering/);
+    const point=await svg.evaluate(el=>{
       document.documentElement.classList.add('safari-browser');
-      const root = document.querySelector('#mapSvg .map-root');
-      const line = document.querySelector('.route-trunk.animated,.route-line.route-structural,.peering-line');
-      if (!root || !line) return null;
-      const beforeAttr = root.getAttribute('transform') || '';
-      document.getElementById('zoomIn').click();
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      const duringStyle = root.style.transform || root.style.webkitTransform || '';
-      const duringAttr = root.getAttribute('transform') || '';
-      const playState = getComputedStyle(line).animationPlayState;
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const afterStyle = root.style.transform || root.style.webkitTransform || '';
-      const afterAttr = root.getAttribute('transform') || '';
-      document.documentElement.classList.remove('safari-browser');
-      return { beforeAttr, duringStyle, duringAttr, playState, afterStyle, afterAttr };
+      const box=el.getBoundingClientRect();
+      for(const fy of [.15,.35,.55])for(const fx of [.5,.65,.8]){
+        const x=box.left+box.width*fx,y=box.top+box.height*fy;
+        if(document.elementFromPoint(x,y)===el)return {x,y};
+      }
+      throw new Error('No blank map surface for gesture test');
     });
-    expect(state).not.toBeNull();
-    expect(state.duringStyle).toContain('translate');
-    expect(state.duringAttr).toBe(state.beforeAttr);
-    expect(state.playState).not.toBe('paused');
-    expect(state.afterStyle).toBe('');
-    expect(state.afterAttr).not.toBe(state.beforeAttr);
+    const before=await root.getAttribute('transform');
+    await page.mouse.move(point.x,point.y);await page.mouse.down();
+    try{
+      await page.mouse.move(point.x+35,point.y+20,{steps:3});
+      await expect.poll(()=>root.evaluate(el=>el.style.transform)).toContain('translate');
+      expect(await root.getAttribute('transform')).toBe(before);
+      await expect(svg.locator('.route-trunk.animated,.route-line.route-structural,.peering-line').first()).not.toHaveCSS('animation-play-state','paused');
+    }finally{await page.mouse.up()}
+    await expect.poll(()=>root.evaluate(el=>el.style.transform)).toBe('');
+    await expect.poll(()=>root.getAttribute('transform')).not.toBe(before);
   });
 
   test('toolbar dock buttons are visible', async ({ page }) => {

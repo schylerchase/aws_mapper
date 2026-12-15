@@ -31,6 +31,10 @@ test('watch rebuilds transitive export modules and refreshes their HTML cache ha
     for(const [name,data] of Object.entries(files)) { const target=path.join(dir,name);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,data); }
     fs.mkdirSync(path.join(dir,'dist'));
     fs.copyFileSync(path.join(ROOT,'build.js'),path.join(dir,'build.js'));
+    fs.mkdirSync(path.join(dir,'scripts'));
+    for(const file of ['sync-collector-catalog.cjs','collector-catalog.json','export-aws-data.sh','export-aws-data.ps1']){
+      fs.copyFileSync(path.join(ROOT,'scripts',file),path.join(dir,'scripts',file));
+    }
     child=spawn(process.execPath,['build.js','--watch'],{cwd:dir,env:{...process.env,NODE_PATH:path.join(ROOT,'node_modules')},stdio:'ignore'});
     const bundle=path.join(dir,'dist/core.bundle.js');
     const html=()=>fs.readFileSync(path.join(dir,'index.html'),'utf8');

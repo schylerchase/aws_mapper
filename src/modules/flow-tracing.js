@@ -1,5 +1,5 @@
-// Flow Tracing — pure logic extracted from index.html FLOW TRACING region
-// Zero SVG/DOM rendering — all render functions stay inline
+// Flow Tracing / pure logic extracted from index.html FLOW TRACING region
+// Zero SVG/DOM rendering / all render functions stay inline
 // Imports network evaluation from the already-extracted network-rules module
 
 import {
@@ -89,7 +89,7 @@ export function resetFlowState() {
 }
 
 // ---------------------------------------------------------------------------
-// suggestPort — map resource type to a sensible default port
+// suggestPort / map resource type to a sensible default port
 // ---------------------------------------------------------------------------
 export function suggestPort(targetType, targetResource) {
   if (targetType === 'rds') return (targetResource && targetResource.Endpoint && targetResource.Endpoint.Port) || 3306;
@@ -102,7 +102,7 @@ export function suggestPort(targetType, targetResource) {
 }
 
 // ---------------------------------------------------------------------------
-// hopTypeLabel — human-readable labels for hop types
+// hopTypeLabel / human-readable labels for hop types
 // ---------------------------------------------------------------------------
 const HOP_TYPE_LABELS = {
   'source': 'Source',
@@ -126,7 +126,7 @@ export function hopTypeLabel(type) {
 }
 
 // ---------------------------------------------------------------------------
-// resolveNetworkPosition — map a resource reference to its network position
+// resolveNetworkPosition / map a resource reference to its network position
 // Returns {subnetId, vpcId, cidr, sgs, name, ip?} or null
 // ---------------------------------------------------------------------------
 export function resolveNetworkPosition(type, id, ctx) {
@@ -275,7 +275,7 @@ export function resolveNetworkPosition(type, id, ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// resolveClickTarget — map an SVG element to {type, id}
+// resolveClickTarget / map an SVG element to {type, id}
 // NOTE: This function requires a DOM element parameter. It reads data
 // attributes from the SVG tree and calls buildResTree (which must be
 // provided by the caller or left in the global scope).
@@ -316,7 +316,7 @@ export function resolveClickTarget(el, ctx, buildResTreeFn) {
 }
 
 // ---------------------------------------------------------------------------
-// traceInternetToResource — path from Internet to a resource
+// traceInternetToResource / path from Internet to a resource
 // ---------------------------------------------------------------------------
 export function traceInternetToResource(target, config, ctx, opts) {
   const path = []; let hopN = 1;
@@ -368,7 +368,7 @@ export function traceInternetToResource(target, config, ctx, opts) {
 }
 
 // ---------------------------------------------------------------------------
-// traceResourceToInternet — path from a resource outbound to the Internet
+// traceResourceToInternet / path from a resource outbound to the Internet
 // ---------------------------------------------------------------------------
 // NAT traffic crosses its subnet ACL on both sides of the translation.
 export function evaluateNatSubnetACLs(nat, source, config, ctx, opts) {
@@ -461,7 +461,7 @@ export function traceResourceToInternet(source, config, ctx, opts) {
 }
 
 // ---------------------------------------------------------------------------
-// traceFlowLeg — single-hop leg evaluation (dispatches to the right tracer)
+// traceFlowLeg / single-hop leg evaluation (dispatches to the right tracer)
 // ---------------------------------------------------------------------------
 export function traceFlowLeg(source, target, config, ctx, opts) {
   if (source.type === 'internet') return traceInternetToResource(target, config, ctx, opts);
@@ -470,7 +470,7 @@ export function traceFlowLeg(source, target, config, ctx, opts) {
 }
 
 // ---------------------------------------------------------------------------
-// traceFlow — main flow evaluation engine (resource-to-resource within VPCs)
+// traceFlow / main flow evaluation engine (resource-to-resource within VPCs)
 // ---------------------------------------------------------------------------
 function evaluateFlowResponseACLs(sourceNacl, targetNacl, config, sourceCidr, targetCidr) {
   const protocol = String(config.protocol).toLowerCase();
@@ -686,7 +686,7 @@ export function traceFlow(source, target, config, ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// findAlternatePaths — find alternate routes via intermediary resources
+// findAlternatePaths / find alternate routes via intermediary resources
 // ---------------------------------------------------------------------------
 export function findAlternatePaths(source, target, config, ctx) {
   if (!ctx) return [];

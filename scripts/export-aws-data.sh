@@ -1,307 +1,283 @@
 #!/usr/bin/env bash
-# ─────────────────────────────────────────────────────────────────
-# AWS Network Mapper — Data Export Script
-# Exports all AWS CLI data needed for the web-based mapper tool.
-# Outputs individual JSON files into a timestamped directory.
-#
-# Usage:
-#   ./export-aws-data.sh                   # default profile + region
-#   ./export-aws-data.sh -p prod -r us-west-2
-#   ./export-aws-data.sh -p prod -r us-east-1 -o ./my-export
-#   ./export-aws-data.sh -p prod -a         # all regions
-#
-# The output folder can be dragged onto the mapper's "UPLOAD JSON FILES"
-# button, or files can be pasted individually into text areas.
-# ─────────────────────────────────────────────────────────────────
-set -euo pipefail
-
-PROFILE=""
-REGION=""
-OUTDIR=""
-ALL_REGIONS=""
-
-usage() {
-  echo "Usage: $0 [-p aws-profile] [-r region] [-a] [-o output-dir]"
-  echo "  -p  AWS CLI profile (optional, uses default if omitted)"
-  echo "  -r  AWS region (optional, uses CLI default if omitted)"
-  echo "  -a  Export all regions (discovers regions via EC2 API)"
-  echo "  -o  Output directory (optional, creates timestamped dir)"
-  exit 1
-}
-
-while getopts "p:r:o:ah" opt; do
-  case $opt in
-    p) PROFILE="$OPTARG" ;;
-    r) REGION="$OPTARG" ;;
-    o) OUTDIR="$OPTARG" ;;
-    a) ALL_REGIONS="1" ;;
-    h) usage ;;
-    *) usage ;;
-  esac
+# AWS Network Mapper inventory. The profile and region follow AWS CLI configuration.
+# Examples: ./export-aws-data.sh -p staging -r us-west-2 -o ./new-export
+#           ./export-aws-data.sh -P dev,staging -a
+# Requires AWS CLI and Python 3. Collection errors are recorded in _export-log.json.
+set -eu
+python_bin=""
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys;sys.exit(sys.version_info < (3,7))' >/dev/null 2>&1; then
+    python_bin="$candidate"; break
+  fi
 done
+if [ -z "$python_bin" ]; then echo 'Python 3.7+ is required to process inventory JSON.' >&2; exit 1; fi
+exec "$python_bin" - "$@" <<'MAPPER_PYTHON'
+import argparse
+import concurrent.futures
+import datetime
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import sys
 
-# Validate inputs — only allow safe characters
-if [[ -n "$PROFILE" && ! "$PROFILE" =~ ^[a-zA-Z0-9_-]+$ ]]; then
-  echo "ERROR: Invalid profile name. Use only letters, numbers, hyphens, underscores." >&2
-  exit 1
-fi
-if [[ -n "$REGION" && ! "$REGION" =~ ^[a-zA-Z0-9-]+$ ]]; then
-  echo "ERROR: Invalid region name. Use only letters, numbers, hyphens." >&2
-  exit 1
-fi
+# Synchronized from scripts/collector-catalog.json.
+CATALOG = json.loads(r'''[
+  {"label":"VPCs","file":"vpcs.json","cmd":["ec2","describe-vpcs"],"paths":["Vpcs"]},
+  {"label":"Subnets","file":"subnets.json","cmd":["ec2","describe-subnets"],"paths":["Subnets"]},
+  {"label":"Route Tables","file":"route-tables.json","cmd":["ec2","describe-route-tables"],"paths":["RouteTables"]},
+  {"label":"Security Groups","file":"security-groups.json","cmd":["ec2","describe-security-groups"],"paths":["SecurityGroups"]},
+  {"label":"Network ACLs","file":"network-acls.json","cmd":["ec2","describe-network-acls"],"paths":["NetworkAcls"]},
+  {"label":"ENIs","file":"network-interfaces.json","cmd":["ec2","describe-network-interfaces"],"paths":["NetworkInterfaces"]},
+  {"label":"Internet Gateways","file":"internet-gateways.json","cmd":["ec2","describe-internet-gateways"],"paths":["InternetGateways"]},
+  {"label":"NAT Gateways","file":"nat-gateways.json","cmd":["ec2","describe-nat-gateways"],"paths":["NatGateways"]},
+  {"label":"VPC Endpoints","file":"vpc-endpoints.json","cmd":["ec2","describe-vpc-endpoints"],"paths":["VpcEndpoints"]},
+  {"label":"EC2 Instances","file":"ec2-instances.json","cmd":["ec2","describe-instances"],"paths":["Reservations"]},
+  {"label":"RDS Instances","file":"rds-instances.json","cmd":["rds","describe-db-instances"],"paths":["DBInstances"]},
+  {"label":"Lambda Functions","file":"lambda-functions.json","cmd":["lambda","list-functions"],"paths":["Functions"],"fields":["FunctionName","FunctionArn","Runtime","Role","Handler","CodeSize","Timeout","MemorySize","LastModified","Version","CodeSha256","KMSKeyArn","VpcConfig","Architectures","PackageType","TracingConfig","DeadLetterConfig","Layers","Environment"],"query":"{Functions:Functions[].{FunctionName:FunctionName,FunctionArn:FunctionArn,Runtime:Runtime,Role:Role,Handler:Handler,CodeSize:CodeSize,Timeout:Timeout,MemorySize:MemorySize,LastModified:LastModified,Version:Version,CodeSha256:CodeSha256,KMSKeyArn:KMSKeyArn,VpcConfig:VpcConfig,Architectures:Architectures,PackageType:PackageType,TracingConfig:TracingConfig,DeadLetterConfig:DeadLetterConfig,Layers:Layers,Environment:{VariableNames:keys(not_null(Environment.Variables, `{}`))}}}"},
+  {"label":"ElastiCache","file":"elasticache-clusters.json","cmd":["elasticache","describe-cache-clusters","--show-cache-node-info"],"paths":["CacheClusters"]},
+  {"label":"Redshift","file":"redshift-clusters.json","cmd":["redshift","describe-clusters"],"paths":["Clusters"]},
+  {"label":"ALBs / NLBs","file":"load-balancers.json","cmd":["elbv2","describe-load-balancers"],"paths":["LoadBalancers"]},
+  {"label":"Target Groups","file":"target-groups.json","cmd":["elbv2","describe-target-groups"],"paths":["TargetGroups"]},
+  {"label":"VPC Peering","file":"vpc-peering.json","cmd":["ec2","describe-vpc-peering-connections"],"paths":["VpcPeeringConnections"]},
+  {"label":"VPN Connections","file":"vpn-connections.json","cmd":["ec2","describe-vpn-connections"],"paths":["VpnConnections"],"fields":["VpnConnectionId","State","Type","CustomerGatewayId","VpnGatewayId","TransitGatewayId","Category","Routes","Tags","Options","VgwTelemetry"],"query":"{VpnConnections:VpnConnections[].{VpnConnectionId:VpnConnectionId,State:State,Type:Type,CustomerGatewayId:CustomerGatewayId,VpnGatewayId:VpnGatewayId,TransitGatewayId:TransitGatewayId,Category:Category,Routes:Routes,Tags:Tags,Options:{StaticRoutesOnly:Options.StaticRoutesOnly,TunnelInsideIpVersion:Options.TunnelInsideIpVersion},VgwTelemetry:VgwTelemetry[].{OutsideIpAddress:OutsideIpAddress,Status:Status,LastStatusChange:LastStatusChange,AcceptedRouteCount:AcceptedRouteCount}}}"},
+  {"label":"TGW Attachments","file":"tgw-attachments.json","cmd":["ec2","describe-transit-gateway-attachments"],"paths":["TransitGatewayAttachments"]},
+  {"label":"EBS Volumes","file":"volumes.json","cmd":["ec2","describe-volumes"],"paths":["Volumes"]},
+  {"label":"EBS Snapshots","file":"snapshots.json","cmd":["ec2","describe-snapshots","--owner-ids","self"],"paths":["Snapshots"]},
+  {"label":"S3 Buckets","file":"s3-buckets.json","cmd":["s3api","list-buckets"],"paths":["Buckets"],"global":true},
+  {"label":"Route 53 Zones","file":"hosted-zones.json","cmd":["route53","list-hosted-zones"],"paths":["HostedZones"],"global":true},
+  {"label":"WAF WebACLs","file":"waf-web-acls.json","cmd":["wafv2","list-web-acls","--scope","REGIONAL"],"paths":["WebACLs"]},
+  {"label":"CloudFront","file":"cloudfront.json","cmd":["cloudfront","list-distributions"],"paths":["DistributionList.Items"],"global":true,"fields":["Id","ARN","DomainName","Status","Enabled","Aliases","PriceClass","WebACLId","HttpVersion","IsIPV6Enabled","ViewerCertificate","Logging","DefaultCacheBehavior","CacheBehaviors","Restrictions","Origins"],"query":"{DistributionList:{Items:DistributionList.Items[].{Id:Id,ARN:ARN,DomainName:DomainName,Status:Status,Enabled:Enabled,Aliases:Aliases,PriceClass:PriceClass,WebACLId:WebACLId,HttpVersion:HttpVersion,IsIPV6Enabled:IsIPV6Enabled,ViewerCertificate:ViewerCertificate,Logging:Logging,DefaultCacheBehavior:DefaultCacheBehavior,CacheBehaviors:CacheBehaviors,Restrictions:Restrictions,Origins:{Items:Origins.Items[].{Id:Id,DomainName:DomainName,OriginPath:OriginPath,S3OriginConfig:S3OriginConfig,CustomOriginConfig:CustomOriginConfig,OriginAccessControlId:OriginAccessControlId}}}}}"},
+  {"label":"IAM Authorization","file":"iam.json","cmd":["iam","get-account-authorization-details"],"paths":["RoleDetailList","UserDetailList","GroupDetailList","Policies"],"global":true},
+  {"label":"CloudTrail Trails","file":"cloudtrail-trails.json","cmd":["cloudtrail","describe-trails"],"paths":["trailList"]},
+  {"label":"CloudWatch Alarms","file":"cloudwatch-alarms.json","cmd":["cloudwatch","describe-alarms"],"paths":["MetricAlarms","CompositeAlarms"]},
+  {"label":"CloudWatch Log Groups","file":"log-groups.json","cmd":["logs","describe-log-groups"],"paths":["logGroups"]},
+  {"label":"VPC Flow Logs","file":"flow-logs.json","cmd":["ec2","describe-flow-logs"],"paths":["FlowLogs"]},
+  {"label":"Config Recorders","file":"config-recorders.json","cmd":["configservice","describe-configuration-recorders"],"paths":["ConfigurationRecorders"]},
+  {"label":"Config Rules","file":"config-rules.json","cmd":["configservice","describe-config-rules"],"paths":["ConfigRules"],"fields":["ConfigRuleArn","ConfigRuleId","ConfigRuleName","ConfigRuleState","Scope","Source","EvaluationModes","MaximumExecutionFrequency","CreatedBy"],"query":"{ConfigRules:ConfigRules[].{ConfigRuleArn:ConfigRuleArn,ConfigRuleId:ConfigRuleId,ConfigRuleName:ConfigRuleName,ConfigRuleState:ConfigRuleState,Scope:Scope,Source:Source,EvaluationModes:EvaluationModes,MaximumExecutionFrequency:MaximumExecutionFrequency,CreatedBy:CreatedBy}}"},
+  {"label":"Config Conformance","file":"config-conformance-packs.json","cmd":["configservice","describe-conformance-packs"],"paths":["ConformancePackDetails"],"fields":["ConformancePackName","ConformancePackArn","ConformancePackId","LastUpdateRequestedTime","CreatedBy"],"query":"{ConformancePackDetails:ConformancePackDetails[].{ConformancePackName:ConformancePackName,ConformancePackArn:ConformancePackArn,ConformancePackId:ConformancePackId,LastUpdateRequestedTime:LastUpdateRequestedTime,CreatedBy:CreatedBy}}"},
+  {"label":"Security Hub Standards","file":"securityhub-standards.json","cmd":["securityhub","get-enabled-standards"],"paths":["StandardsSubscriptions"]},
+  {"label":"IAM Access Analyzer","file":"access-analyzers.json","cmd":["accessanalyzer","list-analyzers"],"paths":["analyzers"]},
+  {"label":"Secrets Manager","file":"secrets.json","cmd":["secretsmanager","list-secrets"],"paths":["SecretList"],"fields":["ARN","Name","KmsKeyId","RotationEnabled","RotationLambdaARN","RotationRules","LastRotatedDate","LastChangedDate","LastAccessedDate","DeletedDate","CreatedDate","OwningService","PrimaryRegion"],"query":"{SecretList:SecretList[].{ARN:ARN,Name:Name,KmsKeyId:KmsKeyId,RotationEnabled:RotationEnabled,RotationLambdaARN:RotationLambdaARN,RotationRules:RotationRules,LastRotatedDate:LastRotatedDate,LastChangedDate:LastChangedDate,LastAccessedDate:LastAccessedDate,DeletedDate:DeletedDate,CreatedDate:CreatedDate,OwningService:OwningService,PrimaryRegion:PrimaryRegion}}"},
+  {"label":"SSM Parameters","file":"ssm-parameters.json","cmd":["ssm","describe-parameters"],"paths":["Parameters"],"fields":["Name","Type","KeyId","LastModifiedDate","Version","Tier","DataType"],"query":"{Parameters:Parameters[].{Name:Name,Type:Type,KeyId:KeyId,LastModifiedDate:LastModifiedDate,Version:Version,Tier:Tier,DataType:DataType}}"},
+  {"label":"ECR Repositories","file":"ecr-repositories.json","cmd":["ecr","describe-repositories"],"paths":["repositories"]},
+  {"label":"Auto Scaling Groups","file":"auto-scaling-groups.json","cmd":["autoscaling","describe-auto-scaling-groups"],"paths":["AutoScalingGroups"]},
+  {"label":"API Gateway REST APIs","file":"api-gateways.json","cmd":["apigateway","get-rest-apis"],"paths":["items"]},
+  {"label":"SNS Topics","file":"sns-topics.json","cmd":["sns","list-topics"],"paths":["Topics"]},
+  {"label":"SQS Queues","file":"sqs-queues.json","cmd":["sqs","list-queues"],"paths":["QueueUrls"]},
+  {"label":"Route 53 record sets","file":"r53-records.json","cmd":["route53","list-resource-record-sets"],"paths":["ResourceRecordSets"],"kind":"records","global":true},
+  {"label":"ECS services","file":"ecs-services.json","cmd":["ecs","list-clusters"],"paths":["services"],"kind":"ecs","fields":["serviceArn","serviceName","clusterArn","status","desiredCount","runningCount","pendingCount","launchType","taskDefinition","platformVersion","networkConfiguration","loadBalancers","roleArn","schedulingStrategy","deploymentController","enableExecuteCommand","propagateTags","tags"],"query":"{services:services[].{serviceArn:serviceArn,serviceName:serviceName,clusterArn:clusterArn,status:status,desiredCount:desiredCount,runningCount:runningCount,pendingCount:pendingCount,launchType:launchType,taskDefinition:taskDefinition,platformVersion:platformVersion,networkConfiguration:networkConfiguration,loadBalancers:loadBalancers,roleArn:roleArn,schedulingStrategy:schedulingStrategy,deploymentController:deploymentController,enableExecuteCommand:enableExecuteCommand,propagateTags:propagateTags,tags:tags},failures:failures[].{reason:reason}}"},
+  {"label":"KMS customer keys","file":"kms-keys.json","cmd":["kms","list-keys"],"paths":["Keys"],"kind":"kms"},
+  {"label":"GuardDuty detectors","file":"guardduty-detectors.json","cmd":["guardduty","list-detectors"],"paths":["Detectors"],"kind":"guardduty"}
+]''')
+os.environ.update(AWS_PAGER='', AWS_CLI_AUTO_PROMPT='off', AWS_DEFAULT_OUTPUT='json')
 
-# Build profile-only flags (region added per-call inside export_region)
-AWS_PROFILE_FLAGS=()
-[ -n "$PROFILE" ] && AWS_PROFILE_FLAGS+=(--profile "$PROFILE")
+class CollectionError(Exception):
+    pass
 
-# Determine output directory
-if [ -z "$OUTDIR" ]; then
-  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
-  LABEL="${PROFILE:-default}"
-  if [ -n "$ALL_REGIONS" ]; then
-    OUTDIR="./aws-export-${LABEL}-allregions-${TIMESTAMP}"
-  else
-    OUTDIR="./aws-export-${LABEL}-${TIMESTAMP}"
-  fi
-fi
-mkdir -p "$OUTDIR"
+def aws(flags, args):
+    command = ' '.join(args[:2])
+    result = subprocess.run(['aws', *flags, *args, '--output', 'json'], capture_output=True)
+    if result.returncode:
+        denied = re.search(rb'AccessDenied|UnauthorizedOperation|not authorized|AuthorizationError', result.stderr, re.I)
+        raise CollectionError(command + (' access denied' if denied else ' failed (exit %d)' % result.returncode))
+    try:
+        doc = json.loads(result.stdout)
+    except (ValueError, UnicodeError):
+        raise CollectionError(command + ' returned invalid JSON')
+    if not isinstance(doc, dict):
+        raise CollectionError(command + ' returned an unexpected shape')
+    return doc
 
-echo "╔══════════════════════════════════════════════════════╗"
-echo "║        AWS Network Mapper — Data Export              ║"
-echo "╚══════════════════════════════════════════════════════╝"
-echo ""
-echo "  Profile : ${PROFILE:-default}"
-if [ -n "$ALL_REGIONS" ]; then
-  echo "  Region  : ALL (auto-discover)"
-else
-  echo "  Region  : ${REGION:-default}"
-fi
-echo "  Output  : $OUTDIR"
-echo ""
+def items(doc, path):
+    value = doc
+    for key in path.split('.'):
+        if value is None or key not in value:
+            return []
+        value = value[key]
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise CollectionError('Invalid ' + path + ' list')
+    return value
 
-# Current output directory — set per-region or to $OUTDIR for single-region
-CURRENT_OUTDIR=""
+def select(obj, fields):
+    return {k:obj[k] for k in fields if k in obj}
 
-# Export log entries — written to _export-log.json at end
-EXPORT_LOG="["
+def protect(spec, records):
+    if spec['file'] in ('rds-instances.json','redshift-clusters.json'):
+        for row in records:
+            row.pop('MasterUserPassword',None)
+            (row.get('PendingModifiedValues') or {}).pop('MasterUserPassword',None)
+    if spec['file'] == 'cloudwatch-alarms.json':
+        for row in records:
+            row.pop('StateReason',None); row.pop('StateReasonData',None)
+    if 'fields' not in spec:
+        return records
+    out = []
+    for item in records:
+        row = select(item, spec['fields'])
+        if spec['file'] == 'lambda-functions.json':
+            env = row.get('Environment') or {}
+            names = env.get('VariableNames') or list(env.get('Variables') or {})
+            row['Environment'] = {'Variables':{name:'[REDACTED]' for name in names}}
+        elif spec['file'] == 'vpn-connections.json':
+            if row.get('Options'):
+                row['Options'] = select(row['Options'], ['StaticRoutesOnly','TunnelInsideIpVersion'])
+            row['VgwTelemetry'] = [select(t, ['OutsideIpAddress','Status','LastStatusChange','AcceptedRouteCount'])
+                                   for t in row.get('VgwTelemetry') or []]
+        elif spec['file'] == 'cloudfront.json':
+            origin_fields = ['Id','DomainName','OriginPath','S3OriginConfig','CustomOriginConfig','OriginAccessControlId']
+            row['Origins'] = {'Items':[select(o, origin_fields) for o in (row.get('Origins') or {}).get('Items') or []]}
+        out.append(row)
+    return out
 
-# Helper: run an AWS CLI command, save output, report status
-run() {
-  local label="$1"
-  local filename="$2"
-  shift 2
+def records_for_zones(scope, flags):
+    zone_file = scope / 'hosted-zones.json'
+    if not zone_file.is_file():
+        raise CollectionError('Hosted zone discovery failed')
+    zones = items(json.loads(zone_file.read_text(encoding='utf-8-sig')), 'HostedZones')
+    for zone in zones:
+        zid = str(zone.get('Id') or '').split('/')[-1]
+        if not zid or zid.startswith('-'):
+            raise CollectionError('Hosted zone is missing its ID')
+        result = aws(flags, ['route53','list-resource-record-sets','--hosted-zone-id',zid])
+        for rr in items(result,'ResourceRecordSets'):
+            rr['HostedZoneId'] = zid
+            if rr.get('Type') in ('TXT','SPF'):
+                rr['ResourceRecords'] = [{'Value':'[REDACTED]'} for _ in rr.get('ResourceRecords') or []]
+            yield rr
 
-  printf "  %-35s" "$label..."
-  if output=$(aws "${AWS_FLAGS[@]}" "$@" 2>&1); then
-    # Check if result has any non-empty arrays (actual data)
-    local has_data
-    has_data=$(echo "$output" | grep -cE '^\s*\[?\s*\{' || true)
-    if [ "$has_data" -gt 0 ] || echo "$output" | grep -qE '\[\s*\{'; then
-      echo "$output" > "$CURRENT_OUTDIR/$filename"
-      local size
-      size=$(wc -c < "$CURRENT_OUTDIR/$filename" | tr -d ' ')
-      echo "OK (${size} bytes)"
-      EXPORT_LOG="${EXPORT_LOG}{\"label\":\"$label\",\"file\":\"$filename\",\"status\":\"OK\",\"bytes\":$size},"
-    else
-      echo "EMPTY (no data)"
-      EXPORT_LOG="${EXPORT_LOG}{\"label\":\"$label\",\"file\":\"$filename\",\"status\":\"EMPTY\"},"
-    fi
-  else
-    echo "ERROR (${output:0:60})"
-    local escaped_msg
-    escaped_msg=$(echo "${output:0:60}" | sed 's/"/\\"/g')
-    EXPORT_LOG="${EXPORT_LOG}{\"label\":\"$label\",\"file\":\"$filename\",\"status\":\"ERROR\",\"detail\":\"$escaped_msg\"},"
-  fi
-}
+def ecs_services(spec, flags):
+    for cluster in items(aws(flags,spec['cmd']), 'clusterArns'):
+        service_list = aws(flags, ['ecs','list-services','--cluster',cluster])
+        for service in items(service_list,'serviceArns'):
+            response = aws(flags, ['ecs','describe-services','--cluster',cluster,'--services',service,'--query',spec['query']])
+            found = items(response,'services')
+            if response.get('failures') or len(found) != 1:
+                raise CollectionError('Incomplete ECS service description')
+            yield found[0]
 
-# Write the export log to disk
-write_export_log() {
-  # Remove trailing comma and close the array
-  EXPORT_LOG="${EXPORT_LOG%,}]"
-  echo "$EXPORT_LOG" > "$1/_export-log.json"
-}
+def customer_keys(spec, flags):
+    for ref in items(aws(flags,spec['cmd']), 'Keys'):
+        key = aws(flags,['kms','describe-key','--key-id',ref['KeyId']]).get('KeyMetadata',{})
+        if not key.get('KeyId'):
+            raise CollectionError('Incomplete KMS key description')
+        if key.get('KeyManager') != 'CUSTOMER':
+            continue
+        if (key.get('KeySpec') == 'SYMMETRIC_DEFAULT' and key.get('KeyUsage') == 'ENCRYPT_DECRYPT'
+                and key.get('KeyState') == 'Enabled' and key.get('Origin') not in ('EXTERNAL','AWS_CLOUDHSM','EXTERNAL_KEY_STORE')):
+            rotation = aws(flags,['kms','get-key-rotation-status','--key-id',ref['KeyId']]).get('KeyRotationEnabled')
+            if not isinstance(rotation,bool):
+                raise CollectionError('Incomplete KMS rotation status')
+            key['KeyRotationEnabled'] = rotation
+        yield key
 
-# ─────────────────────────────────────────────────────────────────
-# export_region [region-name]
-# Runs all 29 exports for a single region. If a region argument is
-# provided, it is added to AWS_FLAGS; otherwise only profile flags
-# are used (CLI default region).
-# ─────────────────────────────────────────────────────────────────
-export_region() {
-  local region_arg="${1:-}"
+def detectors(spec, flags):
+    for identifier in items(aws(flags,spec['cmd']), 'DetectorIds'):
+        details = aws(flags,['guardduty','get-detector','--detector-id',identifier])
+        if not details.get('Status'):
+            raise CollectionError('Incomplete GuardDuty detector description')
+        yield dict(details,DetectorId=identifier)
 
-  # Build AWS_FLAGS for this region
-  AWS_FLAGS=("${AWS_PROFILE_FLAGS[@]+"${AWS_PROFILE_FLAGS[@]}"}")
-  if [ -n "$region_arg" ]; then
-    AWS_FLAGS+=(--region "$region_arg")
-  elif [ -n "$REGION" ]; then
-    AWS_FLAGS+=(--region "$REGION")
-  fi
+def collect(spec, scope, flags):
+    kind = spec.get('kind')
+    if kind == 'records': doc = {'ResourceRecordSets':list(records_for_zones(scope,flags))}
+    elif kind == 'ecs': doc = {'services':list(ecs_services(spec,flags))}
+    elif kind == 'kms': doc = {'Keys':list(customer_keys(spec,flags))}
+    elif kind == 'guardduty': doc = {'Detectors':list(detectors(spec,flags))}
+    else: doc = aws(flags,spec['cmd']+(['--query',spec['query']] if 'query' in spec else []))
+    if doc and not any(path.split('.')[0] in doc for path in spec['paths']):
+        raise CollectionError('Unexpected AWS response shape')
+    output, count = {}, 0
+    for path in spec['paths']:
+        group = protect(spec, items(doc,path))
+        count += len(group)
+        if path == 'DistributionList.Items': output['DistributionList']={'Items':group}
+        else: output[path]=group
+    file=scope/spec['file']
+    with tempfile.NamedTemporaryFile('w',encoding='utf-8',dir=scope,suffix='.tmp',delete=False) as temporary:
+        tempname=temporary.name
+        try: json.dump(output,temporary,ensure_ascii=False)
+        except BaseException:
+            temporary.close(); os.unlink(tempname); raise
+    try: os.replace(tempname,file)
+    finally:
+        if os.path.exists(tempname): os.unlink(tempname)
+    return count
 
-  echo "── Network ─────────────────────────────────────────────"
-  run "VPCs"                    "vpcs.json"                    ec2 describe-vpcs
-  run "Subnets"                 "subnets.json"                 ec2 describe-subnets
-  run "Route Tables"            "route-tables.json"            ec2 describe-route-tables
-  run "Security Groups"         "security-groups.json"         ec2 describe-security-groups
-  run "Network ACLs"            "network-acls.json"            ec2 describe-network-acls
-  run "ENIs"                    "network-interfaces.json"      ec2 describe-network-interfaces
+def collect_scope(specs, scope, flags, parallel):
+    scope.mkdir(parents=True,exist_ok=True)
+    def run(spec):
+        entry = {'label':spec['label'],'file':spec['file']}
+        try:
+            count = collect(spec,scope,flags)
+            return dict(entry,status='OK' if count else 'EMPTY',count=count)
+        except CollectionError as err:
+            return dict(entry,status='ERROR',detail=str(err))
+        except (KeyError,TypeError,AttributeError,OSError,ValueError):
+            return dict(entry,status='ERROR',detail='Could not collect or write this data source')
+    with concurrent.futures.ThreadPoolExecutor(max_workers=parallel) as pool:
+        result = list(pool.map(run,[s for s in specs if s.get('kind') != 'records']))
+    result.extend(run(s) for s in specs if s.get('kind') == 'records')
+    (scope/'_export-log.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+    for entry in result: print(entry['label']+': '+entry['status']+' '+entry.get('detail',''),flush=True)
+    return result
 
-  echo ""
-  echo "── Gateways ──────────────────────────────────────────────"
-  run "Internet Gateways"       "internet-gateways.json"       ec2 describe-internet-gateways
-  run "NAT Gateways"            "nat-gateways.json"            ec2 describe-nat-gateways
-  run "VPC Endpoints"           "vpc-endpoints.json"           ec2 describe-vpc-endpoints
+def region_for(args, flags):
+    reg = args.region or os.getenv('AWS_REGION') or os.getenv('AWS_DEFAULT_REGION')
+    if not reg:
+        result = subprocess.run(['aws',*flags,'configure','get','region'],capture_output=True)
+        reg = result.stdout.decode().strip() if not result.returncode else ''
+    if not reg and args.all_regions: reg = 'us-east-1'
+    if not reg or not re.fullmatch('[a-zA-Z0-9-]+',reg):
+        raise CollectionError('Specify a valid AWS region or use -a.')
+    return reg
 
-  echo ""
-  echo "── Compute ───────────────────────────────────────────────"
-  run "EC2 Instances"           "ec2-instances.json"           ec2 describe-instances
-  run "RDS Instances"           "rds-instances.json"           rds describe-db-instances
-  run "Lambda Functions"        "lambda-functions.json"        lambda list-functions
-  run "ElastiCache Clusters"    "elasticache-clusters.json"    elasticache describe-cache-clusters --show-cache-node-info
-  run "Redshift Clusters"       "redshift-clusters.json"       redshift describe-clusters
+def export_profile(args, profile, scope):
+    flags = ['--profile',profile] if profile else []
+    reg=region_for(args,flags)
+    regional_flags=flags+['--region',reg]
+    print('Profile: '+(profile or 'default')+' / region: '+reg,flush=True)
+    if not args.all_regions:
+        return collect_scope(CATALOG,scope,regional_flags,args.max_parallel)
+    result = aws(regional_flags,['ec2','describe-regions'])
+    regions = sorted(set(r['RegionName'] for r in items(result,'Regions')))
+    if not regions or not all(re.fullmatch('[a-zA-Z0-9-]+',r) for r in regions):
+        raise CollectionError('Invalid region discovery result')
+    logs = collect_scope([s for s in CATALOG if s.get('global')],scope,regional_flags,args.max_parallel)
+    for region in regions:
+        logs.extend(collect_scope([s for s in CATALOG if not s.get('global')],scope/region,flags+['--region',region],args.max_parallel))
+    return logs
 
-  echo ""
-  echo "── Load Balancing ────────────────────────────────────────"
-  run "ALBs / NLBs"             "load-balancers.json"          elbv2 describe-load-balancers
-  run "Target Groups"           "target-groups.json"           elbv2 describe-target-groups
+def main():
+    parser=argparse.ArgumentParser(description='Collect read-only AWS inventory for AWS Network Mapper.',allow_abbrev=False)
+    parser.add_argument('-p','--profile'); parser.add_argument('-P','--profiles')
+    parser.add_argument('-r','--region'); parser.add_argument('-a','--all-regions',action='store_true')
+    parser.add_argument('-o','--output','--output-dir',dest='output');parser.add_argument('-j','--max-parallel',type=int,default=6)
+    args=parser.parse_args()
+    profiles=[x.strip() for x in args.profiles.split(',')] if args.profiles else [args.profile or '']
+    if any(p in ('.','..') or not re.fullmatch('[a-zA-Z0-9_.-]+',p) for p in profiles if p) or (args.profiles and '' in profiles):
+        parser.error('Invalid profile name')
+    if args.max_parallel<1 or not shutil.which('aws'):parser.error('AWS CLI and positive max-parallel are required')
+    root=Path(args.output or ('aws-export-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S')))
+    if root.exists() and any(root.rglob('*.json')):parser.error('Output directory contains JSON files; choose a fresh export directory')
+    logs=[]
+    for profile in profiles:
+        scope=root/profile if args.profiles else root
+        try: logs.extend(export_profile(args,profile,scope))
+        except (CollectionError,OSError,KeyError,ValueError) as err:
+            detail=str(err) if isinstance(err,CollectionError) else 'Profile discovery failed'
+            failure={'label':'Profile discovery','status':'ERROR','detail':detail}
+            print('Profile '+(profile or 'default')+': '+detail,file=sys.stderr)
+            scope.mkdir(parents=True,exist_ok=True)
+            (scope/'_export-log.json').write_text(json.dumps([failure]),encoding='utf-8')
+            logs.append(failure)
+    print('Output: '+str(root),flush=True)
+    return 0 if any(r['status'] in ('OK','EMPTY') for r in logs) else 2
 
-  echo ""
-  echo "── Connectivity ──────────────────────────────────────────"
-  run "VPC Peering"             "vpc-peering.json"             ec2 describe-vpc-peering-connections
-  run "VPN Connections"         "vpn-connections.json"         ec2 describe-vpn-connections
-  run "TGW Attachments"         "tgw-attachments.json"         ec2 describe-transit-gateway-attachments
-
-  echo ""
-  echo "── Storage ───────────────────────────────────────────────"
-  run "EBS Volumes"             "volumes.json"                 ec2 describe-volumes
-  run "EBS Snapshots"           "snapshots.json"               ec2 describe-snapshots --owner-ids self
-  run "S3 Buckets"              "s3-buckets.json"              s3api list-buckets
-
-  echo ""
-  echo "── DNS ───────────────────────────────────────────────────"
-  run "Route 53 Hosted Zones"   "hosted-zones.json"            route53 list-hosted-zones
-
-  # Export record sets for each hosted zone
-  if [ -f "$CURRENT_OUTDIR/hosted-zones.json" ]; then
-    ZONE_IDS=$(python3 -c "
-import json, sys
-d=json.load(open(sys.argv[1]))
-for z in d.get('HostedZones',[]):
-  print(z['Id'].replace('/hostedzone/',''))
-" "$CURRENT_OUTDIR/hosted-zones.json" 2>/dev/null || true)
-
-    if [ -n "$ZONE_IDS" ]; then
-      echo '{"RecordSets":[]}' > "$CURRENT_OUTDIR/r53-records.json"
-      for zid in $ZONE_IDS; do
-        # Validate zone ID format
-        if [[ ! "$zid" =~ ^[A-Z0-9]+$ ]]; then continue; fi
-        printf "  %-35s" "  Records ($zid)..."
-        if aws "${AWS_FLAGS[@]}" route53 list-resource-record-sets --hosted-zone-id "$zid" > "$CURRENT_OUTDIR/_tmp_rr.json" 2>/dev/null; then
-          python3 -c "
-import json, sys
-a=json.load(open(sys.argv[1]))
-b=json.load(open(sys.argv[2]))
-a['RecordSets'].extend(b.get('ResourceRecordSets',[]))
-json.dump(a,open(sys.argv[1],'w'))
-" "$CURRENT_OUTDIR/r53-records.json" "$CURRENT_OUTDIR/_tmp_rr.json" 2>/dev/null
-          echo "OK"
-        else
-          echo "SKIP"
-        fi
-      done
-      rm -f "$CURRENT_OUTDIR/_tmp_rr.json"
-    fi
-  fi
-
-  echo ""
-  echo "── Security ──────────────────────────────────────────────"
-  run "WAF WebACLs"             "waf-web-acls.json"            wafv2 list-web-acls --scope REGIONAL
-  run "CloudFront Distributions" "cloudfront.json"             cloudfront list-distributions
-
-  echo ""
-  echo "── IAM ───────────────────────────────────────────────────"
-  run "IAM Authorization"       "iam.json"                     iam get-account-authorization-details
-
-  echo ""
-  echo "── ECS (multi-step) ──────────────────────────────────────"
-  # ECS requires listing clusters, then services per cluster, then describing each
-  printf "  %-35s" "ECS Services..."
-  if clusters=$(aws "${AWS_FLAGS[@]}" ecs list-clusters --query 'clusterArns[]' --output text 2>&1) && [ -n "$clusters" ] && [ "$clusters" != "None" ]; then
-    echo '{"services":[]}' > "$CURRENT_OUTDIR/ecs-services.json"
-    for cluster in $clusters; do
-      # Validate ARN format
-      if [[ ! "$cluster" =~ ^arn:aws ]]; then continue; fi
-      svc_arns=$(aws "${AWS_FLAGS[@]}" ecs list-services --cluster "$cluster" --query 'serviceArns[]' --output text 2>/dev/null || true)
-      if [ -n "$svc_arns" ] && [ "$svc_arns" != "None" ]; then
-        for svc_arn in $svc_arns; do
-          if [[ ! "$svc_arn" =~ ^arn:aws ]]; then continue; fi
-          if aws "${AWS_FLAGS[@]}" ecs describe-services --cluster "$cluster" --services "$svc_arn" > "$CURRENT_OUTDIR/_tmp_ecs.json" 2>/dev/null; then
-            python3 -c "
-import json, sys
-a=json.load(open(sys.argv[1]))
-b=json.load(open(sys.argv[2]))
-a['services'].extend(b.get('services',[]))
-json.dump(a,open(sys.argv[1],'w'))
-" "$CURRENT_OUTDIR/ecs-services.json" "$CURRENT_OUTDIR/_tmp_ecs.json" 2>/dev/null
-          fi
-        done
-      fi
-    done
-    rm -f "$CURRENT_OUTDIR/_tmp_ecs.json"
-    echo "OK"
-  else
-    echo "SKIP (no clusters)"
-  fi
-}
-
-# ─────────────────────────────────────────────────────────────────
-# Main dispatch: all-regions loop or single-region call
-# ─────────────────────────────────────────────────────────────────
-if [ -n "$ALL_REGIONS" ]; then
-  echo "Discovering regions..."
-  REGIONS=$(aws "${AWS_PROFILE_FLAGS[@]+"${AWS_PROFILE_FLAGS[@]}"}" ec2 describe-regions \
-    --query 'Regions[].RegionName' --output text 2>&1)
-  if [ -z "$REGIONS" ]; then
-    echo "ERROR: Could not discover regions." >&2
-    exit 1
-  fi
-  REGION_COUNT=$(echo "$REGIONS" | wc -w | tr -d ' ')
-  echo "  Found $REGION_COUNT regions"
-  echo ""
-  SKIPPED=0
-  for REG in $REGIONS; do
-    # Quick check: skip regions with no non-default VPCs
-    REG_FLAGS=("${AWS_PROFILE_FLAGS[@]+"${AWS_PROFILE_FLAGS[@]}"}" --region "$REG")
-    VPC_COUNT=$(aws "${REG_FLAGS[@]}" ec2 describe-vpcs --query 'Vpcs[?IsDefault==`false`].VpcId' --output json 2>/dev/null | python3 -c "import json,sys;print(len(json.load(sys.stdin)))" 2>/dev/null || echo "0")
-    if [ "$VPC_COUNT" = "0" ]; then
-      SKIPPED=$((SKIPPED+1))
-      echo "  Region: $REG — no resources, skipping"
-      continue
-    fi
-    echo "╔══════════════════════════════════════════════════════╗"
-    echo "║  Region: $REG"
-    echo "╚══════════════════════════════════════════════════════╝"
-    CURRENT_OUTDIR="$OUTDIR/$REG"
-    mkdir -p "$CURRENT_OUTDIR"
-    export_region "$REG"
-    echo ""
-  done
-  if [ "$SKIPPED" -gt 0 ]; then echo "  Skipped $SKIPPED empty regions"; fi
-else
-  CURRENT_OUTDIR="$OUTDIR"
-  export_region "$REGION"
-fi
-
-write_export_log "$OUTDIR"
-
-echo ""
-echo "═════════════════════════════════════════════════════════"
-FILE_COUNT=$(find "$OUTDIR" -name '*.json' | wc -l | tr -d ' ')
-TOTAL_SIZE=$(du -sh "$OUTDIR" | cut -f1)
-echo "  Done! $FILE_COUNT files exported ($TOTAL_SIZE)"
-echo "  Output: $OUTDIR"
-echo ""
-echo "  To use: drag the folder onto the mapper's"
-echo "  'UPLOAD JSON FILES' button, or open individual"
-echo "  files and paste into the corresponding text areas."
-echo "═════════════════════════════════════════════════════════"
+sys.exit(main())
+MAPPER_PYTHON

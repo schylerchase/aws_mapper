@@ -34,7 +34,12 @@ delete-me/
 # Electron-specific files (root only, not src/)
 /main.js
 /preload.js
-scripts/
+scripts/*
+!scripts/sync-collector-catalog.cjs
+!scripts/collector-catalog.json
+!scripts/export-aws-data.sh
+!scripts/export-aws-data.ps1
+out/
 
 # Non-web assets
 build/

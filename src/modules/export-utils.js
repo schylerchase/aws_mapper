@@ -1,4 +1,4 @@
-// Export Utilities — VSDX helpers, download, layout calculations
+// Export Utilities / VSDX helpers, download, layout calculations
 // PNG/SVG export (DOM-dependent) remains inline in index.html.
 // Lucid/Landing-Zone export (deeply coupled to DOM data) remains inline.
 
@@ -6,7 +6,7 @@ import { esc, gn, sid, clsGw } from './utils.js';
 import { gwNames } from './state.js';
 import { showToast } from './dom-helpers.js';
 
-// === Constants — VSDX layout sizing ===
+// === Constants / VSDX layout sizing ===
 export const PX = 96;
 export const SUB_W = 520;
 export const SUB_H_MIN = 90;
@@ -38,7 +38,7 @@ export const gwStyles = {
 };
 
 // === Module State ===
-// Shape/connector collectors — reset via resetShapeState() before each export
+// Shape/connector collectors / reset via resetShapeState() before each export
 let shapeId = 1;
 let shapes = [];
 let polyEdges = [];
@@ -380,29 +380,28 @@ export function resolveColor(cssVar) {
  * @param {Blob} blob - The file content
  * @param {string} name - Suggested filename
  */
-export function downloadBlob(blob, name) {
-  const isElectron = typeof window !== 'undefined' && !!window.electronAPI;
-  if (isElectron) {
-    const ext = (name.match(/\.([^.]+)$/) || [])[1] || '*';
-    const filters = [
-      { name: ext.toUpperCase() + ' Files', extensions: [ext] },
-      { name: 'All Files', extensions: ['*'] }
-    ];
-    if (blob.type && blob.type.startsWith('text')) {
-      blob.text().then(text => {
-        window.electronAPI.exportFile(text, name, filters)
-          .then(p => { if (p) showToast('Exported: ' + p.split('/').pop()); })
-          .catch(e => console.error('Export failed:', e));
-      });
-    } else {
-      blob.arrayBuffer().then(ab => {
-        window.electronAPI.exportFile(new Uint8Array(ab), name, filters)
-          .then(p => { if (p) showToast('Exported: ' + p.split('/').pop()); })
-          .catch(e => console.error('Export failed:', e));
-      });
+async function saveNativeBlob(blob, name, successMessage) {
+  const ext = (name.match(/\.([^.]+)$/) || [])[1] || '*';
+  const filters = [
+    { name: ext.toUpperCase() + ' Files', extensions: [ext] },
+    { name: 'All Files', extensions: ['*'] }
+  ];
+  try {
+    const data = blob.type?.startsWith('text') ? await blob.text() : new Uint8Array(await blob.arrayBuffer());
+    const savedPath = await window.electronAPI.exportFile(data, name, filters);
+    if (!savedPath) {
+      showToast('Export cancelled');
+      return;
     }
-    return;
+    showToast(successMessage || 'Exported: ' + savedPath.split(/[\\/]/).pop());
+  } catch (error) {
+    console.error('Export failed:', error);
+    showToast('Export failed: ' + error.message);
   }
+}
+
+export function downloadBlob(blob, name, successMessage) {
+  if (typeof window !== 'undefined' && window.electronAPI) return saveNativeBlob(blob, name, successMessage);
   // Browser download via temporary anchor element
   const a = document.createElement('a');
   const objUrl = URL.createObjectURL(blob);
@@ -413,6 +412,7 @@ export function downloadBlob(blob, name) {
   a.click();
   document.body.removeChild(a);
   setTimeout(function () { URL.revokeObjectURL(objUrl); }, 1000);
+  if (successMessage) showToast(successMessage);
 }
 
 /**
@@ -457,7 +457,7 @@ if (typeof window !== 'undefined') {
   window.resolveColor = resolveColor;
   window._sanitizeName = sanitizeName;
 
-  // VSDX helpers — lazy-init to avoid setup cost when VSDX export is unused
+  // VSDX helpers / lazy-init to avoid setup cost when VSDX export is unused
   let _vsdxCache = null;
   Object.defineProperty(window, '_vsdx', {
     get() {

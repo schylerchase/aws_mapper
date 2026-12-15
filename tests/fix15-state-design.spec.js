@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { BASE } = require('./helpers');
 
 const base = { _format: 'awsmap', textareas: { in_vpcs: { Vpcs: [{ VpcId: 'vpc-base', CidrBlock: '10.0.0.0/16', OwnerId: '111111111111' }] } } };

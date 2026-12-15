@@ -1,15 +1,16 @@
-// Dependency Graph / Blast Radius — pure logic
+// Dependency Graph / Blast Radius / pure logic
 // Builds resource dependency graphs and computes blast radius for impact analysis.
 // DOM display functions (showDependencies, blast highlighting) remain inline
 // until they can be modernized with dom-builders.js in Phase 5.
 
 import { rlCtx, mapG } from './state.js';
-import { esc } from './utils.js';
-import { showToast } from './dom-helpers.js';
+import {dependencySource,dependencyRows,dependencyList,annotateDependencies} from './dependency-map-view.js';
 
 // Module state
 let depGraph = null;
 let blastActive = false;
+let highlightedMap = null;
+let removeAnnotation = null;
 
 /**
  * Build a dependency graph from parsed AWS context.
@@ -18,8 +19,9 @@ let blastActive = false;
  */
 export function buildDependencyGraph(ctx) {
   if (!ctx) return {};
-  const g = {};
+  const g = Object.create(null);
   const addEdge = (from, to, rel, strength) => {
+    if (!from || !to) return;
     if (!g[from]) g[from] = [];
     g[from].push({ id: to, rel, strength });
   };
@@ -124,7 +126,7 @@ export function getBlastRadius(resourceId, graph, maxDepth) {
 }
 
 /** Classify a resource ID by its prefix. */
-export function getResType(id) {
+export function getResType(id,ctx=rlCtx) {
   if (!id) return 'Unknown';
   if (id.startsWith('vpc-')) return 'VPC';
   if (id.startsWith('subnet-')) return 'Subnet';
@@ -139,7 +141,6 @@ export function getResType(id) {
   if (id.startsWith('pcx-')) return 'Peering';
   if (id.startsWith('tgw-')) return 'TGW';
   if (id.startsWith('arn:')) return 'ARN';
-  const ctx = rlCtx;
   if (ctx) {
     if ((ctx.rdsInstances || []).some(r => r.DBInstanceIdentifier === id)) return 'RDS';
     if ((ctx.lambdaFns || []).some(f => f.FunctionName === id)) return 'Lambda';
@@ -152,8 +153,7 @@ export function getResType(id) {
 }
 
 /** Look up a human-readable name for a resource ID. */
-export function getResName(id) {
-  const ctx = rlCtx;
+export function getResName(id,ctx=rlCtx) {
   if (!ctx) return id;
   const v = (ctx.vpcs || []).find(x => x.VpcId === id);
   if (v) { const t = (v.Tags || []).find(t => t.Key === 'Name'); return t ? t.Value : id; }
@@ -168,12 +168,48 @@ export function getResName(id) {
 
 /** Clear blast radius highlighting from the SVG. */
 export function clearBlastRadius() {
-  const mg = mapG;
+  const mg = highlightedMap || mapG;
+  highlightedMap = null;
+  removeAnnotation?.();removeAnnotation=null;
   if (!blastActive || !mg) return;
   blastActive = false;
-  mg.selectAll('.blast-dimmed,.blast-glow-hard,.blast-glow-soft,.blast-glow-config')
+  mg.selectAll('.dep-related-node,.blast-dimmed,.blast-glow-hard,.blast-glow-soft,.blast-glow-config').classed('dep-related-node',false)
     .classed('blast-dimmed', false).classed('blast-glow-hard', false)
     .classed('blast-glow-soft', false).classed('blast-glow-config', false);
+}
+
+function highlightRelationships(root,source,resourceId,sourceName,rows) {
+  clearBlastRadius();
+  if(!source?.isConnected || !root.node().contains(source))return;
+  source.classList.add('blast-glow-hard');
+  for(const row of rows)for(const target of row.nodes)target.classList.add('dep-related-node','blast-glow-'+row.strength);
+  highlightedMap=root;
+  blastActive=true;
+  removeAnnotation=annotateDependencies(root.node(),source,resourceId,sourceName,rows,clearBlastRadius);
+}
+
+/** Display relationships supported by the imported data for the selected resource. */
+export function showDependencies(resourceId,ctx,root,sourceNode) {
+  if (!ctx || !root) return;
+  const source=dependencySource(root.node(),resourceId,sourceNode),sourceName=getResName(resourceId,ctx);
+  const edges=getBlastRadius(resourceId,buildDependencyGraph(ctx),5).all;
+  const rows=dependencyRows(ctx,edges,root.node(),source,getResName,getResType);
+  const dialog=document.getElementById('depOverlay'),action=document.getElementById('depBlastBtn');
+  document.getElementById('depResource').textContent=sourceName===resourceId?resourceId:sourceName+' · '+resourceId;
+  document.getElementById('depBody').replaceChildren(dependencyList(resourceId,rows,true));
+  const close=()=>{
+    dialog.close();
+    const target=source?.isConnected?source:document.getElementById('mapSvg');
+    if(target){if(!target.hasAttribute('tabindex'))target.setAttribute('tabindex','-1');target.focus({preventScroll:true})}
+  };
+  document.getElementById('depCloseBtn').onclick=close;
+  action.disabled=!source || !rows.length;
+  action.onclick=()=>{close();highlightRelationships(root,source,resourceId,sourceName,rows)};
+  dialog.onclick=event=>event.stopPropagation();
+  dialog.onkeydown=event=>{if(dialog.open)event.stopPropagation()};
+  dialog.oncancel=event=>{event.preventDefault();close()};
+  if(!dialog.open)dialog.showModal();
+  document.getElementById('depCloseBtn').focus();
 }
 
 /** Reset the cached dependency graph (call after data changes). */

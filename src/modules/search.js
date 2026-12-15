@@ -82,7 +82,7 @@ document.getElementById('searchInput').addEventListener('input',function(){
   for(let si=0;si<_searchIndex.length&&matches.length<30;si++){
     if(_searchIndex[si].searchStr.includes(q))matches.push(_searchIndex[si]);
   }
-  // Notes are dynamic — search them live (typically small set)
+  // Notes are dynamic / search them live (typically small set)
   _getAllNotes().forEach(function(n){if(matches.length>=30)return;if((n.text||'').toLowerCase().includes(q)||(_getResourceName(n.resourceId)||'').toLowerCase().includes(q))matches.push({type:'Note',name:(n.text||'').slice(0,50),id:n.resourceId,extra:n.category||'',acct:''})});
   const isMA=_rlCtx._multiAccount;
   const frag=document.createDocumentFragment();
@@ -123,7 +123,7 @@ document.getElementById('searchInput').addEventListener('input',function(){
 function _zoomToElement(id){
   if(!_mapSvg||!_mapZoom||!_mapG)return;
   let el=_mapG.node().querySelector('[data-vpc-id="'+id+'"],[data-subnet-id="'+id+'"],[data-gwid="'+id+'"],[data-id="'+id+'"]');
-  // Fallback: SGs don't have SVG nodes — zoom to their VPC instead
+  // Fallback: SGs don't have SVG nodes / zoom to their VPC instead
   if(!el&&id&&_rlCtx){
     const sg=(_rlCtx.sgs||[]).find(function(s){return s.GroupId===id});
     if(sg&&sg.VpcId) el=_mapG.node().querySelector('[data-vpc-id="'+sg.VpcId+'"]');
@@ -339,7 +339,7 @@ function _gatherResourceInfo(rid){
     const inst=(_rlCtx.instances||[]).find(function(i){return i.InstanceId===rid});
     if(!inst) return null;
     info.type='EC2';info.name=gn2(inst,rid);
-    info.details=[['Type',inst.InstanceType||'—'],['State',(inst.State||{}).Name||'—'],['Private IP',inst.PrivateIpAddress||'—'],['Public IP',inst.PublicIpAddress||'—'],['AZ',(inst.Placement||{}).AvailabilityZone||'—'],['Subnet',inst.SubnetId||'—'],['VPC',inst.VpcId||'—']];
+    info.details=[['Type',inst.InstanceType||'Unknown'],['State',(inst.State||{}).Name||'Unknown'],['Private IP',inst.PrivateIpAddress||'Unknown'],['Public IP',inst.PublicIpAddress||'Unknown'],['AZ',(inst.Placement||{}).AvailabilityZone||'Unknown'],['Subnet',inst.SubnetId||'Unknown'],['VPC',inst.VpcId||'Unknown']];
     // Related: SGs, subnet, VPC
     (inst.SecurityGroups||[]).forEach(function(sg){info.related.push({id:sg.GroupId,name:sg.GroupName||sg.GroupId,type:'SG'})});
     if(inst.SubnetId){const sub=(_rlCtx.subnets||[]).find(function(s){return s.SubnetId===inst.SubnetId});if(sub) info.related.push({id:sub.SubnetId,name:gn2(sub,sub.SubnetId),type:'Subnet'})}
@@ -352,7 +352,7 @@ function _gatherResourceInfo(rid){
     if(!sub) return null;
     info.type='Subnet';info.name=gn2(sub,rid);
     const isPub=_rlCtx.pubSubs&&_rlCtx.pubSubs.has(rid);
-    info.details=[['CIDR',sub.CidrBlock||'—'],['AZ',sub.AvailabilityZone||'—'],['Type',isPub?'Public':'Private'],['VPC',sub.VpcId||'—'],['Available IPs',''+(sub.AvailableIpAddressCount||0)]];
+    info.details=[['CIDR',sub.CidrBlock||'Unknown'],['AZ',sub.AvailabilityZone||'Unknown'],['Type',isPub?'Public':'Private'],['VPC',sub.VpcId||'Unknown'],['Available IPs',''+(sub.AvailableIpAddressCount||0)]];
     // Nearby: resources in this subnet
     (_rlCtx.instances||[]).filter(function(i){return i.SubnetId===rid}).slice(0,8).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2'})});
     // Related: VPC, route table
@@ -362,13 +362,13 @@ function _gatherResourceInfo(rid){
     if(!vpc) return null;
     info.type='VPC';info.name=gn2(vpc,rid);
     const vpcSubs=(_rlCtx.subnets||[]).filter(function(s){return s.VpcId===rid});
-    info.details=[['CIDR',vpc.CidrBlock||'—'],['State',vpc.State||'—'],['Subnets',''+vpcSubs.length],['Instances',''+(_rlCtx.instances||[]).filter(function(i){return vpcSubs.some(function(s){return s.SubnetId===i.SubnetId})}).length]];
+    info.details=[['CIDR',vpc.CidrBlock||'Unknown'],['State',vpc.State||'Unknown'],['Subnets',''+vpcSubs.length],['Instances',''+(_rlCtx.instances||[]).filter(function(i){return vpcSubs.some(function(s){return s.SubnetId===i.SubnetId})}).length]];
     vpcSubs.slice(0,8).forEach(function(s){info.nearby.push({id:s.SubnetId,name:gn2(s,s.SubnetId),type:'Subnet'})});
   } else if(rid.startsWith('sg-')){
     const sg=(_rlCtx.sgs||[]).find(function(s){return s.GroupId===rid});
     if(!sg) return null;
     info.type='SG';info.name=sg.GroupName||rid;
-    info.details=[['Group ID',rid],['Description',sg.Description||'—'],['VPC',sg.VpcId||'—'],['Inbound Rules',''+(sg.IpPermissions||[]).length],['Outbound Rules',''+(sg.IpPermissionsEgress||[]).length]];
+    info.details=[['Group ID',rid],['Description',sg.Description||'Unknown'],['VPC',sg.VpcId||'Unknown'],['Inbound Rules',''+(sg.IpPermissions||[]).length],['Outbound Rules',''+(sg.IpPermissionsEgress||[]).length]];
     if(sg.VpcId) info.related.push({id:sg.VpcId,name:sg.VpcId,type:'VPC'});
     // Instances using this SG
     (_rlCtx.instances||[]).filter(function(i){return(i.SecurityGroups||[]).some(function(s){return s.GroupId===rid})}).slice(0,6).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2'})});
@@ -383,7 +383,7 @@ function _gatherResourceInfo(rid){
     const nat=(_rlCtx.nats||[]).find(function(g){return g.NatGatewayId===rid});
     if(!nat) return null;
     info.type='NAT';info.name=gn2(nat,rid);
-    info.details=[['Gateway ID',rid],['State',nat.State||'—'],['Subnet',nat.SubnetId||'—'],['VPC',nat.VpcId||'—']];
+    info.details=[['Gateway ID',rid],['State',nat.State||'Unknown'],['Subnet',nat.SubnetId||'Unknown'],['VPC',nat.VpcId||'Unknown']];
     if(nat.VpcId) info.related.push({id:nat.VpcId,name:nat.VpcId,type:'VPC'});
     if(nat.SubnetId) info.related.push({id:nat.SubnetId,name:nat.SubnetId,type:'Subnet'});
   } else {
@@ -391,14 +391,14 @@ function _gatherResourceInfo(rid){
     const rds=(_rlCtx.rdsInstances||[]).find(function(d){return d.DBInstanceIdentifier===rid});
     if(rds){
       info.type='RDS';info.name=rds.DBInstanceIdentifier;
-      info.details=[['Engine',(rds.Engine||'')+' '+(rds.EngineVersion||'')],['Class',rds.DBInstanceClass||'—'],['Status',rds.DBInstanceStatus||'—'],['Multi-AZ',rds.MultiAZ?'Yes':'No'],['Storage',(rds.AllocatedStorage||'?')+' GB'],['Encrypted',rds.StorageEncrypted?'Yes':'No']];
+      info.details=[['Engine',(rds.Engine||'')+' '+(rds.EngineVersion||'')],['Class',rds.DBInstanceClass||'Unknown'],['Status',rds.DBInstanceStatus||'Unknown'],['Multi-AZ',rds.MultiAZ?'Yes':'No'],['Storage',(rds.AllocatedStorage||'?')+' GB'],['Encrypted',rds.StorageEncrypted?'Yes':'No']];
       const rdsVpc=rds.DBSubnetGroup?rds.DBSubnetGroup.VpcId:'';
       if(rdsVpc) info.related.push({id:rdsVpc,name:rdsVpc,type:'VPC'});
     } else {
       const lam=(_rlCtx.lambdaFns||[]).find(function(f){return f.FunctionName===rid});
       if(lam){
         info.type='Lambda';info.name=lam.FunctionName;
-        info.details=[['Runtime',lam.Runtime||'—'],['Memory',(lam.MemorySize||'?')+' MB'],['Timeout',(lam.Timeout||'?')+' sec'],['Handler',lam.Handler||'—'],['Code Size',((lam.CodeSize||0)/1024).toFixed(1)+' KB']];
+        info.details=[['Runtime',lam.Runtime||'Unknown'],['Memory',(lam.MemorySize||'?')+' MB'],['Timeout',(lam.Timeout||'?')+' sec'],['Handler',lam.Handler||'Unknown'],['Code Size',((lam.CodeSize||0)/1024).toFixed(1)+' KB']];
         const lamVpc=lam.VpcConfig?lam.VpcConfig.VpcId:'';
         if(lamVpc) info.related.push({id:lamVpc,name:lamVpc,type:'VPC'});
       } else {

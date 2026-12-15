@@ -97,6 +97,19 @@ describe('resource override identities and compatibility', () => {
     assert.equal(rows[1].tier, 'low');
     assert.doesNotThrow(() => budr.runBUDRChecks(context));
   });
+  it('keeps identically named database findings in their own accounts and regions', async t => {
+    const compliance = await import('../../src/modules/compliance-engine.js');
+    const rdsInstances = [database(), database('222222222222'), database(undefined, 'us-west-2')];
+    rdsInstances.forEach(db => { db.BackupRetentionPeriod = 0; });
+    globalThis.runBUDRChecks = budr.runBUDRChecks;
+    t.after(() => { delete globalThis.runBUDRChecks; });
+    const findings = compliance.runComplianceChecks({ rdsInstances });
+    for (const control of ['BUDR-BAK-1', 'CKV_AWS_26']) {
+      const rows = findings.filter(f => f.control === control);
+      assert.deepEqual(rows.map(f => [f._accountId, f._region, f.resourceType]),
+        rdsInstances.map(db => [db._accountId, db._region, 'RDS']));
+    }
+  });
   it('applies BUDR RTO-only edits to one resource without changing shared profiles', () => {
     const a = database(), b = database('222222222222');
     const key = utils.resourceOverrideKey(a, 'RDS', a.DBInstanceIdentifier);

@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { BASE, loadDemo } = require('./helpers');
 
 // Regression coverage for the inline-onclick -> delegated-listener security refactor

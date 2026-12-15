@@ -1,5 +1,5 @@
 // Pure network rule evaluation functions
-// Zero DOM dependency — suitable for unit testing
+// Zero DOM dependency / suitable for unit testing
 // Extracted from flow-analyzer.js
 
 export function ipToNum(ip) {

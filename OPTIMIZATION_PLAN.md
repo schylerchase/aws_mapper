@@ -13,7 +13,7 @@ Status: 31/46 completed, 15 remaining
 | 2 | `flow-analyzer.js` deleted (duplicate of flow-tracing) | `1a87251` |
 | 3 | `index.html` modularized (570 lines, was 29,163) | `a3c4027` |
 | 4 | esbuild bundler + ES module system | `524b8e5` |
-| 5 | `structuredClone` in core (partial — app-core paths) | `69ac564` |
+| 5 | `structuredClone` in core (partial coverage of app-core paths) | `69ac564` |
 | 6 | Map-based lookups for SG/resource by ID | `9952cb5` |
 | 7 | Search index built once at load time | `9952cb5` |
 | 8 | Compliance check caching | `9952cb5` |
@@ -43,27 +43,27 @@ Status: 31/46 completed, 15 remaining
 
 ---
 
-## Remaining — Quick Wins (< 5 min each)
+## Remaining / Quick Wins (< 5 min each)
 
 | # | File | Issue | Fix |
 |---|------|-------|-----|
-| Q4 | `compliance-engine.js:51` | `_gn2` similar to `gn()` but has WeakMap cache + lowercase tags support | Not a true duplicate — keep as-is or unify carefully |
-| Q5 | `notes.js:9` | `localStorage` read at parse time | Low ROI — 17 access sites make lazy-init invasive |
+| Q4 | `compliance-engine.js:51` | `_gn2` similar to `gn()` but has WeakMap cache + lowercase tags support | The functions differ. Keep both or preserve both behaviors when combining them. |
+| Q5 | `notes.js:9` | `localStorage` read at parse time | Lazy initialization would require changes at 17 call sites. |
 
 ---
 
-## Remaining — High Priority
+## Remaining / High Priority
 
-### H1. `app-core.js` — 28,691-line monolith
+### H1. `app-core.js` / 28,691-line monolith
 **Category**: code_quality | **Effort**: Very High | **Impact**: Very High
 
 The original monolith. Modules were extracted from it but code was NOT removed, creating duplicates. Contains copies of `_sanitizeName`, `resolveColor`, test harness, snapshot logic, and report-builder functions that also exist in their respective modules.
 
-**Status**: In progress. BUDR ENGINE, IAM ENGINE, DEP GRAPH regions deleted (-676 lines). State bridges added to 11 modules. Namespace exports flattened in main.js. Remaining regions contain mostly DOM rendering code NOT in modules — individual function overlap being deleted. Realistic target: ~20,000 lines (modules hold 5-97% of region logic; DOM rendering must stay).
+**Status**: In progress. BUDR ENGINE, IAM ENGINE, DEP GRAPH regions deleted (-676 lines). State bridges added to 11 modules. Namespace exports flattened in main.js. Remaining regions contain mostly DOM rendering code NOT in modules / individual function overlap being deleted. Realistic target: ~20,000 lines (modules hold 5-97% of region logic; DOM rendering must stay).
 
 ---
 
-### H2. `report-builder.js` — 7,283 lines, 123+ functions
+### H2. `report-builder.js` / 7,283 lines, 123+ functions
 **Category**: code_quality | **Effort**: High | **Impact**: High
 
 Contains HTML report generation, XLSX export, IaC generation, modal logic, and test harnesses. Untestable and unmaintainable.
@@ -72,10 +72,10 @@ Contains HTML report generation, XLSX export, IaC generation, modal logic, and t
 
 ---
 
-### H3. `topology-renderer.js` — `_renderMapInner` split (PARTIAL ✅)
+### H3. `topology-renderer.js` / `_renderMapInner` split (PARTIAL ✅)
 **Category**: code_quality | **Effort**: High | **Impact**: High
 
-Extracted `_parseInputs()` (~46 lines) and `_buildLookupMaps()` (~120 lines) as pure-data sub-functions. Remaining ~1,700 lines of grid rendering stay inline — D3 selections, highlight closures, and event handlers share too much state for safe automated extraction. Further splitting needs manual incremental work.
+Extracted `_parseInputs()` (~46 lines) and `_buildLookupMaps()` (~120 lines) as pure-data sub-functions. Remaining ~1,700 lines of grid rendering stay inline because D3 selections, highlight closures, and event handlers share too much state for safe automated extraction. Further splitting needs manual incremental work.
 
 ---
 
@@ -94,7 +94,7 @@ Deleted duplicate definitions from app-core.js. Canonical copies in export-utils
 
 ---
 
-## Remaining — Medium Priority
+## Remaining / Medium Priority
 
 ### M1. SheetJS still full 415KB bundle
 **Category**: bundle_size | **Effort**: Medium | **Impact**: High
@@ -123,16 +123,16 @@ Top files: `governance.js` (161), `flow-tracing.js` (106), `search.js` (62), `to
 
 ---
 
-### M4. Compliance dashboard — chunked rendering, not virtualized
+### M4. Compliance dashboard / chunked rendering, not virtualized
 **Category**: performance | **Effort**: Medium | **Impact**: Medium
 
 Currently renders first 100 rows, defers rest via `requestIdleCallback`. All rows still end up in the DOM. Performance degrades with 1000+ findings.
 
-**Fix**: Implement virtual scrolling — render only visible rows + buffer. Use IntersectionObserver or scroll listener. Alternatively, cache rendered DOM subtrees per tab and reattach instead of rebuilding.
+**Fix**: Implement virtual scrolling / render only visible rows + buffer. Use IntersectionObserver or scroll listener. Alternatively, cache rendered DOM subtrees per tab and reattach instead of rebuilding.
 
 ---
 
-### M5. `diff-engine.js:43` — `JSON.stringify` as sort comparator
+### M5. `diff-engine.js:43` / `JSON.stringify` as sort comparator
 **Category**: performance | **Effort**: Low | **Impact**: Low
 
 Each element serialized multiple times during sort.
@@ -141,7 +141,7 @@ Each element serialized multiple times during sort.
 
 ---
 
-### M6. `diff-engine.js:100` — repeated `JSON.stringify` during field diff
+### M6. `diff-engine.js:100` / repeated `JSON.stringify` during field diff
 **Category**: performance | **Effort**: Low | **Impact**: Low
 
 Same objects serialized multiple times across comparisons.
@@ -160,7 +160,7 @@ Belongs in `governance.js`. Forces `diff-engine.js` to load when only governance
 ---
 
 ### ~~M8. Cache `parseIAMData`~~ ✅ DONE
-Added module-level cache in compliance-engine.js — skips re-parse if raw data unchanged.
+Added module-level cache in compliance-engine.js / skips re-parse if raw data unchanged.
 
 ---
 
@@ -169,17 +169,17 @@ Wrapped zoom-level textContent update in `requestAnimationFrame` guard in topolo
 
 ---
 
-## Remaining — Low Priority
+## Remaining / Low Priority
 
 | # | File | Issue | Fix |
 |---|------|-------|-----|
-| L1 | ~~`design-mode.js` window globals~~ | ✅ DONE — getter/setter bridges in place | |
+| L1 | ~~`design-mode.js` window globals~~ | ✅ DONE / getter/setter bridges in place | |
 | L2 | `report-builder.js` iOS gesture listeners | Move to `mobile-compat.js` or app init | Low ROI |
-| L3 | ~~`firewall-engine.js` var declarations~~ | ✅ DONE — 0 var remain | |
+| L3 | ~~`firewall-engine.js` var declarations~~ | ✅ DONE / 0 var remain | |
 | L4 | `detail-panel.js` snapshot logic | Centralize in `timeline.js` | Low ROI |
-| L5 | ~~`dom-helpers.js` showToast~~ | ✅ DONE — uses persistent singleton | |
+| L5 | ~~`dom-helpers.js` showToast~~ | ✅ DONE / uses persistent singleton | |
 | L6 | `search.js` innerHTML (4 calls) | Use `DocumentFragment` + `textContent` | Low ROI |
-| L7 | ~~`export-utils.js` VSDX bridge~~ | ✅ DONE — lazy-init via `Object.defineProperty` | |
+| L7 | ~~`export-utils.js` VSDX bridge~~ | ✅ DONE / lazy-init via `Object.defineProperty` | |
 | L8 | `topology-renderer.js` not ES module | Blocked by M2 (window globals) | Deferred |
 
 ---
@@ -195,11 +195,11 @@ Wrapped zoom-level textContent update in `requestAnimationFrame` guard in topolo
 
 ## Recommended Order
 
-1. **Quick wins Q1–Q7** — 30 min total, immediate improvement
-2. **H4–H6** — low effort deduplication + cleanup, 1-2 hours
-3. **H1** — deduplicate `app-core.js` against extracted modules (biggest structural win)
-4. **H2** — split `report-builder.js`
-5. **H3** — extract `_renderMapInner`
-6. **M1** — SheetJS write-only build
-7. **M2–M4** — window globals, var modernization, virtualization
-8. **Rest** — as time permits
+1. **Quick wins Q1–Q7** / 30 min total, immediate improvement
+2. **H4–H6** / low effort deduplication + cleanup, 1-2 hours
+3. **H1** / deduplicate `app-core.js` against extracted modules (biggest structural win)
+4. **H2** / split `report-builder.js`
+5. **H3** / extract `_renderMapInner`
+6. **M1** / SheetJS write-only build
+7. **M2–M4** / window globals, var modernization, virtualization
+8. **Rest** / as time permits

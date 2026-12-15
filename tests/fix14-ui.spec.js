@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { BASE, openDashTab } = require('./helpers');
 const A = '111111111111', B = '222222222222';
 
@@ -143,4 +143,84 @@ test('live report and security dashboard cannot pass a stopped CloudTrail', asyn
   const cloudTrail = page.locator('.posture-card').filter({ hasText: 'CloudTrail' });
   await expect(cloudTrail).toContainText('FAIL');
   await expect(cloudTrail).not.toContainText('PASS');
+});
+
+for (const layout of ['grid', 'landingzone', 'executive']) {
+  test('scoped diagram excludes foreign data for a duplicate VPC identifier in ' + layout, async ({ page }) => {
+    const data = project();
+    for (const entry of data.accounts) {
+      entry.textareas.in_vpcs.Vpcs[0].VpcId = 'vpc-shared';
+      entry.textareas.in_subnets.Subnets[0].VpcId = 'vpc-shared';
+      entry.textareas.in_rds.DBInstances[0].DBSubnetGroup.VpcId = 'vpc-shared';
+    }
+    await loadAccounts(page, data);
+    await page.evaluate(mode => new Promise(done => {
+      document.getElementById('layoutMode').value = mode;
+      renderMap(done);
+    }), layout);
+    await openDashTab(page, 'reports');
+    for (const [owner, excluded] of [[A, 'FOREIGN_PRIVATE_VPC'], [B, 'SELECTED_ACCOUNT_VPC']]) {
+      await page.locator('#rptAccountFilter').selectOption(owner);
+      const output = await page.evaluate(async () => {
+        const svg = document.getElementById('mapSvg');
+        const uri = _rptBuildSvgUri(svg, svg.querySelector('.map-root'));
+        const bytes = Uint8Array.from(atob(uri.split(',')[1]), ch => ch.charCodeAt(0));
+        const exported = new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'image/svg+xml');
+        const image = new Image();
+        image.src = await _rptCapturePNG();
+        await image.decode();
+        const reference = new Image();
+        reference.src = uri;
+        await reference.decode();
+        function pixels(source) {
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+          const context = canvas.getContext('2d');
+          context.drawImage(source, 0, 0, canvas.width, canvas.height);
+          return context.getImageData(0, 0, canvas.width, canvas.height).data;
+        }
+        const actual = pixels(image), expected = pixels(reference);
+        return { text: exported.documentElement.textContent,
+          matchesSVG: actual.every((channel, index) => channel === expected[index]) };
+      });
+      expect(output.text.includes(excluded)).toBe(false);
+      expect(output.text).toMatch(/SELECTED_ACCOUNT_VPC|FOREIGN_PRIVATE_VPC|ambiguous|multiple accounts/i);
+      expect(output.matchesSVG).toBe(true);
+    }
+  });
+}
+
+test('live merged topology with duplicate VPC IDs preserves identities without guessed links', async ({ page }) => {
+  const data = project();
+  for (const entry of data.accounts) {
+    entry.textareas.in_vpcs.Vpcs[0].VpcId = 'vpc-shared';
+    entry.textareas.in_subnets.Subnets[0].VpcId = 'vpc-shared';
+    entry.textareas.in_rds.DBInstances[0].DBSubnetGroup.VpcId = 'vpc-shared';
+  }
+  await loadAccounts(page, data);
+  const subnetCopies = await page.locator('#mapSvg [data-subnet-id="subnet-A"]').count();
+  expect(subnetCopies).toBeLessThanOrEqual(1);
+  for (const layout of ['grid', 'landingzone', 'executive']) {
+    await page.evaluate(mode => new Promise(done => {
+      document.getElementById('layoutMode').value = mode;
+      renderMap(done);
+    }), layout);
+    const map = page.locator('#mapSvg .map-root');
+    await expect(map).toContainText(/relationships.*withheld/i);
+    await expect(map).toContainText(A);
+    await expect(map).toContainText(B);
+    await expect(map).toContainText('SELECTED_ACCOUNT_VPC');
+    await expect(map).toContainText('FOREIGN_PRIVATE_VPC');
+    await expect(map.locator('.subnet-node, .peering-line')).toHaveCount(0);
+    const exported = await page.evaluate(() => {
+      const svg = document.getElementById('mapSvg');
+      const uri = _rptBuildSvgUri(svg, svg.querySelector('.map-root'));
+      const bytes = Uint8Array.from(atob(uri.split(',')[1]), ch => ch.charCodeAt(0));
+      return new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'image/svg+xml').documentElement.textContent;
+    });
+    expect(exported).toMatch(/relationships.*withheld/i);
+  }
+  await openDashTab(page, 'inventory');
+  await expect(page.locator('#udashBody')).toContainText('SELECTED_ACCOUNT_VPC');
+  await expect(page.locator('#udashBody')).toContainText('FOREIGN_PRIVATE_VPC');
 });

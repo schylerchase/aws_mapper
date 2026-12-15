@@ -17,7 +17,8 @@ export const FW_LABELS = {
   ARCH: 'Well-Architected Framework',
   SOC2: 'SOC 2',
   PCI: 'PCI DSS 4',
-  BUDR: 'Backup & DR'
+  BUDR: 'Backup & DR',
+  GOV: 'Governance'
 };
 
 // End-of-life Lambda runtimes

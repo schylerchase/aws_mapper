@@ -1,6 +1,6 @@
 {
-  "buildCommand": "node build.js --production",
-  "outputDirectory": ".",
+  "buildCommand": "npm run build:web",
+  "outputDirectory": "out/web",
   "framework": null,
   "headers": [{
     "source": "/(.*)",

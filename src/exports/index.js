@@ -1,5 +1,5 @@
 /**
- * Core module entry point — bundled by esbuild into dist/core.bundle.js
+ * Core module entry point / bundled by esbuild into dist/core.bundle.js
  * Exports extracted modules onto window._core for consumption by app-core.js
  * during the incremental migration. Once migration is complete, this replaces
  * app-core.js entirely.
@@ -16,6 +16,7 @@ import {
 import { exportVsdx } from './exports-visio.js';
 import { buildLucidZip } from './exports-lucid.js';
 import { generateBashScript, generatePsScript } from './exports-scripts.js';
+import { exportBudrWorkbook } from './budr-workbook.js';
 import { generateDocx } from './exports-docx.js';
 import {
   generateXlsx, exportComplianceXlsx, exportFullXlsx,
@@ -48,6 +49,7 @@ window._core = {
   // DOCX export
   generateDocx,
   // XLSX export
+  exportBudrWorkbook,
   generateXlsx,
   exportComplianceXlsx,
   exportFullXlsx,
@@ -55,7 +57,7 @@ window._core = {
   loadSheetJS,
   xlsxHeaderStyle,
   xlsxBorder,
-  // Diff logic (pure functions — DOM diff code stays in app-core.js)
+  // Diff logic (pure functions / DOM diff code stays in app-core.js)
   _DIFF_KEYS,
   _DIFF_VOLATILE,
   _DIFF_STRUCTURAL,

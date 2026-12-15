@@ -154,7 +154,7 @@ FIELD_ARN = {
     "DBSubnetGroupArn", "DbiResourceId", "CacheClusterId",
     "ARN", "WebACLArn", "HostedZoneId",
     "StackId",
-    "KmsKeyId",  # KMS key ARN — compliance checks aws/rds pattern inside
+    "KmsKeyId",  # KMS key ARN / compliance checks aws/rds pattern inside
 }
 
 FIELD_DNS = {"DNSName", "DomainName", "Address", "Endpoint"}

@@ -1,29 +1,29 @@
-// Shared application state — ONLY cross-cutting variables used by 5+ regions.
+// Shared application state / ONLY cross-cutting variables used by 5+ regions.
 // All domain-specific state lives in its owning module (design-mode.js, flow-tracing.js, etc.)
 
-// Core resource context — the parsed AWS data object passed to every renderer
+// Core resource context / the parsed AWS data object passed to every renderer
 export let rlCtx = null;
 
-// D3 map references — used by topology, flow, diff, design, and navigation
+// D3 map references / used by topology, flow, diff, design, and navigation
 export let mapSvg = null;
 export let mapZoom = null;
 export let mapG = null;
 
-// Gateway name lookup — populated by topology renderer, read by firewall, flow, exports
+// Gateway name lookup / populated by topology renderer, read by firewall, flow, exports
 export let gwNames = {};
 
-// UI state — affects sidebar, canvas, and detail panel rendering
+// UI state / affects sidebar, canvas, and detail panel rendering
 export let detailLevel = 0;   // 0=collapsed, 1=normal, 2=expanded
 export let showNested = false; // topology nesting toggle
 export let gTxtScale = 1.0;   // global text scale factor
 
-// Compliance findings — core data used by dashboard, exports, and reports
+// Compliance findings / core data used by dashboard, exports, and reports
 export let complianceFindings = [];
 
-// Sidebar DOM reference — used throughout initialization and event handlers
+// Sidebar DOM reference / used throughout initialization and event handlers
 export let sb = null;
 
-// Setters — ES modules can't reassign imported bindings, so consumers use these
+// Setters / ES modules can't reassign imported bindings, so consumers use these
 export function setRlCtx(v) { rlCtx = v; }
 export function setMapSvg(v) { mapSvg = v; }
 export function setMapZoom(v) { mapZoom = v; }

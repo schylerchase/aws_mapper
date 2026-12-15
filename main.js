@@ -6,7 +6,6 @@ const { spawn, execFile } = require('child_process');
 const { promisify } = require('util');
 const execFileAsync = promisify(execFile);
 const os = require('os');
-const { randomUUID } = require('crypto');
 const { autoUpdater } = require('electron-updater');
 
 app.setName('AWS Network Mapper');
@@ -21,7 +20,8 @@ app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization,Vulkan')
 let mainWindow = null;
 let activeScan = null;
 let scanRequestId = 0;
-const SAFE_INPUT = /^[a-zA-Z0-9_-]{0,64}$/;
+const PROFILE_NAME = /^[a-zA-Z0-9_.-]{1,64}$/;
+const REGION_NAME = /^[a-zA-Z0-9-]{1,64}$/;
 const MAX_JSON_FILE_SIZE = 100 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 250 * 1024 * 1024;
 const MAX_IMPORT_FILES = 2000;
@@ -33,11 +33,6 @@ const ALLOWED_EXTERNAL_HOSTS = new Set([
   'awsmapper.schylerryan.com',
   'schylerryan.com'
 ]);
-
-function isWithinPath(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel));
-}
 
 // ── Window ────────────────────────────────────────────────────────
 
@@ -202,11 +197,11 @@ ipcMain.handle('file:open-folder', async () => {
   let importFiles = 0;
 
   async function readJsonFile(filePath, fileName, target) {
-    let stat;
-    try { stat = await fsp.stat(filePath); } catch { return; }
-    if (!stat.isFile() || stat.size > MAX_JSON_FILE_SIZE) return;
-    if (importFiles >= MAX_IMPORT_FILES) return;
-    if (importBytes + stat.size > MAX_IMPORT_BYTES) return;
+    const stat = await fsp.stat(filePath);
+    if (!stat.isFile()) return;
+    if (stat.size > MAX_JSON_FILE_SIZE || importFiles >= MAX_IMPORT_FILES || importBytes + stat.size > MAX_IMPORT_BYTES) {
+      throw new Error('Inventory exceeds the supported import size or file count. The open project was preserved.');
+    }
 
     const raw = await fsp.readFile(filePath, 'utf8');
     importFiles++;
@@ -274,15 +269,13 @@ const AWS_CLI_CACHE_TTL = 60000;
 async function checkAwsCli() {
   if (_awsCliCached !== null && (Date.now() - _awsCliCacheTime) < AWS_CLI_CACHE_TTL) return _awsCliCached;
   try {
-    await execFileAsync('/usr/bin/which', ['aws'], {
-      encoding: 'utf8',
-      env: { ...process.env, PATH: process.env.PATH + ':/usr/local/bin:/opt/homebrew/bin' }
-    });
+    const locator = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'where.exe') : '/usr/bin/which';
+    await execFileAsync(locator, ['aws'], { env: scanEnvironment(), windowsHide: true });
     _awsCliCached = true;
     _awsCliCacheTime = Date.now();
   } catch {
     _awsCliCached = false;
-    _awsCliCacheTime = 0; // don't cache failures — retry next time
+    _awsCliCacheTime = 0; // don't cache failures / retry next time
   }
   return _awsCliCached;
 }
@@ -295,6 +288,8 @@ function safeSend(sender, channel, data) {
 
 function isAllowedExternalUrl(rawUrl) {
   try {
+    if (rawUrl === 'https://awscli.amazonaws.com/AWSCLIV2-User.msi' ||
+        rawUrl === 'https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows') return true;
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
@@ -304,7 +299,79 @@ function isAllowedExternalUrl(rawUrl) {
   }
 }
 
-ipcMain.handle('aws:scan', async (event, { profile, region }) => {
+function scanEnvironment() {
+  const env = { ...process.env, AWS_DEFAULT_OUTPUT: 'json', AWS_PAGER: '', AWS_CLI_AUTO_PROMPT: 'off' };
+  if (process.platform !== 'win32') env.PATH = [env.PATH, '/usr/local/bin', '/opt/homebrew/bin'].filter(Boolean).join(path.delimiter);
+  return env;
+}
+
+function scanCommand(profile, region, outDir) {
+  const windows = process.platform === 'win32';
+  const scriptName = windows ? 'export-aws-data.ps1' : 'export-aws-data.sh';
+  const scriptRoot = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
+  const script = path.join(scriptRoot, 'scripts', scriptName);
+  const args = windows ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', script, '-OutputDir', outDir]
+    : ['bash', script, '-o', outDir];
+  if (profile) args.push(windows ? '-AwsProfile' : '-p', profile);
+  if (region) args.push(windows ? '-Region' : '-r', region);
+  return { command: windows ? 'pwsh.exe' : '/usr/bin/env', args };
+}
+
+async function readScanFiles(outDir) {
+  const files = {};
+  let collectionLog;
+  let bytes = 0;
+  const entries = (await fsp.readdir(outDir, {withFileTypes: true})).filter(e => e.isFile() && e.name.endsWith('.json'));
+  if (entries.length > MAX_IMPORT_FILES) throw new Error('Inventory exceeds the file count limit.');
+  for (const entry of entries) {
+    const file = path.join(outDir, entry.name);
+    const stat = await fsp.stat(file);
+    bytes += stat.size;
+    if (stat.size > MAX_JSON_FILE_SIZE || bytes > MAX_IMPORT_BYTES) throw new Error('Inventory exceeds the import size limit.');
+    const content = await fsp.readFile(file, 'utf8');
+    const value = JSON.parse(content);
+    if (entry.name === '_export-log.json') {
+      const records = Array.isArray(value) ? value : [value];
+      const failed = records.filter(record => !record || !['OK','EMPTY'].includes(record.status)).length;
+      collectionLog = records;
+      if (failed) throw new Error(failed + ' inventory call(s) failed. The current map was preserved.');
+    } else files[entry.name] = content;
+  }
+  if (!Object.keys(files).length) throw new Error('No inventory files were collected. The current map was preserved.');
+  if (!collectionLog?.length) throw new Error('No collection log was returned. The current map was preserved.');
+  return {files, collectionLog};
+}
+
+function runAccessCommand(args, options) {
+  if (process.platform !== 'win32') return execFileAsync('aws', args, options);
+  const root = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
+  const helper = path.join(root, 'scripts', 'check-aws-access.ps1');
+  return execFileAsync('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', helper, ...args], options);
+}
+
+ipcMain.handle('aws:profiles', async () => {
+  try {
+    const {stdout} = await runAccessCommand(['configure','list-profiles'], {
+      env: scanEnvironment(), timeout:10000, windowsHide:true
+    });
+    const {validProfile} = require('./scan-access.cjs');
+    return stdout.split(/\r?\n/).filter(name => validProfile.test(name));
+  } catch {
+    return [];
+  }
+});
+ipcMain.handle('aws:identity', async (event, input) => {
+  if (!await checkAwsCli()) return {error:'AWS CLI not found. Install AWS CLI v2 and restart Mapper.'};
+  return require('./scan-access.cjs').check(event.sender, input, scanEnvironment(), runAccessCommand);
+});
+ipcMain.on('aws:identity:discard', event => require('./scan-access.cjs').discard(event.sender));
+
+ipcMain.handle('aws:scan', async (event, { profile, region, guided }) => {
+  const scan = guided ? require('./scan-access.cjs').consume(event.sender, {profile, region}) : null;
+  if (guided && !scan) {
+    safeSend(event.sender, 'aws:scan:error', 'Account check expired. Check the account again.');
+    return;
+  }
   const requestId = ++scanRequestId;
   // Kill any existing scan before starting a new one
   if (activeScan) {
@@ -320,37 +387,31 @@ ipcMain.handle('aws:scan', async (event, { profile, region }) => {
   }
 
   // Validate inputs to prevent command injection
-  if (profile && !SAFE_INPUT.test(profile)) {
-    safeSend(event.sender, 'aws:scan:error', 'Invalid profile name. Use only letters, numbers, hyphens, underscores.');
+  if (profile && (typeof profile !== 'string' || !PROFILE_NAME.test(profile) || profile === '.' || profile === '..')) {
+    safeSend(event.sender, 'aws:scan:error', 'Invalid profile name. Use letters, numbers, dots, hyphens, or underscores.');
     return;
   }
-  if (region && !SAFE_INPUT.test(region)) {
-    safeSend(event.sender, 'aws:scan:error', 'Invalid region name. Use only letters, numbers, hyphens, underscores.');
+  if (region && (typeof region !== 'string' || !REGION_NAME.test(region))) {
+    safeSend(event.sender, 'aws:scan:error', 'Invalid region name. Use letters, numbers, or hyphens.');
     return;
   }
 
-  const scriptPath = path.join(__dirname, 'scripts', 'export-aws-data.sh');
-
-  // Ensure script is executable
-  try { await fsp.chmod(scriptPath, 0o755); } catch {}
+  let outDir;
+  try {
+    outDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'aws-mapper-scan-'));
+  } catch (error) {
+    if (requestId === scanRequestId) safeSend(event.sender, 'aws:scan:error', 'Cannot create scan directory: ' + error.message);
+    return;
+  }
   if (requestId !== scanRequestId) return;
-
-  const args = [];
-  if (profile) args.push('-p', profile);
-  if (region) args.push('-r', region);
-
-  const proc = spawn('/usr/bin/env', ['bash', scriptPath, ...args], {
-    cwd: __dirname,
-    env: { ...process.env, PATH: process.env.PATH + ':/usr/local/bin:/opt/homebrew/bin' }
-  });
+  const { command, args } = scanCommand(profile, region, outDir);
+  const proc = spawn(command, args, { cwd: outDir, env: scan?.env || scanEnvironment(), windowsHide: true });
 
   activeScan = proc;
-  let stdout = '';
 
   proc.stdout.on('data', (data) => {
     if (requestId !== scanRequestId || activeScan !== proc) return;
     const text = data.toString();
-    stdout += text;
     safeSend(event.sender, 'aws:scan:progress', text);
   });
 
@@ -363,37 +424,12 @@ ipcMain.handle('aws:scan', async (event, { profile, region }) => {
     if (requestId !== scanRequestId || activeScan !== proc) return;
     activeScan = null;
     if (code === 0) {
-      // Parse output directory from stdout
-      const match = stdout.match(/Output\s*:\s*(.+)/);
-      const outDir = match ? match[1].trim() : null;
-      // Auto-read JSON files from output directory (validate path prefix)
-      let files = null;
-      const resolvedDir = outDir ? path.resolve(__dirname, outDir) : null;
       try {
-        if (resolvedDir && (isWithinPath(__dirname, resolvedDir) || isWithinPath(os.tmpdir(), resolvedDir))) {
-          await fsp.access(resolvedDir);
-          files = {};
-          let scanBytes = 0;
-          let scanFiles = 0;
-          for (const ent of await fsp.readdir(resolvedDir, { withFileTypes: true })) {
-            if (!ent.isFile() || !ent.name.endsWith('.json')) continue;
-            if (scanFiles >= MAX_IMPORT_FILES) break;
-            const fp = path.join(resolvedDir, ent.name);
-            let stat;
-            try { stat = await fsp.stat(fp); } catch { continue; }
-            if (!stat.isFile() || stat.size > MAX_JSON_FILE_SIZE) continue;
-            if (scanBytes + stat.size > MAX_IMPORT_BYTES) break;
-            try {
-              files[ent.name] = await fsp.readFile(fp, 'utf8');
-              scanBytes += stat.size;
-              scanFiles++;
-            } catch (e) {
-              console.warn('aws:scan - failed to read', ent.name, ':', e.message);
-            }
-          }
-        }
-      } catch { /* outDir doesn't exist, files stays null */ }
-      if (requestId === scanRequestId) safeSend(event.sender, 'aws:scan:complete', { code, files });
+        const inventory = await readScanFiles(outDir);
+        if (requestId === scanRequestId) safeSend(event.sender, 'aws:scan:complete', { code, ...inventory });
+      } catch (error) {
+        if (requestId === scanRequestId) safeSend(event.sender, 'aws:scan:error', error.message + ' Output: ' + outDir);
+      }
     } else {
       safeSend(event.sender, 'aws:scan:error', 'Scan exited with code ' + code);
     }
@@ -403,7 +439,9 @@ ipcMain.handle('aws:scan', async (event, { profile, region }) => {
     if (requestId !== scanRequestId || activeScan !== proc) return;
     scanRequestId++;
     activeScan = null;
-    safeSend(event.sender, 'aws:scan:error', err.message);
+    const message = process.platform === 'win32' && err.code === 'ENOENT'
+      ? 'PowerShell 7 (pwsh.exe) was not found. Install PowerShell 7 and restart the app.' : err.message;
+    safeSend(event.sender, 'aws:scan:error', message);
   });
 });
 
@@ -430,50 +468,6 @@ ipcMain.handle('file:export', async (event, { data, defaultName, filters }) => {
     await fsp.writeFile(result.filePath, data, 'utf8');
   }
   return result.filePath;
-});
-
-// ── BUDR XLSX Export ──────────────────────────────────────────────
-
-ipcMain.handle('budr:export-xlsx', async (event, { jsonData }) => {
-  const id = randomUUID();
-  const tmpJson = path.join(os.tmpdir(), `budr-${id}.json`);
-  const tmpXlsx = path.join(os.tmpdir(), `budr-${id}.xlsx`);
-  await fsp.writeFile(tmpJson, jsonData, 'utf8');
-
-  const scriptPath = path.join(__dirname, 'scripts', 'budr_export_xlsx.py');
-  try { await fsp.access(scriptPath); } catch {
-    await fsp.unlink(tmpJson).catch(() => {});
-    return { error: 'scripts/budr_export_xlsx.py not found' };
-  }
-
-  try {
-    await execFileAsync('python3', [scriptPath, tmpJson, '-o', tmpXlsx], {
-      timeout: 30000
-    });
-  } catch (err) {
-    await Promise.all([fsp.unlink(tmpJson).catch(() => {}), fsp.unlink(tmpXlsx).catch(() => {})]);
-    return { error: err.stderr?.toString() || err.message };
-  }
-
-  try { await fsp.access(tmpXlsx); } catch {
-    await fsp.unlink(tmpJson).catch(() => {});
-    return { error: 'XLSX generation failed — output file not created' };
-  }
-
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save BUDR Report',
-    defaultPath: `budr-assessment-${new Date().toISOString().slice(0, 10)}.xlsx`,
-    filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
-  });
-
-  if (result.canceled || !result.filePath) {
-    await Promise.all([fsp.unlink(tmpJson), fsp.unlink(tmpXlsx)]);
-    return null;
-  }
-
-  await fsp.copyFile(tmpXlsx, result.filePath);
-  await Promise.all([fsp.unlink(tmpJson), fsp.unlink(tmpXlsx)]);
-  return { path: result.filePath };
 });
 
 // ── Auto-Update ───────────────────────────────────────────────────

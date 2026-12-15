@@ -3,11 +3,25 @@
 
 // Override identities must survive normalized dashboard rows without mixing accounts,
 // regions, or resource types that happen to reuse a short name.
+export function getEcsSubnetIds(service) {
+  const network=service.networkConfiguration ?? service.NetworkConfiguration;
+  const vpc=network?.awsvpcConfiguration ?? network?.AwsvpcConfiguration;
+  const subnets=vpc?.subnets ?? vpc?.Subnets;
+  return Array.isArray(subnets) ? [...new Set(subnets.filter(id=>typeof id==='string' && id))] : [];
+}
+
+export function getLoadBalancerLabel(type) {
+  if(type==='application')return 'ALB';
+  if(type==='network')return 'NLB';
+  if(type==='gateway')return 'GWLB';
+  return 'LB';
+}
+
 export function resourceOverrideKey(resource, type, id) {
   const row = resource || {};
   if (typeof row.overrideKey === 'string') return row.overrideKey;
   const raw = row._raw || row;
-  const aliases = {instance:'EC2',ec2:'EC2',rds:'RDS',lambda:'Lambda',ecs:'ECS',ecache:'ElastiCache',elasticache:'ElastiCache',alb:'ALB',redshift:'Redshift',s3:'S3',sg:'Security Group',securitygroup:'Security Group',vpc:'VPC',subnet:'Subnet',igw:'IGW',nat:'NAT GW',natgw:'NAT GW',natgateway:'NAT GW',vpce:'VPC Endpoint',vpcendpoint:'VPC Endpoint'};
+  const aliases = {instance:'EC2',ec2:'EC2',rds:'RDS',lambda:'Lambda',ecs:'ECS',ecache:'ElastiCache',elasticache:'ElastiCache',alb:'ALB',redshift:'Redshift',s3:'S3',sg:'Security Group',securitygroup:'Security Group',vpc:'VPC',subnet:'Subnet',igw:'IGW',nat:'NAT GW',natgw:'NAT GW',natgateway:'NAT GW',nlb:'ALB',gwlb:'ALB',lb:'ALB',vpce:'VPC Endpoint',vpcendpoint:'VPC Endpoint'};
   const kind = String(type || row.type || 'Resource');
   const canonicalType = aliases[kind.toLowerCase().replace(/[\s_-]/g,'')] || kind;
   const arnFields = ['_resourceArn','resourceArn','Arn','ARN','arn','DBInstanceArn','FunctionArn','serviceArn','LoadBalancerArn','CacheClusterArn','ClusterArn'];

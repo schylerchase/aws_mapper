@@ -22,19 +22,29 @@ function _fileTooLarge(file,maxBytes,label){
 var _complianceFindings=window._complianceFindings||[];
 
 // Global text size scaling - works on sidebar, canvas, and detail panel
+const MAX_MAP_TEXT_SCALE=2.5;
 let gTxtScale=_prefs.gTxtScale||1.0;
 function applyGlobalTxtScale(){
   document.documentElement.style.setProperty('--txt-scale',gTxtScale);
+  const map=document.getElementById('mapSvg');
+  // Standalone SVG and raster exports must use the same text scale as the measured labels.
+  map?.style.setProperty('--txt-scale',gTxtScale);
+  if(map?.querySelector('.exec-cards')){
+    const camera=_getZoomTransform(map);
+    _cancelMapZoomAnimation();
+    map.querySelector('.map-root').remove();
+    renderExecutiveOverview(_rlCtx,camera);
+  }else MapLabels.layout(map);
   document.getElementById('gTxtVal').textContent=Math.round(gTxtScale*100)+'%';
 }
-document.getElementById('gTxtUp').addEventListener('click',()=>{gTxtScale=Math.min(2.5,gTxtScale+0.15);applyGlobalTxtScale();savePrefs({gTxtScale})});
+document.getElementById('gTxtUp').addEventListener('click',()=>{gTxtScale=Math.min(MAX_MAP_TEXT_SCALE,gTxtScale+0.15);applyGlobalTxtScale();savePrefs({gTxtScale})});
 document.getElementById('gTxtDown').addEventListener('click',()=>{gTxtScale=Math.max(0.5,gTxtScale-0.15);applyGlobalTxtScale();savePrefs({gTxtScale})});
 
 // Sidebar collapse toggle
 const _isMobile=()=>window.innerWidth<=768;
 const _sb=document.querySelector('.sidebar');
 const _sbBtn=document.getElementById('sidebarToggle');
-// Cache heavy flag — updated after each render via renderMap()
+// Cache heavy flag / updated after each render via renderMap()
 let _svgHeavy=false;
 function _markHeavy(){
   _svgHeavy=document.querySelectorAll('svg *').length>2000;
@@ -47,40 +57,39 @@ _sb.addEventListener('transitionend',(e)=>{
   _sb.classList.remove('animating');
   if(_sb.classList.contains('collapsed')&&!_svgHeavy)_sb.classList.add('offscreen');
 });
+function _placeSidebarToggle(expanded){
+  const destination=document.getElementById(expanded?'sidebarHeaderActions':'sidebarRestoreSlot');
+  const wasFocused=document.activeElement===_sbBtn;
+  destination.append(_sbBtn);
+  const action=expanded?'Collapse sidebar':'Expand sidebar';
+  _sbBtn.title=action;
+  _sbBtn.setAttribute('aria-label',action);
+  _sbBtn.setAttribute('aria-expanded',String(expanded));
+  _sb.inert=!expanded;
+  if(wasFocused) _sbBtn.focus({preventScroll:true});
+}
 function _collapseSidebar(){
-  if(_svgHeavy){
-    // Heavy path: no-anim class already disables transitions via CSS
-    _sb.classList.add('collapsed');
-    _sbBtn.classList.add('at-origin');
-    _sbBtn.textContent='\u25B6';
-    return;
-  }
-  _sb.classList.add('animating','collapsed');
-  _sbBtn.classList.add('at-origin');
-  _sbBtn.textContent='\u25B6';
+  const backdrop=document.getElementById('mobileBackdrop');
+  if(backdrop) backdrop.style.display='none';
+  if(_sb.classList.contains('collapsed'))return;
+  const hadSidebarFocus=_sb.contains(document.activeElement);
+  if(!_svgHeavy) _sb.classList.add('animating');
+  _sb.classList.add('collapsed');
+  _placeSidebarToggle(false);
+  if(hadSidebarFocus) _sbBtn.focus({preventScroll:true});
 }
 function _expandSidebar(){
-  if(_svgHeavy){
-    _sb.classList.remove('offscreen','collapsed');
-    _sbBtn.classList.remove('at-origin');
-    _sbBtn.textContent='\u25C0';
-    return;
-  }
-  // Remove offscreen first so children paint, then animate on next frame
-  _sb.classList.remove('offscreen');
-  _sb.classList.add('animating');
-  requestAnimationFrame(()=>{_sb.classList.remove('collapsed')});
-  _sbBtn.classList.remove('at-origin');
-  _sbBtn.textContent='\u25C0';
+  _sb.classList.remove('offscreen','collapsed');
+  if(!_svgHeavy) _sb.classList.add('animating');
+  _placeSidebarToggle(true);
+  const backdrop=document.getElementById('mobileBackdrop');
+  if(backdrop) backdrop.style.display=_isMobile()?'block':'none';
 }
 _sbBtn.addEventListener('click',()=>{
   const _pt=performance.now();
   const isCollapsing=!_sb.classList.contains('collapsed');
   if(isCollapsing) _collapseSidebar();
   else _expandSidebar();
-  // Show/hide mobile backdrop
-  const bd=document.getElementById('mobileBackdrop');
-  if(bd){bd.style.display=(!_sb.classList.contains('collapsed')&&_isMobile())?'block':'none'}
   if(!_isMobile()) savePrefs({sidebarCollapsed:_sb.classList.contains('collapsed')});
   console.log('[PERF] sidebar '+(isCollapsing?'collapse':'expand')+': '+(performance.now()-_pt).toFixed(1)+'ms (heavy='+_svgHeavy+')');
 });
@@ -90,16 +99,12 @@ _sbBtn.addEventListener('click',()=>{
   bd.id='mobileBackdrop';
   bd.style.cssText='display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:99';
   document.body.appendChild(bd);
-  bd.addEventListener('click',()=>{
-    _collapseSidebar();
-    bd.style.display='none';
-  });
+  bd.addEventListener('click',_collapseSidebar);
 })();
 // Restore sidebar state (collapse on mobile by default)
 if(_prefs.sidebarCollapsed||_isMobile()){
   _sb.classList.add('collapsed');
-  _sbBtn.classList.add('at-origin');
-  _sbBtn.textContent='\u25B6';
+  _placeSidebarToggle(false);
 }
 // Apply saved text scale on load
 if(_prefs.gTxtScale) applyGlobalTxtScale();
@@ -166,8 +171,8 @@ const inputSections=[
     {id:'in_configconformance',l:'Config Conformance',c:'configservice describe-conformance-packs'},
     {id:'in_securityhub',l:'Security Hub',c:'securityhub get-enabled-standards'},
     {id:'in_accessanalyzer',l:'Access Analyzer',c:'accessanalyzer list-analyzers'},
-    {id:'in_kmskeys',l:'KMS Keys',c:'(see export script -- multi-step)'},
-    {id:'in_guardduty',l:'GuardDuty',c:'(see export script -- multi-step)'},
+    {id:'in_kmskeys',l:'KMS Keys',c:'See the collection steps in the export script.'},
+    {id:'in_guardduty',l:'GuardDuty',c:'See the collection steps in the export script.'},
     {id:'in_secrets',l:'Secrets Manager',c:'secretsmanager list-secrets'},
     {id:'in_ssmparams',l:'SSM Parameters',c:'ssm describe-parameters'},
   ]},
@@ -195,6 +200,23 @@ function detectAccountId(resource){
   if(resource.RequesterVpcInfo?.OwnerId)return resource.RequesterVpcInfo.OwnerId;
   return null;
 }
+function getFlatAccountResolver(vpcs,subnets,label){
+  const fallback=label||'default';
+  const explicit=r=>detectAccountId(r)||(/^\d{12}$/.test(r?.AccountId)?r.AccountId:null);
+  const owners=new Set(vpcs.map(explicit));
+  const primary=owners.size===1?[...owners][0]:null;
+  const canInfer=primary && !/^\d{12}$/.test(fallback);
+  const vpcIds=new Set(vpcs.map(v=>v?.VpcId).filter(Boolean));
+  const subnetIds=new Set(subnets.filter(s=>s?.SubnetId && vpcIds.has(s.VpcId) && (!explicit(s)||explicit(s)===primary)).map(s=>s.SubnetId));
+  return r=>{
+    const known=explicit(r);
+    if(known || !canInfer)return known||fallback;
+    if(r.VpcId)return vpcIds.has(r.VpcId)?primary:fallback;
+    if(r.SubnetId)return subnetIds.has(r.SubnetId)?primary:fallback;
+    if(r.InternetGatewayId && Array.isArray(r.Attachments) && r.Attachments.length && r.Attachments.every(a=>vpcIds.has(a?.VpcId)))return primary;
+    return fallback;
+  };
+}
 function detectRegion(resource){
   if(!resource)return null;
   // 1. Parse region from ARN (check all common ARN field names)
@@ -215,6 +237,7 @@ function detectRegion(resource){
 }
 
 // Account colors for multi-account visual differentiation
+const _demoContexts=new WeakSet();
 const _accountColors=['#60a5fa','#f59e0b','#10b981','#8b5cf6','#ef4444','#06b6d4','#ec4899','#84cc16'];
 let _accountColorMap={};
 function getAccountColor(accountId){
@@ -231,7 +254,7 @@ function _acctPill(accountId){
   var c=getAccountColor(accountId);
   var lbl=typeof _rptAccountLabel==='function'?_rptAccountLabel(accountId):accountId;
   if(!lbl)return'';
-  return '<span class="acct-pill" style="background:'+(c?c+'22':'rgba(255,255,255,.06)')+'"><span class="acct-dot" style="background:'+(c||'var(--text-muted)')+'"></span>'+esc(lbl)+'</span>';
+  return '<span class="acct-pill"><span class="acct-dot" aria-hidden="true" style="background:'+(c||'var(--text-muted)')+'"></span><span class="acct-name">'+esc(lbl)+'</span></span>';
 }
 // build sidebar
 const sb=document.getElementById('sidebarBody');
@@ -250,7 +273,7 @@ inputSections.forEach(sec=>{
   h.addEventListener('click',()=>{h.classList.toggle('collapsed');b.classList.toggle('hidden')});
   sb.appendChild(h);sb.appendChild(b);
 });
-document.querySelectorAll('.ji').forEach(el=>{var _t=0;el.addEventListener('input',function(){_sessionDirty=true;var self=this;clearTimeout(_t);if(!self.value.trim()){self.className='ji';return}_t=setTimeout(function(){try{JSON.parse(self.value);self.className='ji valid'}catch(e){self.className='ji invalid'}},300)})});
+document.querySelectorAll('.ji').forEach(el=>{var _t=0;el.addEventListener('input',function(){_sessionDirty=true;recordCollectorEdit(this);var self=this;clearTimeout(_t);if(!self.value.trim()){self.className='ji';return}_t=setTimeout(function(){try{JSON.parse(self.value);self.className='ji valid'}catch(e){self.className='ji invalid'}},300)})});
 
 // Utility functions and constants now loaded from bundle:
 // - constants.js: SEV_ORDER, FW_LABELS, EOL_RUNTIMES, etc.
@@ -295,8 +318,8 @@ const _CKV_MAP={
 
 // Resource list panel - opened by clicking stats bar chips
 var _rlCtx=null; // store context for stat chip clicks
-var _sgById=new Map(); // cached SG lookup by GroupId — populated by renderExecutiveOverview
-var gwNames={}; // gateway name lookup — populated by _renderMapInner, used globally
+var _sgById=new Map(); // cached SG lookup for the currently rendered data
+var gwNames={}; // gateway name lookup / populated by _renderMapInner, used globally
 let _mapSvg=null,_mapZoom=null,_mapG=null; // global map refs for navigation
 let _mapMoveTimer=null;
 let _showNested=false;
@@ -304,18 +327,65 @@ let _detailLevel=0; // 0=collapsed(VPC+subnet names), 1=normal(resources), 2=exp
 let _dnsRecordsExpanded=false; // DNS zones always show; toggle for individual record rows
 
 // Compliance engine now loaded from bundle (src/modules/compliance-engine.js)
-// Content-based compliance cache — prevents recomputation on expand/collapse
+// Content-based compliance cache / prevents recomputation on expand/collapse
 let _complianceDataFP='';
 let _complianceCachedFindings=null;
 let _budrCachedFindings=null;
 let _budrCachedAssessments=null;
-function _dataFingerprint(){
-  let fp='';
-  document.querySelectorAll('.ji').forEach(el=>{if(el.value)fp+=el.id+':'+el.value.length+';'});
-  return fp;
+let _flatCollectionIssues;
+let _collectorEditPending=false;
+function recordCollectorEdit(field){
+  if(!_multiViewMode){
+    if(_flatCollectionIssues)delete _flatCollectionIssues[field.id];
+    return;
+  }
+  if(_designMode)return;
+  field.dataset.editedMerge=String(_mergeRevision);
+  const visible=_loadedContexts.filter(c=>c.visible);
+  if(visible.length!==1){
+    if(visible.some(c=>c.collectionIssues?.[field.id])){
+      const status=document.getElementById('uploadStatus');
+      status.style.display='block';status.style.color='var(--accent-orange)';
+      status.textContent='This field combines multiple sources. Select one account and region before correcting its collection; Render Map restores the scoped data.';
+      _collectorEditPending=true;
+    }
+    return;
+  }
+  const scope=visible[0];
+  if(!scope.collectorSnapshot)return;
+  const value=field.value.trim();
+  if(value)scope.textareas[field.id]=value;else delete scope.textareas[field.id];
+  if(scope.collectionIssues)delete scope.collectionIssues[field.id];
+  scope.rlCtx=null;
+  _collectorEditPending=true;
 }
+function _dataFingerprint(sources){
+  // Compare raw IAM text directly. Re-serializing it can duplicate a large regional export.
+  const inputs = sources.flatMap(({iamRaw,...metadata})=>[JSON.stringify(metadata),
+    typeof iamRaw==='string'?iamRaw:JSON.stringify(iamRaw)]);
+  document.querySelectorAll('.ji').forEach(el => {
+    const value = el.value;
+    if (value) inputs.push(el.id, value);
+  });
+  if (Array.isArray(_complianceDataFP) && inputs.length === _complianceDataFP.length &&
+      inputs.every((value, index) => value === _complianceDataFP[index])) return _complianceDataFP;
+  return inputs;
+}
+function _capturePostureSources(ctx) {
+  if (_multiViewMode && _loadedContexts.length) {
+    return _loadedContexts.filter(c => c.visible).map(c => ({
+      collectionIssues:c.collectionIssues, ...capturePostureSource(c.accountId, c.folderRegion, id => {
+        const value = c.textareas?.[id];
+        return typeof value === 'string' && id!=='in_iam' ? safeParse(value) : value;
+      })}));
+  }
+  const accounts = Array.from(ctx._accounts || []);
+  return [{collectionIssues:_flatCollectionIssues,...capturePostureSource(accounts.length === 1 ? accounts[0] : '', '', id=>id==='in_iam'?gv(id):_cachedParse(id))}];
+}
+
 function _runComplianceWithCache(ctx){
-  const fp=_dataFingerprint();
+  ctx._postureSources = _capturePostureSources(ctx);
+  const fp=_dataFingerprint(ctx._postureSources);
   if(fp===_complianceDataFP&&_complianceCachedFindings){
     // Restore cached BUDR globals
     if(_budrCachedFindings)_budrFindings=_budrCachedFindings;
@@ -323,12 +393,18 @@ function _runComplianceWithCache(ctx){
     window._complianceFindings=_complianceCachedFindings;
     return _complianceCachedFindings;
   }
-  // Data changed — reset stale classification and recompute
+  // Data changed / reset stale classification and recompute
   _classificationData=[];
   const findings=runComplianceChecks(ctx);
   // Enrich findings with account/region/vpc from tagged resources
-  const _fResLookup={};
-  const _fAdd=function(id,r,v){if(id)_fResLookup[id]={a:r._accountId||'',r:r._region||'',v:v||''}};
+  const _fResLookup=new Map();
+  const _fAdd=function(id,r,v){
+    if(!id)return;
+    const info={a:r._accountId||'',r:r._region||'',v:v||''};
+    if(!_fResLookup.has(id)){_fResLookup.set(id,info);return}
+    const prior=_fResLookup.get(id);
+    if(prior&&(prior.a!==info.a||prior.r!==info.r||prior.v!==info.v))_fResLookup.set(id,null);
+  };
   (ctx.sgs||[]).forEach(r=>{_fAdd(r.GroupId,r,r.VpcId)});
   (ctx.nacls||[]).forEach(r=>{_fAdd(r.NetworkAclId,r,r.VpcId)});
   (ctx.rts||[]).forEach(r=>{_fAdd(r.RouteTableId,r,r.VpcId)});
@@ -352,10 +428,16 @@ function _runComplianceWithCache(ctx){
   (ctx.vpns||[]).forEach(r=>{_fAdd(r.VpnConnectionId,r,'')});
   (ctx.wafAcls||[]).forEach(r=>{_fAdd(r.WebACLId||r.Name,r,'');_fAdd(r.WebACLArn,r,'')});
   (ctx.peerings||[]).forEach(r=>{_fAdd(r.VpcPeeringConnectionId,r,'')});
-  findings.forEach(f=>{const info=_fResLookup[f.resource];if(info){f._accountId=info.a;f._region=info.r;f._vpcId=info.v}});
-  // Fallback: any finding still missing _accountId gets the primary account
-  var _accts=new Set();(ctx.vpcs||[]).forEach(r=>{if(r._accountId&&r._accountId!=='default')_accts.add(r._accountId)});
-  if(_accts.size>=1){var _pAcct=[..._accts][0];findings.forEach(f=>{if(!f._accountId)f._accountId=_pAcct})};
+  findings.forEach(f=>{
+    const info=_fResLookup.get(f.resource);
+    if(!info||(f._accountId&&info.a&&f._accountId!==info.a)||(f._region&&info.r&&f._region!==info.r))return;
+    f._accountId=f._accountId||info.a;
+    f._region=f._region||info.r;
+    f._vpcId=f._vpcId||info.v;
+  });
+  // Unscoped findings can inherit an account only for single-account input.
+  var _accts=new Set(ctx._accounts||[]);(ctx.vpcs||[]).forEach(r=>{if(r._accountId&&r._accountId!=='default')_accts.add(r._accountId)});
+  if(!ctx._multiAccount&&_accts.size===1){var _pAcct=[..._accts][0];findings.forEach(f=>{if(!f._accountId)f._accountId=_pAcct})};
   _complianceDataFP=fp;
   _complianceCachedFindings=findings;
   _budrCachedFindings=_budrFindings;
@@ -370,12 +452,20 @@ function _runComplianceWithCache(ctx){
 var _RPT_MODULES=[
   {id:'exec-summary',name:'Executive Summary',icon:'',category:'overview',enabled:true,
    available:function(){return !!_rlCtx||!!_importedReportData},
-   desc:function(){if(_importedReportData&&!_rlCtx)return 'Imported report data';var c=_rlCtx;return c?(c.vpcs||[]).length+' VPCs, '+(c.instances||[]).length+' EC2':'No data'},
+   desc:function(){
+     if(!_rlCtx)return _importedReportData?'Imported report data':'No data';
+     const account=_rptGetAccountFilter();
+     const vpcs=_rptFilterByAccount(_rlCtx.vpcs||[],account).length;
+     const ec2=_rptFilterByAccount(_rlCtx.instances||[],account).length;
+     return vpcs+(vpcs===1?' VPC, ':' VPCs, ')+ec2+' EC2';
+   },
    render:function(ctx,opts){return _rptExecSummary(ctx,opts)}},
   {id:'security-posture',name:'Security Posture',icon:'',category:'security',enabled:true,
-   available:function(){return !!_rlCtx},
-   desc:function(){if(!_rlCtx)return 'No data';
-     var g=_rlCtx.guarddutyDetectors||[];var ct=_rlCtx.cloudtrailTrails||[];
+   available:function(){return !!_rlCtx||!!_importedReportData?.postureSnapshots?.length},
+   desc:function(){if(!_rlCtx)return _importedReportData?.postureSnapshots?.length?'Saved posture assessment':'No data';
+     var account=_rptGetAccountFilter();
+     var g=_rptFilterByAccount(_rlCtx.guarddutyDetectors||[],account);
+     var ct=_rptFilterByAccount(_rlCtx.cloudtrailTrails||[],account);
      return (ct.length?'CloudTrail ':'')+(g.length?'GuardDuty ':'')+'posture data'},
    render:function(ctx,opts){return _rptSecurityPosture(ctx,opts)}},
   {id:'architecture',name:'Architecture Diagram',icon:'',category:'overview',enabled:true,
@@ -383,9 +473,9 @@ var _RPT_MODULES=[
    desc:function(){return document.querySelector('#mapSvg .map-root')?'Map rendered':'No map'},
    render:function(ctx,opts){return _rptArchDiagram(ctx,opts)}},
   {id:'compliance',name:'Compliance Findings',icon:'',category:'security',enabled:true,
-   available:function(){return _complianceFindings.length>0},
+   available:function(){return !!_rlCtx||!!_importedReportData?.hasComplianceResults},
    desc:function(){var a=typeof _rptGetAccountFilter==='function'?_rptGetAccountFilter():'all';var f=_rptFilterByAccount(_complianceFindings||[],a);return f.length+' findings'},
-   render:function(ctx,opts){return _rptCompliance(ctx,opts)}},
+   render:function(ctx,opts){const rows=_getRuleResults(_rptGetAccountFilter());return _rptCompliance(ctx,opts)+(rows.length?'<section class="rpt-section" id="s-rule-results"><h2>Rule results</h2>'+ruleResultTable(rows,true)+'</section>':'')}},
   {id:'budr',name:'BUDR Assessment',icon:'',category:'security',enabled:true,
    available:function(){return _budrAssessments.length>0},
    desc:function(){var a=typeof _rptGetAccountFilter==='function'?_rptGetAccountFilter():'all';var f=_rptFilterByAccount(_budrAssessments||[],a);return f.length+' resources assessed'},
@@ -403,15 +493,25 @@ var _RPT_MODULES=[
    desc:function(){var a=typeof _rptGetAccountFilter==='function'?_rptGetAccountFilter():'all';var f=_rptFilterByAccount(_complianceFindings||[],a);return f.length+' items'},
    render:function(ctx,opts){return _rptActionPlan(ctx,opts)}},
   {id:'app-summary',name:'App Summary',icon:'',category:'overview',enabled:true,
-   available:function(){if(!_appRegistry.length&&typeof _autoDiscoverApps==='function'){if(!_classificationData.length&&_rlCtx)runClassificationEngine(_rlCtx);_autoDiscoverApps()}return _appRegistry.length>0},
-   desc:function(){return _appRegistry.length+' apps defined'},
+   available:function(){if(!_classificationData.length&&_rlCtx)runClassificationEngine(_rlCtx);_autoDiscoverApps();return _rptScopedAppRows().length>0},
+   desc:function(){
+     const count = _rptScopedAppRows().length;
+     return count + (count === 1 ? ' app defined' : ' apps defined');
+   },
    render:function(ctx,opts){return _rptAppSummary(ctx,opts)}},
   {id:'iac-recs',name:'IaC Recommendations',icon:'',category:'remediation',enabled:true,
    available:function(){return _complianceFindings.length>0},
    desc:function(){return 'Terraform/CF snippets'},
    render:function(ctx,opts){return _rptIaCRecs(ctx,opts)}}
 ];
-var _rptState={order:null,title:'AWS Infrastructure Assessment',author:'',date:new Date().toISOString().slice(0,10),logo:null};
+function _createReportSettings() {
+  return {order:null,title:'AWS Infrastructure Assessment',author:'',date:new Date().toISOString().slice(0,10),logo:null};
+}
+function _resetReportSettings() {
+  _rptState = _createReportSettings();
+  _RPT_MODULES.forEach(module => { module.enabled = true; });
+}
+var _rptState=_createReportSettings();
 var _importedReportData=null;
 
 // #endregion BUDR ENGINE
@@ -422,6 +522,8 @@ var _importedReportData=null;
 // _compDashState moved to compliance-view.js module
 function renderCompliancePanel(findings,opts){
   _compDashState={sevFilter:'ALL',fwFilter:'all',search:'',sort:'severity',showMuted:false,execSummary:false,view:_compDashState.view||'action'};
+  if(opts?.includeMuted)_compDashState.showMuted=true;
+  if(opts?.mapScope)_compDashState.mapScope=opts.mapScope;
   if(opts&&opts.search)_compDashState.search=opts.search;
   if(opts&&opts.sevFilter)_compDashState.sevFilter=opts.sevFilter;
   _compToolbarTab=null;
@@ -431,184 +533,24 @@ function renderCompliancePanel(findings,opts){
     openUnifiedDash('compliance');
   }
 }
-function _renderCompDash(bodyOnly){
-  var findings=_udashFilterByAccount(_complianceFindings||[]);
-  var tb=document.getElementById('udashToolbar');
-  var body=document.getElementById('udashBody');
-  var footer=document.getElementById('udashFooter');
-  footer.textContent='';
-  if(!bodyOnly)body.scrollTop=0;
-  // Toolbar — only rebuild on tab switch
-  if(_compToolbarTab!=='compliance'){
-    _compToolbarTab='compliance';
-    var th='<div id="compSevPills" style="display:inline-flex;gap:4px;margin-right:12px"></div>';
-    th+='<input id="compSearch" type="text" placeholder="Search findings..." value="'+esc(_compDashState.search||'')+'" style="background:var(--bg-input);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);font-family:Segoe UI,system-ui,sans-serif;font-size:11px;padding:4px 8px;width:180px">';
-    th+='<select id="compFwFilter" style="background:var(--bg-input);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);font-family:Segoe UI,system-ui,sans-serif;font-size:10px;padding:4px 6px">';
-    th+='<option value="all">All Frameworks</option>';
-    ['CIS','WAF','IAM','ARCH','SOC2','PCI','BUDR'].forEach(function(fw){th+='<option value="'+fw+'"'+(_compDashState.fwFilter===fw?' selected':'')+'>'+(_FW_LABELS[fw]||fw)+'</option>'});
-    th+='</select>';
-    th+='<select id="compSort" style="background:var(--bg-input);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);font-family:Segoe UI,system-ui,sans-serif;font-size:10px;padding:4px 6px">';
-    ['severity','framework','control','resource'].forEach(function(v){th+='<option value="'+v+'"'+(_compDashState.sort===v?' selected':'')+'>Sort: '+v.charAt(0).toUpperCase()+v.slice(1)+'</option>'});
-    th+='</select>';
-    th+='<label style="display:inline-flex;align-items:center;gap:4px;font-size:10px;color:var(--text-muted);cursor:pointer"><input type="checkbox" id="compShowMuted"'+(_compDashState.showMuted?' checked':'')+'>Show muted</label>';
-    th+='<div id="compViewToggle" style="display:inline-flex;gap:2px;margin-left:8px">';
-    th+='<button class="comp-view-btn'+(_compDashState.view==='action'?' active':'')+'" data-view="action" style="font-size:9px;padding:3px 8px;border:1px solid var(--border);border-radius:3px;cursor:pointer;font-family:Segoe UI,system-ui,sans-serif;background:'+(_compDashState.view==='action'?'var(--accent-cyan)':'none')+';color:'+(_compDashState.view==='action'?'#000':'var(--text-muted)')+'">Action Plan</button>';
-    th+='<button class="comp-view-btn'+(_compDashState.view==='table'?' active':'')+'" data-view="table" style="font-size:9px;padding:3px 8px;border:1px solid var(--border);border-radius:3px;cursor:pointer;font-family:Segoe UI,system-ui,sans-serif;background:'+(_compDashState.view==='table'?'var(--accent-cyan)':'none')+';color:'+(_compDashState.view==='table'?'#000':'var(--text-muted)')+'">Table</button>';
-    th+='</div>';
-    th+='<span id="compMutedCount" style="font-size:9px;color:var(--text-muted);margin-left:8px"></span>';
-    th+='<button id="compToggleSummary" style="margin-left:auto;background:rgba(34,211,238,.1);border:1px solid var(--accent-cyan);color:var(--accent-cyan);padding:4px 10px;border-radius:4px;font-size:9px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer">'+(_compDashState.execSummary?'Hide Summary':'Executive Summary')+'</button>';
-    th+='<button id="compExportBtn" style="background:rgba(34,211,238,.1);border:1px solid var(--accent-cyan);color:var(--accent-cyan);padding:4px 10px;border-radius:4px;font-size:9px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer">Export</button>';
-    tb.innerHTML=th;
-    // Attach toolbar event listeners
-    document.getElementById('compSearch').addEventListener('input',_debounce(function(){_compDashState.search=this.value;_compDashState._cachedView=null;_renderCompDash()},250));
-    document.getElementById('compFwFilter').addEventListener('change',_debounce(function(){_compDashState.fwFilter=this.value;_compDashState._cachedView=null;_renderCompDash()},100));
-    document.getElementById('compSort').addEventListener('change',_debounce(function(){_compDashState.sort=this.value;_renderCompDash(true)},100));
-    document.getElementById('compShowMuted').addEventListener('change',_debounce(function(){_compDashState.showMuted=this.checked;_compDashState._cachedView=null;_renderCompDash()},80));
-    document.getElementById('compViewToggle').addEventListener('click',function(e){var btn=e.target.closest('.comp-view-btn');if(!btn)return;_compDashState.view=btn.dataset.view;_renderCompDash()});
-    document.getElementById('compToggleSummary').addEventListener('click',function(){
-      _compDashState.execSummary=!_compDashState.execSummary;
-      this.textContent=_compDashState.execSummary?'Hide Summary':'Executive Summary';
-      _compDashState._cachedView=null;
-      _renderCompDash();
-    });
-    document.getElementById('compExportBtn').addEventListener('click',function(){
-      _openCompExportModal();
-    });
-  }
-  // Build unified compliance view — cache to avoid redundant computation
-  var view=_compDashState._cachedView;
-  if(!view){
-    view=_buildComplianceView({
-      findings:findings,
-      frameworks:_compDashState.fwFilter,
-      severity:_compDashState.sevFilter,
-      search:_compDashState.search,
-      includeMuted:_compDashState.showMuted
-    });
-    view._lastSevFilter=_compDashState.sevFilter;
-    _compDashState._cachedView=view;
-  } else if(view._lastSevFilter!==_compDashState.sevFilter){
-    // Severity pill changed — re-filter from cached base without full rebuild
-    var sevF=_compDashState.sevFilter;
-    view.filtered=(sevF!=='ALL')?view.base.filter(function(f){return f.severity===sevF}):view.base;
-    var ftc={crit:0,high:0,med:0,low:0};var fsc={CRITICAL:0,HIGH:0,MEDIUM:0,LOW:0};
-    view.filtered.forEach(function(f){ftc[f._tier]++;fsc[f.severity]++});
-    view.filteredTierCounts=ftc;view.filteredSevCounts=fsc;
-    view.tiers=_getTierGroups(view.filtered);
-    view.sevGroups=_getSeverityGroups(view.filtered);
-    view._lastSevFilter=_compDashState.sevFilter;
-  }
-  var filtered=view.filtered.slice();
-  // Severity pills — counts from view.sevCounts (base, before severity pill filter)
-  var sc=view.sevCounts;
-  var pillBox=document.getElementById('compSevPills');if(pillBox){pillBox.textContent='';
-  [{sev:'ALL',label:'All ('+view.base.length+')'},{sev:'CRITICAL',label:'Critical ('+sc.CRITICAL+')'},{sev:'HIGH',label:'High ('+sc.HIGH+')'},{sev:'MEDIUM',label:'Medium ('+sc.MEDIUM+')'},{sev:'LOW',label:'Low ('+sc.LOW+')'}].forEach(function(p){
-    var btn=document.createElement('span');btn.className='comp-sev-pill'+(_compDashState.sevFilter===p.sev?' active':'');
-    btn.dataset.sev=p.sev;btn.textContent=p.label;
-    btn.addEventListener('click',function(){_compDashState.sevFilter=p.sev;_renderCompDash(true)});pillBox.appendChild(btn);
-  });}
-  // Update view toggle active state
-  document.querySelectorAll('#compViewToggle .comp-view-btn').forEach(function(b){
-    var isActive=b.dataset.view===_compDashState.view;
-    b.classList.toggle('active',isActive);
-    b.style.background=isActive?'var(--accent-cyan)':'none';
-    b.style.color=isActive?'#000':'var(--text-muted)';
-  });
-  var mcEl=document.getElementById('compMutedCount');if(mcEl)mcEl.textContent=view.mutedCount>0?view.mutedCount+' finding(s) muted':'';
-  // Sort filtered findings for display
-  filtered.sort(function(a,b){if(_compDashState.sort==='severity')return(_SEV_ORDER[a.severity]||9)-(_SEV_ORDER[b.severity]||9);if(_compDashState.sort==='framework')return(a.framework||'').localeCompare(b.framework||'');if(_compDashState.sort==='control')return(a.control||'').localeCompare(b.control||'');if(_compDashState.sort==='resource')return(a.resourceName||a.resource||'').localeCompare(b.resourceName||b.resource||'');return 0});
-  // Render body content — shell + rows split for performance
-  if(_compDashState.view==='action'){
-    _renderCompShellAction(view);
-  } else {
-    _renderCompShellTable(view,filtered);
-  }
+function _getRuleResults(account) {
+  const rows = _rlCtx ? collectRuleResults(_rlCtx,_complianceFindings || []) : (_importedReportData?.ruleResults || []);
+  return _rptFilterByAccount(rows,account);
 }
-// Table view: separate shell (thead, exec summary) from row data (tbody).
-// Shell is only rebuilt when switching views or toggling exec summary;
-// on severity/sort/mute changes only the tbody rows are swapped.
-function _renderCompShellTable(view,filtered){
-  _stopCardBatches();
-  var body=document.getElementById('udashBody');
-  var needShell=!body.querySelector('.comp-table')||body.querySelector('.comp-action-summary');
-  if(needShell){
-    var h='';
-    if(_compDashState.execSummary)h+='<div id="compExecSummary"></div>';
-    h+='<table class="comp-table"><thead><tr><th data-col="severity">Sev</th><th data-col="framework">Framework</th><th data-col="control">Control</th><th data-col="resource">Resource</th><th>Finding</th><th style="width:90px">Actions</th></tr></thead><tbody id="compTbody"></tbody></table>';
-    body.innerHTML=h;
-    if(_compDashState.execSummary)_renderExecSummary(view);
-    var thead=body.querySelector('.comp-table thead');if(thead)thead.addEventListener('click',function(e){var th=e.target.closest('th[data-col]');if(!th)return;_compDashState.sort=th.dataset.col;_renderCompDash(true)});
-  }
-  _renderCompTableRows(filtered);
+function _formatRuleResultsCsv(rows) {
+  const csvCell = value => '"'+String(value).replace(/^[=+@\-\t\r]/,"'$&").replaceAll('"','""')+'"';
+  return [ruleResultHeaders,...rows.map(ruleResultCells)].map(cells => cells.map(csvCell).join(',')).join('\r\n');
 }
-const _compChunkSize=100;
-const _compFirstChunk=50;
-function _buildCompRow(f,i){
-  // NOTE: All values are pre-escaped via esc() — data comes from internal compliance engine, not user input
-  var muted=_isMuted(f);var ref=_complianceRefs[f.control];
-  var h='<tr class="'+(muted?'muted':'')+'">';
-  h+='<td><span class="sev-badge sev-'+f.severity+'">'+f.severity+'</span></td>';
-  h+='<td style="color:var(--text-muted);font-size:10px">'+esc(f.framework)+'</td>';
-  h+='<td style="color:var(--accent-cyan);font-size:11px">'+esc(f.control)+(f.ckv?' <span style="color:var(--text-muted);font-size:9px">('+esc(f.ckv)+')</span>':'')+(ref?' <a href="'+esc(ref.url)+'" target="_blank" style="color:var(--accent-blue);font-size:9px;text-decoration:none" title="'+esc(ref.ref)+'">[docs]</a>':'')+'</td>';
-  h+='<td style="font-size:11px">'+(f.resource&&f.resource!=='Multiple'?'<a class="comp-res-link" data-rid="'+esc(f.resource)+'" style="color:var(--accent-cyan);cursor:pointer;text-decoration:none;border-bottom:1px dashed var(--accent-cyan)" title="Jump to resource">'+esc(f.resourceName||f.resource)+'</a>':'<span style="color:var(--text-muted)">'+esc(f.resourceName||f.resource)+'</span>')+'</td>';
-  h+='<td><span style="color:var(--text-secondary)">'+esc(f.message)+'</span>'+(f.remediation?'<div class="comp-remediation"><strong style="color:var(--accent-cyan);font-weight:600">Remediation:</strong> '+esc(f.remediation)+'</div>':'')+'</td>';
-  h+='<td><button class="comp-jump-btn" data-rid="'+esc(f.resource)+'" title="Zoom to resource on map">Jump</button><button class="comp-mute-btn '+(muted?'muted':'')+'" data-fi="'+i+'">'+(muted?'Unmute':'Mute')+'</button></td></tr>';
-  return h;
+function _ruleResultsCsv(rows) {
+  const text = _formatRuleResultsCsv(rows);
+  downloadBlob(new Blob([text],{type:'text/csv;charset=utf-8'}),'rule-results.csv');
 }
-var _compDelegateAttached=false;
-var _compFilteredRef=null; // current filtered array for event delegation
-function _attachCompRowListeners(container,filtered){
-  _compFilteredRef=filtered;
-  // Use event delegation on tbody — single listener instead of N per row
-  var tbody=document.getElementById('compTbody');
-  if(!tbody)return;
-  if(!_compDelegateAttached){
-    tbody.addEventListener('click',function(e){
-      var btn=e.target.closest('.comp-mute-btn,.comp-jump-btn,.comp-res-link');
-      if(!btn)return;
-      e.stopPropagation();
-      if(btn.classList.contains('comp-mute-btn')){
-        if(_compFilteredRef)_toggleMute(_compFilteredRef[parseInt(btn.dataset.fi)]);
-        _compDashState._cachedView=null;_renderCompDash(true);
-      } else {
-        var rid=btn.dataset.rid;if(!rid||rid==='Multiple')return;
-        closeUnifiedDash();setTimeout(function(){_zoomAndShowDetail(rid)},250);
-      }
-    });
-    _compDelegateAttached=true;
-  }
+function _complianceFrameworks(findings){
+  return [...new Set([...Object.keys(_FW_LABELS),...findings.map(f=>f.framework).filter(Boolean)])];
 }
-function _renderCompTableRows(filtered){
-  var tbody=document.getElementById('compTbody');if(!tbody)return;
-  if(!filtered.length){tbody.textContent='';var emptyRow=document.createElement('tr');var emptyTd=document.createElement('td');emptyTd.setAttribute('colspan','6');emptyTd.style.cssText='text-align:center;padding:40px;color:var(--text-muted)';emptyTd.textContent='No findings match current filters';emptyRow.appendChild(emptyTd);tbody.appendChild(emptyRow);return}
-  // Render first chunk immediately (capped smaller for responsiveness), defer rest via requestIdleCallback
-  var first=Math.min(_compFirstChunk,filtered.length);
-  var h='';for(let i=0;i<first;i++)h+=_buildCompRow(filtered[i],i);
-  tbody.textContent='';var tmp=document.createElement('tbody');tmp.innerHTML=h; // safe: esc() applied to all values
-  _attachCompRowListeners(tmp,filtered);
-  while(tmp.firstChild)tbody.appendChild(tmp.firstChild);
-  if(filtered.length<=first)return;
-  var rendered=first;
-  function renderNextChunk(){
-    if(rendered>=filtered.length)return;
-    var end=Math.min(rendered+_compChunkSize,filtered.length);
-    var chunk='';for(let j=rendered;j<end;j++)chunk+=_buildCompRow(filtered[j],j);
-    var t2=document.createElement('tbody');t2.innerHTML=chunk; // safe: esc() applied
-    _attachCompRowListeners(t2,filtered);
-    while(t2.firstChild)tbody.appendChild(t2.firstChild);
-    rendered=end;
-    if(rendered<filtered.length)(typeof requestIdleCallback==='function'?requestIdleCallback:setTimeout)(renderNextChunk);
-  }
-  (typeof requestIdleCallback==='function'?requestIdleCallback:setTimeout)(renderNextChunk);
-}
-// Action plan view — full body rebuild (complex nested DOM with expand/collapse state)
-function _renderCompShellAction(view){
-  var body=document.getElementById('udashBody');
-  var summaryHtml='';
-  if(_compDashState.execSummary)summaryHtml='<div id="compExecSummary"></div>';
-  body.innerHTML=summaryHtml;
-  if(_compDashState.execSummary)_renderExecSummary(view);
-  _renderActionPlan(view);
+function _dashboardFindings(){
+  const ids=_compDashState.mapScope?.ids;
+  return _udashFilterByAccount((_complianceFindings||[]).filter(f=>!ids||ids.has(f.resource)));
 }
 let _cardObserver;
 function _stopCardBatches(){
@@ -633,7 +575,7 @@ function _cardBatches(rows, height, pending, render) {
   return html;
 }
 
-function _watchCardBatches(body, pending) {
+function _watchCardBatches(body, pending, onLoad) {
   _stopCardBatches();
   if (!pending.length) return;
   function load(slot) {
@@ -645,6 +587,7 @@ function _watchCardBatches(body, pending) {
     slot.removeAttribute('tabindex');
     slot.style.cssText = 'display:flow-root';
     slot.innerHTML = build();
+    if (onLoad) onLoad(slot);
     if (hadFocus) slot.querySelector('button, a[href]')?.focus();
   }
   const observer = new IntersectionObserver(entries => {
@@ -657,188 +600,343 @@ function _watchCardBatches(body, pending) {
   }
 }
 
-function _renderActionPlan(view){
-  const pending=[], displayed=[];
+function _renderCompDash(bodyOnly){
+  if (_compDashState._cachedAccount !== _udashAcctFilter) {
+    _compDashState._cachedView = null;
+    _compDashState._cachedAccount = _udashAcctFilter;
+  }
+  _stopCardBatches();
+  const scope=_compDashState.mapScope;
+  var findings=_dashboardFindings();
+  var tb=document.getElementById('udashToolbar');
   var body=document.getElementById('udashBody');
-  var sevColors={CRITICAL:'#ef4444',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#3b82f6'};
-  // Determine grouping mode: severity-based when Sort: Severity, tier-based otherwise
-  var bySev=_compDashState.sort==='severity';
-  var _SEV_META={CRITICAL:{name:'Critical',color:'#ef4444',bg:'rgba(239,68,68,.08)',border:'rgba(239,68,68,.3)'},HIGH:{name:'High',color:'#f97316',bg:'rgba(249,115,22,.08)',border:'rgba(249,115,22,.3)'},MEDIUM:{name:'Medium',color:'#eab308',bg:'rgba(234,179,8,.08)',border:'rgba(234,179,8,.3)'},LOW:{name:'Low',color:'#3b82f6',bg:'rgba(59,130,246,.08)',border:'rgba(59,130,246,.3)'}};
-  var keys=bySev?['CRITICAL','HIGH','MEDIUM','LOW']:_PRIORITY_KEYS;
-  var groups=bySev?view.sevGroups:view.tiers;
-  var counts=bySev?view.filteredSevCounts:view.filteredTierCounts;
-  var metaMap=bySev?_SEV_META:_TIER_META;
-  var h='';
-  // Action summary cards
-  h+='<div class="comp-action-summary">';
-  keys.forEach(function(t){
-    var meta=metaMap[t];var rgs=groups[t];
-    var findingCount=counts[t];
-    var effort=_estimateTotalEffort(rgs);
-    h+='<div class="comp-action-card" style="background:'+meta.bg+';border-color:'+meta.border+';color:'+meta.color+'">';
-    h+='<div class="ac-count">'+findingCount+'</div>';
-    h+='<div class="ac-label">'+esc(meta.name)+'</div>';
-    h+='<div class="ac-effort">'+esc(effort)+' effort</div>';
-    h+='<div class="ac-resources">'+rgs.length+' resource'+(rgs.length!==1?'s':'')+'</div>';
-    h+='</div>';
-  });
-  h+='</div>';
-  // Sections — severity-grouped or tier-grouped
-  keys.forEach(function(t){
-    var meta=metaMap[t];var rgs=groups[t];
-    if(!rgs.length)return;
-    var sevFindings=counts[t];
-    var effort=_estimateTotalEffort(rgs);
-    var collapsed=(bySev?t==='LOW':t==='low');
-    h+='<div class="comp-tier-section" data-tier="'+t+'">';
-    h+='<div class="comp-tier-header'+(collapsed?' collapsed':'')+'" data-tier="'+t+'">';
-    h+='<span class="tier-chevron">&#9660;</span>';
-    h+='<h3 style="color:'+meta.color+'">'+esc(meta.name)+'</h3>';
-    h+='<span class="tier-count">'+sevFindings+' finding'+(sevFindings!==1?'s':'')+' across '+rgs.length+' resource'+(rgs.length!==1?'s':'')+'</span>';
-    h+='<span class="tier-effort">'+esc(effort)+'</span>';
-    h+='</div>';
-    h+='<div class="comp-tier-body"'+(collapsed?' style="display:none"':'')+'>';
-    var expanded=(bySev?t==='CRITICAL':t==='crit');
-    h+=_cardBatches(rgs,expanded?190:50,pending,function(rg,ri){
-      var h='';
-      var rid=rg.resource;
-      var jumpable=rid&&rid!=='Multiple';
-      h+='<div class="comp-resource-card'+(expanded?' expanded':'')+'" data-rc="'+t+'-'+ri+'">';
-      h+='<div class="comp-rc-header">';
-      h+='<span class="rc-sev" style="background:'+(sevColors[rg.worstSev]||'#3b82f6')+'"></span>';
-      h+='<span class="rc-name" title="'+esc(rg.resourceName)+'" style="cursor:pointer">'+esc(rg.resourceName)+'</span>';
-      if(rg._accountId)h+=_acctPill(rg._accountId);
-      h+='<span class="rc-count">'+rg.findings.length+' finding'+(rg.findings.length!==1?'s':'')+'</span>';
-      if(jumpable)h+='<button class="rc-jump" data-rid="'+esc(rid)+'">Jump</button>';
-      h+='</div>';
-      h+='<div class="comp-rc-body">';
-      var sortedFindings=rg.findings.slice();
-      var srt=_compDashState.sort;
-      if(srt==='severity')sortedFindings.sort(function(a,b){return(_SEV_ORDER[a.severity]||9)-(_SEV_ORDER[b.severity]||9)});
-      else if(srt==='framework')sortedFindings.sort(function(a,b){return(a.framework||'').localeCompare(b.framework||'')});
-      else if(srt==='control')sortedFindings.sort(function(a,b){return(a.control||'').localeCompare(b.control||'')});
-      sortedFindings.forEach(function(f){
-        const fi=displayed.push(f)-1;
-        var muted=_isMuted(f);
-        var ref=_complianceRefs[f.control];
-        var effortClass=f._effort||f.effort||_getEffort(f);
-        var effortLabel=_EFFORT_LABELS[effortClass]||effortClass;
-        var effortTime=_EFFORT_TIME[effortClass]||'';
-        h+='<div class="comp-finding-row'+(muted?' muted':'')+'">';
-        h+='<span class="fr-sev '+f.severity+'">'+f.severity+'</span>';
-        h+='<span class="fr-control">'+esc(f.control)+(f.ckv?' <span style="color:var(--text-muted);font-size:8px">('+esc(f.ckv)+')</span>':'');
-        if(ref)h+=' <a href="'+esc(ref.url)+'" target="_blank" style="color:var(--accent-blue);font-size:8px;text-decoration:none" title="'+esc(ref.ref)+'">[docs]</a>';
-        h+='</span>';
-        h+='<div class="fr-msg">'+esc(f.message);
-        if(f.remediation)h+='<div class="fr-remediation" style="color:var(--text-muted);font-size:10px;margin-top:3px;line-height:1.4"><strong style="color:var(--accent-cyan);font-weight:600">Remediation:</strong> '+esc(f.remediation)+'</div>';
-        h+='</div>';
-        h+='<span class="fr-effort '+effortClass+'">'+esc(effortLabel)+' '+esc(effortTime)+'</span>';
-        h+='<div class="fr-actions"><button class="comp-mute-btn'+(muted?' muted':'')+'" data-tier="'+t+'" data-ri="'+ri+'" data-fi="'+fi+'">'+(muted?'Unmute':'Mute')+'</button></div>';
-        h+='</div>';
-      });
-      h+='</div></div>';
-      return h;
-    });
-    h+='</div></div>';
-  });
-  if(!view.filtered.length)h+='<div class="comp-no-findings">No findings match current filters</div>';
-  body.insertAdjacentHTML('beforeend','<div class="comp-action-list">'+h+'</div>');
-  _watchCardBatches(body,pending);
-  // Delegated click handler for all compliance dashboard interactions
-  body.lastElementChild.addEventListener('click',function(e){
-    var tier=e.target.closest('.comp-tier-header');
-    if(tier){var sec=tier.closest('.comp-tier-section');var bd=sec.querySelector('.comp-tier-body');if(tier.classList.contains('collapsed')){tier.classList.remove('collapsed');bd.style.display=''}else{tier.classList.add('collapsed');bd.style.display='none'}return}
-    var mute=e.target.closest('.comp-mute-btn');
-    if(mute){
-      e.stopPropagation();
-      _toggleMute(displayed[mute.dataset.fi]);
+  var footer=document.getElementById('udashFooter');
+  footer.textContent='';
+  if(!bodyOnly)body.scrollTop=0;
+  // Toolbar / only rebuild on tab switch
+  if(_compToolbarTab!=='compliance'){
+    _compToolbarTab='compliance';
+    const frameworks=_complianceFrameworks(findings).map(id=>'<option value="'+esc(id)+'">'+esc(_FW_LABELS[id]||id)+'</option>').join('');
+    const sorts=['severity','framework','control','resource'].map(key=>'<option value="'+key+'">Sort: '+key[0].toUpperCase()+key.slice(1)+'</option>').join('');
+    const th='<div class="comp-filter-row"><div id="compSevPills" role="group" aria-label="Filter by severity"></div>'+
+      '<div id="compViewToggle" role="group" aria-label="Findings view"><button type="button" class="comp-view-btn" data-view="action">Action Plan</button><button type="button" class="comp-view-btn" data-view="table">Table</button><button type="button" class="comp-view-btn" data-view="rules">Rule results</button></div></div>'+
+      '<div class="comp-filter-row comp-query"><input id="compSearch" type="search" aria-label="Search findings" placeholder="Search findings..." value="'+esc(_compDashState.search||'')+'">'+
+      '<select id="compFwFilter" aria-label="Framework"><option value="all">All frameworks</option>'+frameworks+'</select>'+
+      '<select id="compSort" aria-label="Sort findings">'+sorts+'</select>'+
+      '<label><input type="checkbox" id="compShowMuted"'+(_compDashState.showMuted?' checked':'')+'> Show muted</label><span id="compMutedCount"></span>'+
+      '<div class="comp-toolbar-actions">'+(scope?'<button type="button" id="compClearScope" title="Show findings for all resources">Clear scope: '+esc(scope.label)+'</button>':'')+'<button id="compToggleSummary">'+(_compDashState.execSummary?'Hide Summary':'Executive Summary')+'</button><button id="compExportBtn">Export</button></div></div>';
+    tb.innerHTML=th;
+    document.getElementById('compFwFilter').value=_compDashState.fwFilter;
+    document.getElementById('compSort').value=_compDashState.sort;
+    // Attach toolbar event listeners
+    document.getElementById('compSearch').addEventListener('input',_debounce(function(){_compDashState.search=this.value;_compDashState._cachedView=null;_renderCompDash()},250));
+    document.getElementById('compFwFilter').addEventListener('change',_debounce(function(){_compDashState.fwFilter=this.value;_compDashState._cachedView=null;_renderCompDash()},100));
+    document.getElementById('compSort').addEventListener('change',_debounce(function(){_compDashState.sort=this.value;_renderCompDash(true)},100));
+    document.getElementById('compShowMuted').addEventListener('change',_debounce(function(){_compDashState.showMuted=this.checked;_compDashState._cachedView=null;_renderCompDash()},80));
+    document.getElementById('compViewToggle').addEventListener('click',function(e){var btn=e.target.closest('.comp-view-btn');if(!btn)return;_compDashState.view=btn.dataset.view;_renderCompDash()});
+    document.getElementById('compToggleSummary').addEventListener('click',function(){
+      _compDashState.execSummary=!_compDashState.execSummary;
+      this.textContent=_compDashState.execSummary?'Hide Summary':'Executive Summary';
       _compDashState._cachedView=null;
       _renderCompDash();
-      return;
-    }
-    var jump=e.target.closest('.rc-jump');
-    if(jump){e.stopPropagation();var rid=jump.dataset.rid;if(!rid||rid==='Multiple')return;closeUnifiedDash();setTimeout(function(){_zoomAndShowDetail(rid)},250);return}
-    var rc=e.target.closest('.comp-rc-header');
-    if(rc){rc.closest('.comp-resource-card').classList.toggle('expanded')}
+    });
+    document.getElementById('compClearScope')?.addEventListener('click',()=>{
+      delete _compDashState.mapScope;_compDashState._cachedView=null;_compToolbarTab=null;_renderCompDash();
+    });
+    document.getElementById('compExportBtn').addEventListener('click',function(){
+      _openCompExportModal();
+    });
+  }
+  // Build unified compliance view / cache to avoid redundant computation
+  var view=_compDashState._cachedView;
+  if(!view){
+    view=_buildComplianceView({
+      findings:findings,
+      frameworks:_compDashState.fwFilter,
+      severity:_compDashState.sevFilter,
+      search:_compDashState.search,
+      includeMuted:_compDashState.showMuted
+    });
+    view._lastSevFilter=_compDashState.sevFilter;
+    _compDashState._cachedView=view;
+  } else if(view._lastSevFilter!==_compDashState.sevFilter){
+    // Severity pill changed / re-filter from cached base without full rebuild
+    var sevF=_compDashState.sevFilter;
+    view.filtered=(sevF!=='ALL')?view.base.filter(function(f){return f.severity===sevF}):view.base;
+    var ftc={crit:0,high:0,med:0,low:0};var fsc={CRITICAL:0,HIGH:0,MEDIUM:0,LOW:0};
+    view.filtered.forEach(function(f){ftc[f._tier]++;fsc[f.severity]++});
+    view.filteredTierCounts=ftc;view.filteredSevCounts=fsc;
+    view.tiers=_getTierGroups(view.filtered);
+    view.sevGroups=_getSeverityGroups(view.filtered);
+    view._lastSevFilter=_compDashState.sevFilter;
+  }
+  var filtered=view.filtered.slice();
+  // Severity pills / counts from view.sevCounts (base, before severity pill filter)
+  var sc=view.sevCounts;
+  var pillBox=document.getElementById('compSevPills');if(pillBox){
+  const focusedSeverity=pillBox.contains(document.activeElement)?document.activeElement.dataset.sev:null;
+  pillBox.textContent='';
+  [{sev:'ALL',label:'All ('+view.base.length+')'},{sev:'CRITICAL',label:'Critical ('+sc.CRITICAL+')'},{sev:'HIGH',label:'High ('+sc.HIGH+')'},{sev:'MEDIUM',label:'Medium ('+sc.MEDIUM+')'},{sev:'LOW',label:'Low ('+sc.LOW+')'}].forEach(function(p){
+    var btn=document.createElement('button');btn.type='button';btn.setAttribute('aria-pressed',String(_compDashState.sevFilter===p.sev));btn.className='comp-sev-pill'+(_compDashState.sevFilter===p.sev?' active':'');
+    btn.dataset.sev=p.sev;btn.textContent=p.label;
+    btn.addEventListener('click',function(){_compDashState.sevFilter=p.sev;_renderCompDash(true)});pillBox.appendChild(btn);
+    if(focusedSeverity===p.sev)btn.focus({preventScroll:true});
+  });}
+  // Update view toggle active state
+  document.querySelectorAll('#compViewToggle .comp-view-btn').forEach(function(b){
+    var isActive=b.dataset.view===_compDashState.view;
+    b.classList.toggle('active',isActive);
+    b.setAttribute('aria-pressed',String(isActive));
   });
+  var mcEl=document.getElementById('compMutedCount');if(mcEl)mcEl.textContent=view.mutedCount>0?view.mutedCount+' finding(s) muted':'';
+  const showRules=_compDashState.view==='rules';
+  for(const control of [pillBox,mcEl,document.getElementById('compShowMuted')?.closest('label'),
+    ...['compSort','compToggleSummary','compExportBtn'].map(id=>document.getElementById(id))]){
+    if(control)control.style.display=showRules?'none':'';
+  }
+  if(showRules){
+    const rows=_getRuleResults(_udashAcctFilter).filter(row=>!scope?.ids||scope.ids.has(row.resource));
+    showRuleResults(body,footer,rows,_compDashState.search||'',_compDashState.fwFilter,_ruleResultsCsv);
+    return;
+  }
+  // Sort filtered findings for display
+  filtered.sort(function(a,b){if(_compDashState.sort==='severity')return(_SEV_ORDER[a.severity]||9)-(_SEV_ORDER[b.severity]||9);if(_compDashState.sort==='framework')return(a.framework||'').localeCompare(b.framework||'');if(_compDashState.sort==='control')return(a.control||'').localeCompare(b.control||'');if(_compDashState.sort==='resource')return(a.resourceName||a.resource||'').localeCompare(b.resourceName||b.resource||'');return 0});
+  // Render body content / shell + rows split for performance
+  if(_compDashState.view==='action'){
+    _renderCompShellAction(view);
+  } else {
+    _renderCompShellTable(view,filtered);
+  }
+  const evidenceNotice=_findingCoverageNotice();
+  if(evidenceNotice){
+    const notice=document.createElement('span');
+    notice.textContent=evidenceNotice;footer.append(notice);
+  }
+}
+function _findingCoverageNotice(){
+  const account=_udashAcctFilter||'all';
+  const sources=(_rlCtx?._postureSources||[]).filter(s=>account==='all'||s.accountId===account);
+  const missing=sources.reduce((sum,s)=>sum+Object.keys(s.collectionIssues||{}).length,0);
+  if(!missing){
+    const snapshot=_importedReportData?.postureSnapshots?.find(s=>s.account===account);
+    const unknown=snapshot?.rows.filter(row=>row.status==='UNKNOWN').length||0;
+    return unknown?unknown+' saved posture checks have unknown results.':'';
+  }
+  return missing+' unavailable collection result'+(missing===1?'':'s')+'. Checks requiring that evidence are unknown.';
+}
+// Table view: separate shell (thead, exec summary) from row data (tbody).
+// Shell is only rebuilt when switching views or toggling exec summary;
+// on severity/sort/mute changes only the tbody rows are swapped.
+function _renderCompShellTable(view,filtered){
+  var body=document.getElementById('udashBody');
+  var needShell=!body.querySelector('#compTbody')||Boolean(body.querySelector('#compExecSummary'))!==Boolean(_compDashState.execSummary);
+  if(needShell){
+    var h='';
+    if(_compDashState.execSummary)h+='<div id="compExecSummary"></div>';
+    h+='<div class="comp-table-wrap"><table class="comp-table"><thead><tr><th data-col="severity"><button type="button">Severity</button></th><th data-col="framework"><button type="button">Framework</button></th><th data-col="control"><button type="button">Control</button></th><th data-col="resource"><button type="button">Resource</button></th><th>Finding</th><th style="width:90px">Actions</th></tr></thead><tbody id="compTbody"></tbody></table></div>';
+    body.innerHTML=h;
+    var thead=body.querySelector('.comp-table thead');if(thead)thead.addEventListener('click',function(e){var th=e.target.closest('th[data-col]');if(!th)return;_compDashState.sort=th.dataset.col;document.getElementById('compSort').value=th.dataset.col;_renderCompDash(true)});
+  }
+  if(_compDashState.execSummary)_renderExecSummary(view);
+  _renderCompTableRows(filtered);
+}
+const _compChunkSize=100;
+const _compFirstChunk=50;
+function _buildCompRow(f,i){
+  const muted=_isMuted(f);
+  const hasMap=Boolean(_rlCtx && f.resource && f.resource!=='Multiple');
+  const name=esc(f.resourceName||f.resource||'');
+  const resource=hasMap?'<button type="button" class="comp-res-link" data-rid="'+esc(f.resource)+'">'+name+'</button>':name;
+  const fix=f.remediation?'<div class="comp-remediation"><strong>Remediation</strong> '+esc(f.remediation)+'</div>':'';
+  const jump=hasMap?'<button type="button" class="comp-jump-btn" data-rid="'+esc(f.resource)+'" title="Show resource on the map">Jump</button>':'';
+  return '<tr data-control="'+esc(f.control)+'" data-resource="'+esc(f.resource||'')+'" class="'+(muted?'muted':'')+'"><td><span class="sev-badge sev-'+esc(f.severity)+'">'+esc(f.severity)+'</span></td>'+
+    '<td>'+esc(f.framework)+'</td><td class="fr-control">'+_compControlText(f)+'</td><td>'+resource+'</td>'+
+    '<td>'+esc(f.message)+fix+'</td><td>'+jump+' <button type="button" class="comp-mute-btn'+(muted?' muted':'')+'" data-fi="'+i+'">'+(muted?'Unmute':'Mute')+'</button></td></tr>';
+}
+function _attachCompRowListeners(tbody,filtered){
+  tbody._displayedFindings=filtered;
+  tbody.onclick=function(e){
+    const btn=e.target.closest('.comp-mute-btn,.comp-jump-btn,.comp-res-link');
+    if(!btn)return;
+    e.stopPropagation();
+    if(btn.classList.contains('comp-mute-btn')){
+      const finding=filtered[Number(btn.dataset.fi)];
+      if(finding){_toggleMute(finding);_renderComplianceBadges();_compDashState._cachedView=null;_renderCompDash(true)}
+    }else if(btn.dataset.rid && btn.dataset.rid!=='Multiple'){
+      _zoomAndShowDetail(btn.dataset.rid);
+    }
+  };
+}
+function _renderCompTableRows(filtered){
+  var tbody=document.getElementById('compTbody');if(!tbody)return;
+  _attachCompRowListeners(tbody,filtered);
+  if(!filtered.length){tbody.textContent='';var emptyRow=document.createElement('tr');var emptyTd=document.createElement('td');emptyTd.setAttribute('colspan','6');emptyTd.style.cssText='text-align:center;padding:40px;color:var(--text-muted)';emptyTd.textContent='No findings match current filters';emptyRow.appendChild(emptyTd);tbody.appendChild(emptyRow);return}
+  // Render first chunk immediately (capped smaller for responsiveness), defer rest via requestIdleCallback
+  var first=Math.min(_compFirstChunk,filtered.length);
+  var h='';for(let i=0;i<first;i++)h+=_buildCompRow(filtered[i],i);
+  tbody.textContent='';var tmp=document.createElement('tbody');tmp.innerHTML=h; // safe: esc() applied to all values
+  while(tmp.firstChild)tbody.appendChild(tmp.firstChild);
+  if(filtered.length<=first)return;
+  var rendered=first;
+  function renderNextChunk(){
+    if(rendered>=filtered.length || !tbody.isConnected || tbody._displayedFindings!==filtered)return;
+    var end=Math.min(rendered+_compChunkSize,filtered.length);
+    var chunk='';for(let j=rendered;j<end;j++)chunk+=_buildCompRow(filtered[j],j);
+    var t2=document.createElement('tbody');t2.innerHTML=chunk; // safe: esc() applied
+    while(t2.firstChild)tbody.appendChild(t2.firstChild);
+    rendered=end;
+    if(rendered<filtered.length)(typeof requestIdleCallback==='function'?requestIdleCallback:setTimeout)(renderNextChunk);
+  }
+  (typeof requestIdleCallback==='function'?requestIdleCallback:setTimeout)(renderNextChunk);
+}
+// Action plan view / full body rebuild (complex nested DOM with expand/collapse state)
+function _renderCompShellAction(view){
+  var body=document.getElementById('udashBody');
+  const keep = body.querySelector('.comp-plan')?._disclosure || new Map();
+  const scroll = body.scrollTop;
+  body.innerHTML=_compDashState.execSummary?'<div id="compExecSummary"></div>':'';
+  if(_compDashState.execSummary)_renderExecSummary(view);
+  _renderActionPlan(view,keep);
+  body.scrollTop=scroll;
+}
+function _compSummaryCard(label, color, findings) {
+  const groups = _groupByResource(findings);
+  const n = groups.length;
+  const effort = _estimateTotalEffort(groups);
+  return '<div class="comp-action-card" style="--severity-accent:'+color+'">'+
+    '<span class="ac-label">'+esc(label)+'</span><strong class="ac-count">'+findings.length+'</strong>'+
+    '<span class="ac-resources">'+n+' resource'+(n===1?'':'s')+'</span>'+
+    '<span class="ac-effort">'+esc(effort)+' effort</span></div>';
+}
+function _compControlText(f) {
+  const ref = _complianceRefs[f.control];
+  const check = f.ckv ? '<span class="fr-reference">'+esc(f.ckv)+'</span>' : '';
+  const docs = ref ? ' <a class="fr-docs" href="'+esc(ref.url)+'" target="_blank" rel="noopener" title="'+esc(ref.ref)+'">Docs</a>' : '';
+  return esc(f.control)+check+docs;
+}
+function _compFindingRow(f, index) {
+  const muted = _isMuted(f);
+  const effort = f._effort || f.effort || _getEffort(f);
+  const fix = f.remediation ? '<div class="fr-remediation"><strong>Remediation</strong> '+esc(f.remediation)+'</div>' : '';
+  return '<div class="comp-finding-row'+(muted?' muted':'')+'">'+
+    '<span class="fr-sev '+esc(f.severity)+'">'+esc(f.severity)+'</span>'+
+    '<span class="fr-control">'+_compControlText(f)+'</span>'+
+    '<div class="fr-msg"><div class="fr-description">'+esc(f.message)+'</div>'+fix+'</div>'+
+    '<span class="fr-effort '+esc(effort)+'">'+esc(_EFFORT_LABELS[effort]||effort)+' '+esc(_EFFORT_TIME[effort]||'')+'</span>'+
+    '<div class="fr-actions"><button type="button" class="comp-mute-btn'+(muted?' muted':'')+'" data-finding="'+index+'">'+(muted?'Unmute':'Mute')+'</button></div></div>';
+}
+function _compResourceCard(rg, tier, index, initiallyOpen, visibleFindings, disclosure) {
+  const key = JSON.stringify([tier,rg.resource,rg._accountId,rg.findings[0]._region,rg.findings[0].resourceType]);
+  const expanded = disclosure.get(key) ?? initiallyOpen;
+  const bodyId='comp-resource-'+tier+'-'+index;
+  const count=rg.findings.length;
+  const name=esc(rg.resourceName || rg.resource || 'Unspecified resource');
+  const jump = _rlCtx && rg.resource && rg.resource!=='Multiple' ? '<button type="button" class="rc-jump" data-rid="'+esc(rg.resource)+'" title="Show resource on the map">View on map</button>' : '';
+  const sorted=rg.findings.slice().sort((a,b)=>_compDashState.sort==='severity' ?
+    (_SEV_ORDER[a.severity]||9)-(_SEV_ORDER[b.severity]||9) :
+    String(a[_compDashState.sort]||'').localeCompare(String(b[_compDashState.sort]||'')));
+  const rows=sorted.map(f=>_compFindingRow(f,visibleFindings.push(f)-1)).join('');
+  return '<div class="comp-resource-card'+(expanded?' expanded':'')+'" data-rc="'+tier+'-'+index+'">'+
+    '<div class="comp-rc-header"><button type="button" class="comp-resource-toggle" data-key="'+esc(key)+'" aria-expanded="'+expanded+'" aria-controls="'+bodyId+'">'+
+    '<span class="comp-caret" aria-hidden="true"></span><span class="rc-name">'+name+'</span>'+
+    (rg._accountId?_acctPill(rg._accountId):'')+'<span class="rc-count">'+count+' finding'+(count===1?'':'s')+'</span></button>'+jump+'</div>'+
+    '<div class="comp-rc-body" id="'+bodyId+'">'+rows+'</div></div>';
+}
+function _compTierSection(key, meta, groups, bySeverity, visibleFindings, disclosure, pending) {
+  if(!groups.length)return '';
+  const expanded=disclosure.get(key) ?? (key.toLowerCase()!=='low');
+  const count=groups.reduce((sum,g)=>sum+g.findings.length,0);
+  const bodyId='comp-tier-'+key;
+  const children = _cardBatches(groups, key === 'CRITICAL' ? 190 : 50, pending,
+    (rg,i) => _compResourceCard(rg,key,i,bySeverity ? key === 'CRITICAL' : key === 'crit',visibleFindings,disclosure));
+  return '<section class="comp-tier-section" data-tier="'+key+'"><h3 class="comp-tier-heading">'+
+    '<button type="button" class="comp-tier-header'+(expanded?'':' collapsed')+'" data-key="'+key+'" aria-expanded="'+expanded+'" aria-controls="'+bodyId+'">'+
+    '<span class="comp-caret" aria-hidden="true"></span><span class="tier-title">'+esc(bySeverity?'Resources with '+meta.name.toLowerCase()+' findings':meta.name+' priority resources')+'</span>'+
+    '<span class="tier-count">'+count+' finding'+(count===1?'':'s')+' across '+groups.length+' resource'+(groups.length===1?'':'s')+'</span>'+
+    '<span class="tier-effort">'+esc(_estimateTotalEffort(groups))+' effort</span></button></h3>'+
+    '<div class="comp-tier-body" id="'+bodyId+'"'+(expanded?'':' hidden')+'>'+children+'</div></section>';
+}
+function _handleCompAction(event, visibleFindings, disclosure) {
+  const button=event.target.closest('button');
+  if(!button)return;
+  if(button.classList.contains('rc-jump')){
+    _zoomAndShowDetail(button.dataset.rid);
+    return;
+  }
+  if(button.hasAttribute('data-finding')){
+    const finding=visibleFindings[Number(button.dataset.finding)];
+    if(finding){_toggleMute(finding);_renderComplianceBadges();_compDashState._cachedView=null;_renderCompDash(true)}
+    return;
+  }
+  if(!button.hasAttribute('aria-controls'))return;
+  const expanded=button.getAttribute('aria-expanded')!=='true';
+  button.setAttribute('aria-expanded',String(expanded));
+  disclosure.set(button.dataset.key,expanded);
+  if(button.classList.contains('comp-resource-toggle')){
+    button.closest('.comp-resource-card').classList.toggle('expanded',expanded);
+  }else{
+    button.classList.toggle('collapsed',!expanded);
+    document.getElementById(button.getAttribute('aria-controls')).hidden=!expanded;
+  }
+}
+function _renderActionPlan(view, disclosure) {
+  const body=document.getElementById('udashBody');
+  const bySeverity=_compDashState.sort==='severity';
+  const keys=bySeverity?['CRITICAL','HIGH','MEDIUM','LOW']:_PRIORITY_KEYS;
+  const groups=bySeverity?view.sevGroups:view.tiers;
+  const meta=bySeverity?{
+    CRITICAL:{name:'Critical',color:'var(--critical-ink)'},HIGH:{name:'High',color:'var(--warning-ink)'},
+    MEDIUM:{name:'Medium',color:'var(--info-ink)'},LOW:{name:'Low',color:'var(--neutral-ink)'}
+  }:_TIER_META;
+  const visibleFindings=[], pending=[];
+  const cards=keys.map(k=>_compSummaryCard(meta[k].name,meta[k].color,
+    view.filtered.filter(f=>(bySeverity?f.severity:f._tier)===k))).join('');
+  const sections=keys.map(k=>_compTierSection(k,meta[k],groups[k],bySeverity,visibleFindings,disclosure,pending)).join('');
+  const plan=document.createElement('div');
+  plan.className='comp-plan';
+  plan.innerHTML='<div class="comp-action-summary">'+cards+'</div>'+
+    (sections||'<div class="comp-no-findings">No findings match current filters</div>');
+  plan._disclosure=disclosure;
+  plan.addEventListener('click',e=>_handleCompAction(e,visibleFindings,disclosure));
+  body.appendChild(plan);
+  _watchCardBatches(body,pending);
 }
 // _calcComplianceScore, _aggregateTopResources provided by compliance-view module via window bridge
+function _compScorePanel(score){
+  if(score.score===null)return '<section class="comp-score"><h3>Finding severity score</h3><strong>Not scored</strong><span>No active findings to score</span></section>';
+  const arc=2*Math.PI*40;
+  return '<section class="comp-score"><h3>Finding severity score</h3><svg viewBox="0 0 100 100" width="90" height="90" aria-hidden="true">'+
+    '<circle cx="50" cy="50" r="40" fill="none" stroke="var(--border)" stroke-width="7"/>'+
+    '<circle cx="50" cy="50" r="40" fill="none" stroke="'+esc(score.color)+'" stroke-width="7" stroke-dasharray="'+arc+'" stroke-dashoffset="'+(arc*(1-score.score/100))+'" transform="rotate(-90 50 50)"/>'+
+    '</svg><strong>'+score.score+'</strong><span>Grade '+esc(score.grade)+'</span></section>';
+}
 function _renderExecSummary(view){
-  const el=document.getElementById('compExecSummary');if(!el)return;
-  // Use view if provided (respects current filters), otherwise build fresh
+  const el=document.getElementById('compExecSummary');
+  if(!el)return;
   if(!view)view=_buildComplianceView({includeMuted:false});
   const active=view.base;
-  const overall=view.score;
-  const crit=view.sevCounts.CRITICAL;
-  const high=view.sevCounts.HIGH;
-  const med=view.sevCounts.MEDIUM;
-  const low=view.sevCounts.LOW;
-  const fws=['CIS','WAF','IAM','ARCH','SOC2','PCI'];
-  const fwScores=fws.map(fw=>{
-    const ff=active.filter(x=>x.framework===fw);
-    return{fw,count:ff.length,..._calcComplianceScore(ff)};
-  });
-  const sorted=_aggregateTopResources(active,8);
-  // Build DOM
-  el.textContent='';
-  const wrap=document.createElement('div');wrap.style.cssText='display:flex;gap:20px;flex-wrap:wrap';
-  // Overall score circle (SVG)
-  const scoreDiv=document.createElement('div');scoreDiv.style.cssText='text-align:center;min-width:120px';
-  const pct=overall.score/100,r=40,circ=2*Math.PI*r,off=circ*(1-pct);
-  const ns='http://www.w3.org/2000/svg';
-  const svg=document.createElementNS(ns,'svg');svg.setAttribute('width','100');svg.setAttribute('height','100');svg.setAttribute('viewBox','0 0 100 100');
-  const bg=document.createElementNS(ns,'circle');bg.setAttribute('cx','50');bg.setAttribute('cy','50');bg.setAttribute('r',r);bg.setAttribute('fill','none');bg.setAttribute('stroke','rgba(255,255,255,.08)');bg.setAttribute('stroke-width','8');svg.appendChild(bg);
-  const fg=document.createElementNS(ns,'circle');fg.setAttribute('cx','50');fg.setAttribute('cy','50');fg.setAttribute('r',r);fg.setAttribute('fill','none');fg.setAttribute('stroke',overall.color);fg.setAttribute('stroke-width','8');fg.setAttribute('stroke-dasharray',circ);fg.setAttribute('stroke-dashoffset',off);fg.setAttribute('stroke-linecap','round');fg.setAttribute('transform','rotate(-90 50 50)');svg.appendChild(fg);
-  const t1=document.createElementNS(ns,'text');t1.setAttribute('x','50');t1.setAttribute('y','46');t1.setAttribute('text-anchor','middle');t1.setAttribute('fill',overall.color);t1.setAttribute('font-size','22');t1.setAttribute('font-weight','700');t1.setAttribute('font-family','Segoe UI,system-ui,sans-serif');t1.textContent=overall.score;svg.appendChild(t1);
-  const t2=document.createElementNS(ns,'text');t2.setAttribute('x','50');t2.setAttribute('y','62');t2.setAttribute('text-anchor','middle');t2.setAttribute('fill','var(--text-muted)');t2.setAttribute('font-size','10');t2.setAttribute('font-family','Segoe UI,system-ui,sans-serif');t2.textContent='Grade: '+overall.grade;svg.appendChild(t2);
-  scoreDiv.appendChild(svg);
-  const scoreLabel=document.createElement('div');scoreLabel.style.cssText='color:var(--text-muted);font-size:10px;margin-top:4px';scoreLabel.textContent='Overall Score';scoreDiv.appendChild(scoreLabel);
-  wrap.appendChild(scoreDiv);
-  // Severity breakdown
-  const sevDiv=document.createElement('div');sevDiv.style.cssText='flex:1;min-width:200px';
-  const sevTitle=document.createElement('div');sevTitle.style.cssText='font-size:11px;font-weight:600;color:var(--text-primary);margin-bottom:8px';sevTitle.textContent='Severity Breakdown';sevDiv.appendChild(sevTitle);
-  [{l:'Critical',n:crit,c:'#ef4444'},{l:'High',n:high,c:'#f97316'},{l:'Medium',n:med,c:'#eab308'},{l:'Low',n:low,c:'#3b82f6'}].forEach(s=>{
-    const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:8px;margin:4px 0';
-    const lbl=document.createElement('span');lbl.style.cssText='font-size:10px;color:'+s.c+';width:55px;font-weight:600';lbl.textContent=s.l;row.appendChild(lbl);
-    const barWrap=document.createElement('div');barWrap.style.cssText='flex:1;height:6px;background:rgba(255,255,255,.05);border-radius:3px;overflow:hidden';
-    const bar=document.createElement('div');bar.style.cssText='width:'+(active.length?(s.n/active.length*100):0)+'%;height:100%;background:'+s.c+';border-radius:3px';barWrap.appendChild(bar);row.appendChild(barWrap);
-    const cnt=document.createElement('span');cnt.style.cssText='font-size:10px;color:var(--text-muted);width:30px;text-align:right';cnt.textContent=s.n;row.appendChild(cnt);
-    sevDiv.appendChild(row);
-  });
-  wrap.appendChild(sevDiv);
-  // Framework scores
-  const fwDiv=document.createElement('div');fwDiv.style.cssText='flex:1;min-width:280px';
-  const fwTitle=document.createElement('div');fwTitle.style.cssText='font-size:11px;font-weight:600;color:var(--text-primary);margin-bottom:8px';fwTitle.textContent='Framework Scores';fwDiv.appendChild(fwTitle);
-  const fwGrid=document.createElement('div');fwGrid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:6px';
-  fwScores.forEach(fs=>{
-    const card=document.createElement('div');card.style.cssText='background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:6px;padding:8px;text-align:center';
-    const cn=document.createElement('div');cn.style.cssText='font-size:9px;color:var(--text-muted);margin-bottom:4px';cn.textContent=_FW_LABELS[fs.fw]||fs.fw;card.appendChild(cn);
-    const sc=document.createElement('div');sc.style.cssText='font-size:18px;font-weight:700;color:'+fs.color+';font-family:Segoe UI,system-ui,sans-serif';sc.textContent=fs.score;card.appendChild(sc);
-    const fc=document.createElement('div');fc.style.cssText='font-size:8px;color:var(--text-muted)';fc.textContent=fs.count+' finding'+(fs.count!==1?'s':'');card.appendChild(fc);
-    fwGrid.appendChild(card);
-  });
-  fwDiv.appendChild(fwGrid);wrap.appendChild(fwDiv);
-  // Top risky resources
-  const resDiv=document.createElement('div');resDiv.style.cssText='flex:1;min-width:220px';
-  const resTitle=document.createElement('div');resTitle.style.cssText='font-size:11px;font-weight:600;color:var(--text-primary);margin-bottom:8px';resTitle.textContent='Top Risky Resources';resDiv.appendChild(resTitle);
-  if(sorted.length){sorted.forEach(([name,data])=>{
-    const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:6px;margin:3px 0;font-size:10px';
-    const badge=document.createElement('span');badge.className='sev-badge sev-'+data.worst;badge.style.cssText='font-size:7px;padding:1px 4px';badge.textContent=data.worst;row.appendChild(badge);
-    const nm=document.createElement('span');nm.style.cssText='color:var(--text-secondary);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';nm.textContent=name;row.appendChild(nm);
-    const ct=document.createElement('span');ct.style.cssText='color:var(--text-muted)';ct.textContent=data.count;row.appendChild(ct);
-    resDiv.appendChild(row);
-  })}else{const none=document.createElement('div');none.style.cssText='color:var(--text-muted);font-size:10px';none.textContent='No findings';resDiv.appendChild(none);}
-  wrap.appendChild(resDiv);el.appendChild(wrap);
+  const severityRows=Object.entries(view.sevCounts).map(([severity,count])=>
+    '<div class="comp-summary-line"><span>'+esc(severity.toLowerCase())+'</span><meter min="0" max="'+Math.max(active.length,1)+'" value="'+count+'" aria-label="'+esc(severity)+' findings"></meter><b>'+count+'</b></div>').join('');
+  const frameworks=_complianceFrameworks(active).map(id=>{
+    const rows=active.filter(f=>f.framework===id);
+    const score=_calcComplianceScore(rows);
+    return '<div><span>'+esc(_FW_LABELS[id]||id)+'</span><b>'+(score.score??'Not scored')+'</b><small>'+rows.length+' finding'+(rows.length===1?'':'s')+'</small></div>';
+  }).join('');
+  const resources=_aggregateTopResources(active,8).map(([name,data])=>
+    '<li><span class="sev-badge sev-'+esc(data.worst)+'">'+esc(data.worst)+'</span><span>'+esc(name)+'</span><b>'+data.count+'</b></li>').join('');
+  el.innerHTML=_compScorePanel(view.score)+'<section><h3>Severity breakdown</h3>'+severityRows+'</section>'+
+    '<section><h3>Framework scores</h3><div class="comp-framework-grid">'+frameworks+'</div></section>'+
+    '<section><h3>Top risky resources</h3>'+(resources?'<ul>'+resources+'</ul>':'<p>No findings</p>')+'</section>';
 }
 function _exportFilteredCSV(findings,options){
-  const view=_buildComplianceView({frameworks:options.frameworks,severities:options.severities,includeMuted:options.includeMuted});
+  const view=_buildComplianceView({findings,frameworks:options.frameworks,severities:options.severities,includeMuted:options.includeMuted});
   const filtered=view.filtered;
-  const cols=['Priority','Effort','Severity','Framework','Control','CKV','Resource','Resource Name','Message'];
+  const cols=['Priority','Effort','Severity','Framework','Control','CKV','Resource','Resource Name','Message','Account','Region'];
   if(options.includeRemediation)cols.push('Remediation');
   const rows=[cols];
   const sorted=[...filtered].sort((a,b)=>{if(a._tier!==b._tier)return(_PRIORITY_ORDER[a._tier]||9)-(_PRIORITY_ORDER[b._tier]||9);return(_SEV_ORDER[a.severity]||9)-(_SEV_ORDER[b.severity]||9)});
   sorted.forEach(f=>{
-    const r=[_TIER_META[f._tier].name,_EFFORT_LABELS[f._effort],f.severity,f.framework,f.control,f.ckv||'',f.resource,f.resourceName||'',f.message];
+    const r=[_TIER_META[f._tier].name,_EFFORT_LABELS[f._effort],f.severity,f.framework,f.control,f.ckv||'',f.resource||'',f.resourceName||'',f.message,f._accountId||'',f._region||''];
     if(options.includeRemediation)r.push(f.remediation);
     rows.push(r);
   });
@@ -846,7 +944,7 @@ function _exportFilteredCSV(findings,options){
   downloadBlob(new Blob([csv],{type:'text/csv'}),'compliance-report.csv');
 }
 function _exportComplianceHTML(findings,options){
-  const view=_buildComplianceView({frameworks:options.frameworks,severities:options.severities,includeMuted:options.includeMuted});
+  const view=_buildComplianceView({findings,frameworks:options.frameworks,severities:options.severities,includeMuted:options.includeMuted});
   const filtered=view.filtered;
   const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
   const now=new Date().toISOString().slice(0,19).replace('T',' ');
@@ -854,13 +952,13 @@ function _exportComplianceHTML(findings,options){
   const sevColors={CRITICAL:{bg:'#fecaca',text:'#991b1b',bar:'#dc2626'},HIGH:{bg:'#fee2e2',text:'#b91c1c',bar:'#ef4444'},MEDIUM:{bg:'#fef3c7',text:'#92400e',bar:'#f59e0b'},LOW:{bg:'#dbeafe',text:'#1e40af',bar:'#3b82f6'}};
   const sevCounts=view.sevCounts;let maxSev=0;
   ['CRITICAL','HIGH','MEDIUM','LOW'].forEach(s=>{if(sevCounts[s]>maxSev)maxSev=sevCounts[s]});
-  const fwScores=['CIS','WAF','IAM','ARCH','SOC2','PCI'].map(fw=>{
+  const fwScores=_complianceFrameworks(filtered).map(fw=>{
     const ff=filtered.filter(f=>f.framework===fw);
     const sc=_calcComplianceScore(ff);
-    return{fw,label:_FW_LABELS[fw],count:ff.length,...sc};
+    return{fw,label:_FW_LABELS[fw]||fw,count:ff.length,...sc};
   });
   const tiers=view.tiers;
-  let h='<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>AWS Compliance Report — Action Plan</title>';
+  let h='<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>AWS Compliance Action Plan</title>';
   h+='<style>';
   h+='*{margin:0;padding:0;box-sizing:border-box}';
   h+='body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;color:#1e293b;background:#fff;max-width:1100px;margin:0 auto;padding:40px 32px;line-height:1.5}';
@@ -942,13 +1040,15 @@ function _exportComplianceHTML(findings,options){
   // Executive summary
   h+='<h2>Executive Summary</h2>';
   h+='<div class="exec-grid"><div>';
-  const ringBg='conic-gradient('+overall.color+' '+(overall.score*3.6)+'deg, #e2e8f0 '+(overall.score*3.6)+'deg)';
+  const coverage=_findingCoverageNotice();
+  const ringBg=overall.score===null?'#e2e8f0':'conic-gradient('+overall.color+' '+(overall.score*3.6)+'deg, #e2e8f0 '+(overall.score*3.6)+'deg)';
   h+='<div class="score-ring" style="background:'+ringBg+'">';
   h+='<div class="score-inner">';
-  h+='<div class="score-val" style="color:'+overall.color+'">'+overall.score+'</div>';
-  h+='<div class="score-grade" style="color:'+overall.color+'">'+overall.grade+'</div>';
-  h+='<div class="score-lbl">Score</div>';
+  h+='<div class="score-val" style="color:'+overall.color+'">'+(overall.score??'Not scored')+'</div>';
+  h+='<div class="score-grade" style="color:'+overall.color+'">'+(overall.grade||'Not scored')+'</div>';
+  h+='<div class="score-lbl">Finding severity</div>';
   h+='</div></div></div><div>';
+  if(coverage)h+='<p>'+esc(coverage)+'</p>';
   h+='<h3>Severity Breakdown</h3><div class="sev-bars">';
   ['CRITICAL','HIGH','MEDIUM','LOW'].forEach(s=>{
     const pct=maxSev>0?Math.round((sevCounts[s]/maxSev)*100):0;
@@ -1009,7 +1109,7 @@ function _exportComplianceHTML(findings,options){
         h+='<span class="sev-badge" style="background:'+sc.bg+';color:'+sc.text+'">'+f.severity+'</span>';
         h+='<span style="font-size:11px;font-weight:600;color:#475569">'+esc(f.control)+(f.ckv?' <span style="font-weight:400;opacity:.5;font-size:9px">('+esc(f.ckv)+')</span>':'')+'</span>';
         h+='<div><span>'+esc(f.message)+'</span>';
-        if(f.remediation)h+='<div class="fr-remediation"><strong>Fix:</strong> '+esc(f.remediation)+'</div>';
+        if(options.includeRemediation&&f.remediation)h+='<div class="fr-remediation"><strong>Fix:</strong> '+esc(f.remediation)+'</div>';
         h+='</div>';
         h+='<span class="effort-tag effort-'+effortClass+'">'+esc(effortLabel)+'</span>';
         h+='</div>';
@@ -1022,16 +1122,16 @@ function _exportComplianceHTML(findings,options){
   h+='<h2>Framework Scores</h2><div class="fw-grid">';
   fwScores.forEach(fw=>{
     h+='<div class="fw-card" style="border-top:3px solid '+fw.color+'">';
-    h+='<div class="fw-score" style="color:'+fw.color+'">'+fw.score+'</div>';
-    h+='<div class="fw-grade" style="color:'+fw.color+'">'+fw.grade+'</div>';
+    h+='<div class="fw-score" style="color:'+fw.color+'">'+(fw.score??'Not scored')+'</div>';
+    h+='<div class="fw-grade" style="color:'+fw.color+'">'+(fw.grade||'Not scored')+'</div>';
     h+='<div class="fw-name">'+esc(fw.label)+'</div>';
     h+='<div class="fw-count">'+fw.count+' finding'+(fw.count!==1?'s':'')+'</div>';
     h+='</div>';
   });
   h+='</div>';
-  // Appendix — Full Findings Table
-  h+='<h2>Appendix — Full Findings</h2>';
-  h+='<table><thead><tr><th>Priority</th><th>Effort</th><th>Severity</th><th>Framework</th><th>Control</th><th>Resource</th><th>Finding</th>';
+  // Full Findings Table
+  h+='<h2>Full Findings</h2>';
+  h+='<table><thead><tr><th>Priority</th><th>Effort</th><th>Severity</th><th>Framework</th><th>Control</th><th>Resource</th><th>Account</th><th>Region</th><th>Finding</th>';
   if(options.includeRemediation)h+='<th>Remediation</th>';
   h+='</tr></thead><tbody>';
   const sortedFindings=[...filtered].sort((a,b)=>{
@@ -1049,18 +1149,29 @@ function _exportComplianceHTML(findings,options){
     h+='<td><span class="sev-badge" style="background:'+c.bg+';color:'+c.text+'">'+f.severity+'</span></td>';
     h+='<td>'+esc(f.framework)+'</td>';
     h+='<td>'+esc(f.control)+(f.ckv?' <span style="opacity:.5;font-size:9px">('+esc(f.ckv)+')</span>':'')+'</td>';
-    h+='<td class="resource-name">'+esc(f.resourceName||f.resource)+'</td>';
+    h+='<td class="resource-name">'+esc(f.resourceName||f.resource)+(f.resourceName&&f.resource&&f.resourceName!==f.resource?' ('+esc(f.resource)+')':'')+'</td>';
+    h+='<td>'+esc(f._accountId)+'</td><td>'+esc(f._region)+'</td>';
     h+='<td>'+esc(f.message)+'</td>';
     if(options.includeRemediation)h+='<td>'+esc(f.remediation||'')+'</td>';
     h+='</tr>';
   });
-  if(!sortedFindings.length)h+='<tr><td colspan="'+(options.includeRemediation?8:7)+'" class="text-muted" style="text-align:center;padding:24px">No findings match the selected filters.</td></tr>';
+  if(!sortedFindings.length)h+='<tr><td colspan="'+(options.includeRemediation?10:9)+'" class="text-muted" style="text-align:center;padding:24px">No findings match the selected filters.</td></tr>';
   h+='</tbody></table>';
   h+='<p style="text-align:center;color:#94a3b8;font-size:11px;margin-top:32px;border-top:1px solid #e2e8f0;padding-top:16px">AWS Mapper Compliance Report &bull; '+esc(now)+'</p>';
   h+='</body></html>';
   downloadBlob(new Blob([h],{type:'text/html'}),'compliance-report.html');
 }
 function _openCompExportModal(){
+  document.getElementById('compExpScopeComp').click();
+  const container=document.getElementById('compExpFrameworks');
+  const selected=new Map(Array.from(container.querySelectorAll('input'),box=>[box.dataset.compFw,box.checked]));
+  container.replaceChildren();
+  for(const id of _complianceFrameworks(_dashboardFindings())){
+    const label=document.createElement('label'),box=document.createElement('input');
+    box.type='checkbox';box.dataset.compFw=id;box.checked=selected.get(id)??true;
+    label.append(box,' '+(_FW_LABELS[id]||id));
+    container.appendChild(label);
+  }
   document.getElementById('compExportModal').classList.add('open');
   _updateCompExpPreview();
 }
@@ -1068,35 +1179,69 @@ function _updateCompExpPreview(){
   var isFull=document.getElementById('compExpScopeFull')&&document.getElementById('compExpScopeFull').checked;
   if(isFull){
     var parts=[];
+    const resultCount=_getRuleResults('all').length;
+    if(resultCount)parts.push(resultCount+' rule results');
     if(_classificationData&&_classificationData.length) parts.push(_classificationData.length+' classified');
     if(_complianceFindings&&_complianceFindings.length) parts.push(_complianceFindings.length+' findings');
     if(_iamReviewData&&_iamReviewData.length) parts.push(_iamReviewData.length+' IAM principals');
     if(_inventoryData&&_inventoryData.length) parts.push(_inventoryData.length+' resources');
-    document.getElementById('compExpPreview').textContent=parts.length?'Full assessment: '+parts.join(', '):'No data loaded';
+    document.getElementById('compExpPreview').textContent=parts.length?'Full assessment: all accounts · '+parts.join(', '):'No data loaded';
     document.getElementById('compExpDownload').disabled=!parts.length;
     return;
   }
   var fws=[...document.querySelectorAll('#compExportModal [data-comp-fw]:checked')].map(el=>el.dataset.compFw);
   var sevs=[...document.querySelectorAll('#compExportModal [data-comp-sev]:checked')].map(el=>el.dataset.compSev);
   var inclMuted=document.getElementById('compExpMuted').checked;
-  var count=_complianceFindings.filter(f=>
+  var count=_dashboardFindings().filter(f=>
     fws.includes(f.framework)&&sevs.includes(f.severity)&&
     (inclMuted||!_isMuted(f))
   ).length;
-  document.getElementById('compExpPreview').textContent=count+' findings will be exported';
-  document.getElementById('compExpDownload').disabled=count===0;
+  document.getElementById('compExpPreview').textContent=count+(count===1?' finding':' findings')+' will be exported';
+  document.getElementById('compExpDownload').disabled=!fws.length||!sevs.length;
 }
-function _buildStatsBar(chipDefs){
+function _buildStatsBar(ctx){
+  ctx._postureSources=_capturePostureSources(ctx);
   const sb=document.getElementById('statsBar');sb.textContent='';sb.style.display='flex';
-  const grp=[['VPCs','Subnets','Public','Private'],['Gateways','RTs','NACLs','SGs'],['EC2','ENIs','ALBs','TGs'],['RDS','ECS','Lambda','Cache','Redshift'],['Peering','VPNs','Endpoints'],['Volumes','Snapshots','S3','R53','WAF','CF']];
+  const grp=[['VPCs','Subnets','Public','Private','Unknown'],['Gateways','RTs','NACLs','SGs'],['EC2','ENIs','ALBs','TGs'],['RDS','ECS','Lambda','Cache','Redshift'],['Peering','VPNs','Endpoints'],['Volumes','Snapshots','S3','R53','WAF','CF']];
   grp.forEach(labels=>{
-    const active=chipDefs.filter(s=>labels.includes(s.l)&&s.v>0);
+    const active=labels.map(l=>({l,v:getMapResourceRows(ctx,l).length})).filter(s=>s.v>0);
     if(!active.length)return;
     const g=document.createElement('div');g.className='stat-group';
-    active.forEach(s=>{const c=document.createElement('div');c.className='stat-chip';c.dataset.type=s.l;const b=document.createElement('b');b.textContent=s.v;c.appendChild(b);c.appendChild(document.createTextNode(s.l));c.addEventListener('click',()=>_runAfterInteractionPaint(()=>openResourceList(s.l)));g.appendChild(c)});
+    active.forEach(s=>{const c=document.createElement('div');c.className='stat-chip';c.dataset.type=s.l;if(s.l==='Gateways')c.title='Distinct gateways and route targets on this map, including endpoints and peering targets.';const b=document.createElement('b');b.textContent=s.v;c.appendChild(b);const partial=mapCountCollection(s.l)&&mapCollectionState(ctx,mapCountCollection(s.l))!=='complete';c.appendChild(document.createTextNode((s.l==='Unknown'?'Unknown visibility':s.l==='ALBs'?'LBs':s.l==='Lambda'?'VPC Lambda':s.l)+(partial?' loaded':'')));c.addEventListener('click',()=>_runAfterInteractionPaint(()=>openResourceList(s.l)));g.appendChild(c)});
     sb.appendChild(g);
   });
+  const gaps=getMapCollectionGaps(ctx);
+  if(gaps.length){
+    const notice=document.createElement('span');notice.className='map-collection-gap';notice.textContent='Incomplete collection';
+    notice.title=gaps.join('\n');notice.setAttribute('aria-label','Incomplete collection: '+gaps.join(', '));sb.appendChild(notice);
+  }
   const hg=document.createElement('div');hg.className='stat-group stat-group-health';sb.appendChild(hg);return hg;
+}
+function openMapCompliance(findings){
+  _udashAcctFilter='all';
+  renderCompliancePanel(findings,{includeMuted:findings.some(_isMuted)});
+}
+function addScopeChip(group,type,count,color){
+  const chip=document.createElement('button');
+  chip.type='button';chip.className='stat-chip '+color;chip.dataset.type=type;
+  const value=document.createElement('b');value.textContent=count;
+  chip.append(value,document.createTextNode(' '+type));
+  chip.addEventListener('click',()=>_runAfterInteractionPaint(()=>openResourceList(type)));
+  group.appendChild(chip);
+}
+function addMapContextChips(group,ctx){
+  // Design validation chip (when in design mode)
+  if(_designMode&&_lastDesignValidation){
+    const sv=_lastDesignValidation;
+    const dvC=document.createElement('div');
+    dvC.className='compliance-chip '+(sv.errors.length?'critical':sv.warnings.length?'warn':'clean');
+    const db=document.createElement('b');db.textContent=sv.errors.length+sv.warnings.length;dvC.appendChild(db);dvC.appendChild(document.createTextNode(' Design'));
+    dvC.title=sv.errors.concat(sv.warnings).join('\n');
+    dvC.addEventListener('click',()=>openResourceList('Design validation'));
+    group.appendChild(dvC);
+  }
+  if (ctx._accounts?.size > 1) addScopeChip(group, 'Accounts', ctx._accounts.size, 'accent-purple');
+  if (ctx._regions?.size > 1) addScopeChip(group, 'Regions', ctx._regions.size, 'accent-blue');
 }
 function addComplianceChip(sb2,findings){
   const c=document.createElement('div');
@@ -1105,18 +1250,18 @@ function addComplianceChip(sb2,findings){
   const crit=counts.CRITICAL||0;const high=counts.HIGH||0;
   c.className='compliance-chip '+(crit>0?'critical':high>0?'warn':'clean');
   c.innerHTML=`<b>${findings.length}</b> Compliance`;
-  c.addEventListener('click',()=>_runAfterInteractionPaint(()=>renderCompliancePanel(findings)));
+  c.addEventListener('click',()=>_runAfterInteractionPaint(()=>openMapCompliance(findings)));
   sb2.appendChild(c);
 }
 function _addBUDRChip(sb2){
   if(!_budrAssessments.length)return;
   const counts=_getBUDRTierCounts();
   const c=document.createElement('div');
-  const cls=counts.at_risk>0?'critical':counts.partial>0?'warn':'clean';
+  const cls=counts.at_risk>0?'critical':counts.partial>0||counts.unknown>0?'warn':'clean';
   c.className='compliance-chip '+cls;
   c.innerHTML='<b>'+_budrAssessments.length+'</b> BUDR';
-  c.title=counts.protected+' protected, '+counts.partial+' partial, '+counts.at_risk+' at risk';
-  c.addEventListener('click',()=>_runAfterInteractionPaint(openBUDRDash));
+  c.title=counts.protected+' protected, '+counts.partial+' partial, '+counts.at_risk+' at risk'+(counts.unknown?', '+counts.unknown+' unknown':'');
+  c.addEventListener('click',()=>_runAfterInteractionPaint(()=>{_udashAcctFilter='all';openBUDRDash()}));
   sb2.appendChild(c);
 }
 
@@ -1125,11 +1270,20 @@ function _addBUDRChip(sb2){
 // === DESIGN MODE ===
 // _designMode, _designChanges, _designBaseline, _designDebounce,
 // _lastDesignValidation, _sidebarWasCollapsed moved to design-mode.js module
-function _snapshotTextareas(){const snap={};document.querySelectorAll('.ji').forEach(el=>{snap[el.id]=el.value});return snap}
+function _snapshotTextareas(){
+  const inputs=_multiViewMode && !_designMode?getSavedWorkspaceInputs():null;
+  const snapshot={};
+  for(const field of document.querySelectorAll('.ji')){
+    const value=inputs?inputs[field.id]:field.value;
+    snapshot[field.id]=value==null?'':typeof value==='string'?value:JSON.stringify(value);
+  }
+  return snapshot;
+}
 function _restoreTextareas(snap){Object.entries(snap).forEach(([id,val])=>{const el=document.getElementById(id);if(el)el.value=val})}
 function enterDesignMode(){
-  _designMode=true;_designChanges=[];_prebuiltCtx=null;
   _designBaseline=_snapshotTextareas();
+  if(_multiViewMode)_restoreTextareas(_designBaseline);
+  _designMode=true;_designChanges=[];
   document.getElementById('designToggle').classList.add('active');
   document.getElementById('designToggle').textContent='Exit Design';
   document.getElementById('designBanner').classList.add('visible');
@@ -1140,6 +1294,7 @@ function enterDesignMode(){
   if(document.getElementById('designPalette'))document.getElementById('designPalette').classList.add('open');
   _sidebarWasCollapsed=_sb.classList.contains('collapsed');
   if(!_sidebarWasCollapsed) _collapseSidebar();
+  if(!_rlCtx)renderMap();
 }
 function exitDesignMode(){
   _designMode=false;
@@ -1314,31 +1469,31 @@ const _designApplyFns={
     } else if(type==='RDS'){
       const raw=safeParse(gv('in_rds'));const rds=raw?ext(raw,['DBInstances']):[];
       const id=ch.params.ResourceId||('db-design-'+Date.now());ch.params.ResourceId=id;
-      rds.push({DBInstanceIdentifier:id,DBSubnetGroup:{VpcId:ch.params.VpcId,Subnets:[{SubnetIdentifier:ch.params.SubnetId}]},DBInstanceClass:ch.params.InstanceClass||'db.t3.micro',Engine:ch.params.Engine||'mysql',DBInstanceStatus:'available'});
+      rds.push({DBInstanceIdentifier:id,Tags:[{Key:'Name',Value:ch.params.Name||id}],DBSubnetGroup:{VpcId:ch.params.VpcId,Subnets:[{SubnetIdentifier:ch.params.SubnetId}]},DBInstanceClass:ch.params.InstanceClass||'db.t3.micro',Engine:ch.params.Engine||'mysql',DBInstanceStatus:'available'});
       document.getElementById('in_rds').value=JSON.stringify({DBInstances:rds});
       ch._addedIds=[id];
     } else if(type==='ElastiCache'){
       const raw=safeParse(gv('in_elasticache'));const clusters=raw?ext(raw,['CacheClusters']):[];
       const id=ch.params.ResourceId||('cache-design-'+Date.now());ch.params.ResourceId=id;
-      clusters.push({CacheClusterId:id,CacheNodeType:ch.params.NodeType||'cache.t3.micro',Engine:ch.params.Engine||'redis',CacheClusterStatus:'available',CacheNodes:[{CacheNodeId:'0001',Endpoint:{Address:id+'.cache.amazonaws.com',Port:6379}}],ConfigurationEndpoint:{Address:id+'.cache.amazonaws.com',Port:6379}});
+      clusters.push({CacheClusterId:id,VpcId:ch.params.VpcId,Tags:[{Key:'Name',Value:ch.params.Name||id}],CacheNodeType:ch.params.NodeType||'cache.t3.micro',Engine:ch.params.Engine||'redis',CacheClusterStatus:'available',CacheNodes:[{CacheNodeId:'0001',Endpoint:{Address:id+'.cache.amazonaws.com',Port:6379}}],ConfigurationEndpoint:{Address:id+'.cache.amazonaws.com',Port:6379}});
       document.getElementById('in_elasticache').value=JSON.stringify({CacheClusters:clusters});
       ch._addedIds=[id];
     } else if(type==='Lambda'){
       const raw=safeParse(gv('in_lambda'));const fns=raw?ext(raw,['Functions']):[];
       const id=ch.params.ResourceId||('lambda-design-'+Date.now());ch.params.ResourceId=id;
-      fns.push({FunctionName:ch.params.Name||'new-function',FunctionArn:'arn:aws:lambda:::function:'+(ch.params.Name||id),VpcConfig:{VpcId:ch.params.VpcId,SubnetIds:[ch.params.SubnetId],SecurityGroupIds:ch.params.SGIds||[]},Runtime:ch.params.Runtime||'nodejs18.x',MemorySize:128});
+      fns.push({_designId:id,FunctionName:ch.params.Name||'new-function',FunctionArn:'arn:aws:lambda:::function:'+(ch.params.Name||id),VpcConfig:{VpcId:ch.params.VpcId,SubnetIds:[ch.params.SubnetId],SecurityGroupIds:ch.params.SGIds||[]},Runtime:ch.params.Runtime||'nodejs18.x',MemorySize:128});
       document.getElementById('in_lambda').value=JSON.stringify({Functions:fns});
       ch._addedIds=[id];
     } else if(type==='ECS'){
       const raw=safeParse(gv('in_ecs'));const svcs=raw?ext(raw,['services','Services']):[];
       const id=ch.params.ResourceId||('ecs-svc-design-'+Date.now());ch.params.ResourceId=id;
-      svcs.push({serviceName:ch.params.Name||'new-service',serviceArn:'arn:aws:ecs:::service/'+id,networkConfiguration:{awsvpcConfiguration:{subnets:[ch.params.SubnetId],securityGroups:ch.params.SGIds||[]}},runningCount:ch.params.DesiredCount||1,desiredCount:ch.params.DesiredCount||1,launchType:'FARGATE'});
+      svcs.push({_designId:id,serviceName:ch.params.Name||'new-service',serviceArn:'arn:aws:ecs:::service/'+id,networkConfiguration:{awsvpcConfiguration:{subnets:[ch.params.SubnetId],securityGroups:ch.params.SGIds||[]}},runningCount:ch.params.DesiredCount||1,desiredCount:ch.params.DesiredCount||1,launchType:'FARGATE'});
       document.getElementById('in_ecs').value=JSON.stringify({services:svcs});
       ch._addedIds=[id];
     } else if(type==='Redshift'){
       const raw=safeParse(gv('in_redshift'));const clusters=raw?ext(raw,['Clusters']):[];
       const id=ch.params.ResourceId||('redshift-design-'+Date.now());ch.params.ResourceId=id;
-      clusters.push({ClusterIdentifier:id,NodeType:ch.params.NodeType||'dc2.large',ClusterStatus:'available',DBName:ch.params.DBName||'dev',Endpoint:{Address:id+'.redshift.amazonaws.com',Port:5439},VpcId:ch.params.VpcId,ClusterSubnetGroupName:'design-subnet-group'});
+      clusters.push({ClusterIdentifier:id,Tags:[{Key:'Name',Value:ch.params.Name||id}],NodeType:ch.params.NodeType||'dc2.large',ClusterStatus:'available',DBName:ch.params.DBName||'dev',Endpoint:{Address:id+'.redshift.amazonaws.com',Port:5439},VpcId:ch.params.VpcId,ClusterSubnetGroupName:'design-subnet-group'});
       document.getElementById('in_redshift').value=JSON.stringify({Clusters:clusters});
       ch._addedIds=[id];
     }
@@ -1746,19 +1901,19 @@ function generateCheckovCheck(findings){
 function generateRemediationCLI(findings){
   const selectedRegion=(_rlCtx&&_rlCtx._accounts&&_rlCtx._accounts[0])?(_rlCtx._accounts[0].region||'us-east-1'):null;
   const region=selectedRegion?'--region '+_shellArg(_codeLine(selectedRegion)):'--region "${AWS_REGION:-us-east-1}"';
-  const lines=['#!/bin/bash','# AWS Compliance Remediation Script','# Generated: '+new Date().toISOString().slice(0,19).replace('T',' '),'# REVIEW EACH COMMAND BEFORE RUNNING — some are destructive','','set -euo pipefail',''];
+  const lines=['#!/bin/bash','# AWS Compliance Remediation Script','# Generated: '+new Date().toISOString().slice(0,19).replace('T',' '),'# Review each command before running it. Some commands can delete resources.','','set -euo pipefail',''];
   const seen=new Set();
   const cliMap={
     'CIS 5.2':f=>'# '+f.message+'\naws ec2 revoke-security-group-ingress '+region+' --group-id '+_shellArg(f.resource)+' --protocol tcp --port 22 --cidr 0.0.0.0/0',
     'CIS 5.3':f=>'# '+f.message+'\naws ec2 revoke-security-group-ingress '+region+' --group-id '+_shellArg(f.resource)+' --protocol tcp --port 3389 --cidr 0.0.0.0/0',
-    'CIS 5.4':f=>'# '+f.message+' — Remove all rules from default SG\n# List current rules first:\naws ec2 describe-security-groups '+region+' --group-ids '+_shellArg(f.resource)+' --query "SecurityGroups[0].IpPermissions"',
+    'CIS 5.4':f=>'# '+f.message+'\n# Remove all rules from the default security group.\n# List current rules first:\naws ec2 describe-security-groups '+region+' --group-ids '+_shellArg(f.resource)+' --query "SecurityGroups[0].IpPermissions"',
     'NET-2':f=>'# '+f.message+'\naws ec2 revoke-security-group-ingress '+region+' --group-id '+_shellArg(f.resource)+' --protocol -1 --cidr 0.0.0.0/0',
     'ARCH-D1':f=>'# '+f.message+'\naws rds modify-db-instance '+region+' --db-instance-identifier '+_shellArg(f.resource)+' --no-publicly-accessible --apply-immediately',
     'ARCH-D2':f=>'# '+f.message+'\naws rds modify-db-instance '+region+' --db-instance-identifier '+_shellArg(f.resource)+' --multi-az --apply-immediately',
-    'ARCH-D3':f=>'# '+f.message+' — Requires snapshot + restore for existing\n# Step 1: Create snapshot\naws rds create-db-snapshot '+region+' --db-instance-identifier '+_shellArg(f.resource)+' --db-snapshot-identifier '+_shellArg(f.resource)+'-encrypt-snap\n# Step 2: Copy with encryption\n# aws rds copy-db-snapshot --source-db-snapshot-identifier '+_shellArg(f.resource)+'-encrypt-snap --target-db-snapshot-identifier '+_shellArg(f.resource)+'-encrypted --kms-key-id alias/aws/rds',
+    'ARCH-D3':f=>'# '+f.message+'\n# Existing databases require a snapshot and restore.\n# Step 1: Create snapshot\naws rds create-db-snapshot '+region+' --db-instance-identifier '+_shellArg(f.resource)+' --db-snapshot-identifier '+_shellArg(f.resource)+'-encrypt-snap\n# Step 2: Copy with encryption\n# aws rds copy-db-snapshot --source-db-snapshot-identifier '+_shellArg(f.resource)+'-encrypt-snap --target-db-snapshot-identifier '+_shellArg(f.resource)+'-encrypted --kms-key-id alias/aws/rds',
     'ARCH-C2':f=>'# '+f.message+'\n# Enable default EBS encryption for the account:\naws ec2 enable-ebs-encryption-by-default '+region,
     'ARCH-S1':f=>'# '+f.message+'\naws s3api put-bucket-encryption '+region+' --bucket '+_shellArg(f.resource)+' --server-side-encryption-configuration \'{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}\'',
-    'ARCH-D5':f=>'# '+f.message+' — Requires snapshot migration\n# aws redshift create-cluster-snapshot --cluster-identifier '+_shellArg(f.resource)+' --snapshot-identifier '+_shellArg(f.resource)+'-encrypt-snap',
+    'ARCH-D5':f=>'# '+f.message+'\n# This change requires a snapshot migration.\n# aws redshift create-cluster-snapshot --cluster-identifier '+_shellArg(f.resource)+' --snapshot-identifier '+_shellArg(f.resource)+'-encrypt-snap',
     'ARCH-D7':f=>'# '+f.message+'\naws redshift modify-cluster '+region+' --cluster-identifier '+_shellArg(f.resource)+' --no-publicly-accessible',
     'ARCH-E2':f=>'# '+f.message+'\n# Update CloudFront distribution viewer protocol policy:\n# aws cloudfront get-distribution-config --id '+_shellArg(f.resource)+' > cf-config.json\n# Edit DefaultCacheBehavior.ViewerProtocolPolicy to "redirect-to-https"\n# aws cloudfront update-distribution --id '+_shellArg(f.resource)+' --distribution-config file://cf-config.json --if-match ETAG',
     'WAF-3':f=>'# '+f.message+'\n# Associate ALB with a WebACL:\n# aws wafv2 associate-web-acl --web-acl-arn arn:aws:wafv2:REGION:ACCOUNT:regional/webacl/NAME/ID --resource-arn '+_shellArg(f.resource),
@@ -1811,7 +1966,7 @@ function generateRemediationCLI(findings){
 // State variables (_govDashState, _iamDashState, _classificationData, _classificationOverrides,
 // _iamReviewData, _inventoryData, _invState, _appRegistry, _appAutoDiscovered,
 // _appSummaryState, _APP_TYPE_SUGGESTIONS) moved to governance.js module
-// Shared inventory row-building helpers — used by both sync and async paths
+// Shared inventory row-building helpers / used by both sync and async paths
 function _invHelpers(ctx){
   var vpcNameMap={};
   (ctx.vpcs||[]).forEach(function(v){vpcNameMap[v.VpcId]=gn(v,v.VpcId)});
@@ -1841,8 +1996,8 @@ function _invBuildGroup1(ctx,rows,h){
   });
   // 2. Subnets
   (ctx.subnets||[]).forEach(function(s){
-    var isPub=ctx.pubSubs&&ctx.pubSubs.has(s.SubnetId);
-    rows.push(mkRow(s.SubnetId,'Subnet',tag(s)||s.SubnetId,s,{vpcId:s.VpcId,az:s.AvailabilityZone||'',config:(s.CidrBlock||'')+' '+(isPub?'public':'private'),state:s.State||''}));
+    var visibility=getSubnetVisibility(ctx,s).toLowerCase();
+    rows.push(mkRow(s.SubnetId,'Subnet',tag(s)||s.SubnetId,s,{vpcId:s.VpcId,az:s.AvailabilityZone||'',config:(s.CidrBlock||'')+' '+visibility,state:s.State||''}));
   });
   // 3. EC2
   (ctx.instances||[]).forEach(function(i){
@@ -1861,7 +2016,7 @@ function _invBuildGroup1(ctx,rows,h){
     var subId=(vc.SubnetIds&&vc.SubnetIds[0])||'';
     rows.push(mkRow(fn.FunctionName,'Lambda',fn.FunctionName,fn,{vpcId:vpcId,subnetId:subId,config:(fn.Runtime||'')+(fn.MemorySize?' '+fn.MemorySize+'MB':''),state:fn.State||'Active'}));
   });
-  // 6. ECS — use serviceName as ID
+  // 6. ECS / use serviceName as ID
   (ctx.ecsServices||[]).forEach(function(svc){
     var nc=svc.networkConfiguration&&svc.networkConfiguration.awsvpcConfiguration;
     var subId=nc&&nc.subnets&&nc.subnets[0]?nc.subnets[0]:'';
@@ -1870,9 +2025,9 @@ function _invBuildGroup1(ctx,rows,h){
     var cpu=svc.cpu||'';var mem=svc.memory||'';
     rows.push(mkRow(svc.serviceName,'ECS',svc.serviceName,svc,{vpcId:vpcId,subnetId:subId,config:(svc.launchType||'')+' '+(cpu?cpu+'/':'')+(mem||''),state:svc.status||''}));
   });
-  // 7. ALB — use LoadBalancerName as ID
+  // 7. ALB / use LoadBalancerName as ID
   (ctx.albs||[]).forEach(function(a){
-    rows.push(mkRow(a.LoadBalancerName,'ALB',a.LoadBalancerName,a,{vpcId:a.VpcId||'',config:(a.Type||'application')+' '+(a.Scheme||''),state:a.State?a.State.Code||'':''}));
+    rows.push(mkRow(a.LoadBalancerName,getLoadBalancerLabel(a.Type),a.LoadBalancerName,a,{vpcId:a.VpcId||'',config:[a.Type,a.Scheme].filter(Boolean).join(' '),state:a.State?a.State.Code||'':''}));
   });
   // 8. ElastiCache
   (ctx.ecacheClusters||[]).forEach(function(ec){
@@ -1962,17 +2117,17 @@ function _invBuildGroup3(ctx,rows,h){
   (ctx.vpns||[]).forEach(function(v){
     rows.push(mkRow(v.VpnConnectionId,'VPN',tag(v)||v.VpnConnectionId,v,{config:(v.State||'')+' '+(v.Type||''),state:v.State||''}));
   });
-  // 25. TGW Attachments — guard for missing ID
+  // 25. TGW Attachments / guard for missing ID
   (ctx.tgwAttachments||[]).forEach(function(t){
     var tid=t.TransitGatewayAttachmentId||(t.TransitGatewayId+'-'+(t.VpcId||''));
     rows.push(mkRow(tid,'TGW Attachment',tag(t)||tid,t,{vpcId:t.VpcId||'',config:(t.ResourceType||'')+' '+(t.TransitGatewayId||''),state:t.State||''}));
   });
-  // 26. Target Groups — use TargetGroupName as ID
+  // 26. Target Groups / use TargetGroupName as ID
   (ctx.tgs||[]).forEach(function(tg){
     rows.push(mkRow(tg.TargetGroupName,'Target Group',tg.TargetGroupName,tg,{vpcId:tg.VpcId||'',config:(tg.Protocol||'')+':'+(tg.Port||''),state:tg.TargetType||''}));
   });
 }
-// Enrichment pass — classification, BUDR, compliance
+// Enrichment pass / classification, BUDR, compliance
 function _invEnrich(rows){
   // 1. Classification tier lookup
   var classMap={};
@@ -2000,7 +2155,7 @@ function _invEnrich(rows){
     if(comp){r.compliancePass=comp.pass;r.complianceFail=comp.fail}
   });
 }
-// Sync fallback — used by callers that cannot await (desc, prereq, report embed)
+// Sync fallback / used by callers that cannot await (desc, prereq, report embed)
 function _buildInventoryDataSync(){
   _inventoryData=[];
   var ctx=_rlCtx;if(!ctx)return;
@@ -2012,14 +2167,21 @@ function _buildInventoryDataSync(){
   _invEnrich(rows);
   _inventoryData=rows;
 }
-// Async inventory build — yields to main thread between resource groups
+// Async inventory build / yields to main thread between resource groups
 var _inventoryBuildPromise=null;
+var _inventoryRevision=0;
+function _invalidateInventoryData(){
+  ++_inventoryRevision;
+  _inventoryData=[];
+  _inventoryBuildPromise=null;
+}
 async function _buildInventoryData(){
   if(_inventoryBuildPromise)return _inventoryBuildPromise;
   _inventoryBuildPromise=_buildInventoryDataAsync();
   return _inventoryBuildPromise;
 }
 async function _buildInventoryDataAsync(){
+  const revision=_inventoryRevision;
   _inventoryData=[];
   var ctx=_rlCtx;if(!ctx){_inventoryBuildPromise=null;return}
   var rows=[];
@@ -2030,6 +2192,7 @@ async function _buildInventoryDataAsync(){
   await new Promise(function(r){setTimeout(r,0)});
   _invBuildGroup3(ctx,rows,h);
   await new Promise(function(r){setTimeout(r,0)});
+  if (revision !== _inventoryRevision || ctx !== _rlCtx) return;
   _invEnrich(rows);
   _inventoryData=rows;
   _inventoryBuildPromise=null;
@@ -2040,7 +2203,7 @@ var _invToolbarRendered=false;
 
 const _INV_TYPE_COLORS={
   'VPC':'#7C3AED','Subnet':'#6366f1','EC2':'#f97316','RDS':'#22d3ee',
-  'Lambda':'#f59e0b','ECS':'#10b981','ALB':'#ec4899','ElastiCache':'#8b5cf6',
+  'Lambda':'#f59e0b','ECS':'#10b981','ALB':'#ec4899','NLB':'#ec4899','GWLB':'#ec4899','LB':'#ec4899','ElastiCache':'#8b5cf6',
   'Redshift':'#06b6d4','SG':'#64748b','NACL':'#64748b','Route Table':'#64748b',
   'IGW':'#34d399','NAT GW':'#34d399','VPC Endpoint':'#34d399','ENI':'#94a3b8',
   'EBS Volume':'#fb923c','Snapshot':'#a78bfa','S3 Bucket':'#f472b6',
@@ -2100,30 +2263,30 @@ function _renderInventoryTab(){
     var regionKeys=Object.keys(regions).sort();
     var accountKeys=Object.keys(accounts).sort();
     var vpcKeys=Object.keys(vpcs).sort();
-    var th='<label>Search</label>';
-    th+='<input id="invSearch" type="text" placeholder="Filter resources..." value="'+esc(st.search)+'" style="width:180px">';
-    th+='<label>Type</label>';
+    var th='<div class="ops-filter-fields"><label>Search';
+    th+='<input id="invSearch" type="text" placeholder="Filter resources..." value="'+esc(st.search)+'"></label>';
+    th+='<label>Type';
     th+='<select id="invTypeFilter"><option value="all">All Types</option>';
     typeKeys.forEach(function(t){th+='<option value="'+esc(t)+'"'+(st.typeFilter===t?' selected':'')+'>'+esc(t)+'</option>'});
-    th+='</select>';
-    th+='<label>Region</label>';
+    th+='</select></label>';
+    th+='<label>Region';
     th+='<select id="invRegionFilter"><option value="all">All Regions</option>';
     regionKeys.forEach(function(r){th+='<option value="'+esc(r)+'"'+(st.regionFilter===r?' selected':'')+'>'+esc(r)+'</option>'});
-    th+='</select>';
+    th+='</select></label>';
     if(accountKeys.length>1){
-      th+='<label>Account</label>';
+      th+='<label>Account';
       th+='<select id="invAccountFilter"><option value="all">All Accounts</option>';
       accountKeys.forEach(function(a){th+='<option value="'+esc(a)+'"'+(st.accountFilter===a?' selected':'')+'>'+esc(a)+'</option>'});
-      th+='</select>';
+      th+='</select></label>';
     }
-    th+='<label>VPC</label>';
+    th+='<label>VPC';
     th+='<select id="invVpcFilter"><option value="all">All VPCs</option>';
     vpcKeys.forEach(function(v){th+='<option value="'+esc(v)+'"'+(st.vpcFilter===v?' selected':'')+'>'+esc(vpcs[v])+'</option>'});
-    th+='</select>';
-    th+='<div style="margin-left:auto;display:flex;gap:2px">';
-    th+='<button id="invViewFlat" style="padding:4px 10px;border-radius:4px 0 0 4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer;border:1px solid var(--border);'+(st.viewMode==='flat'?'background:#f97316;color:#fff;border-color:#f97316':'background:var(--bg-tertiary);color:var(--text-muted)')+'">Flat</button>';
-    th+='<button id="invViewTree" style="padding:4px 10px;border-radius:0 4px 4px 0;font-size:10px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer;border:1px solid var(--border);'+(st.viewMode==='tree'?'background:#f97316;color:#fff;border-color:#f97316':'background:var(--bg-tertiary);color:var(--text-muted)')+'">Tree</button>';
-    th+='</div>';
+    th+='</select></label>';
+    th+='<div class="ops-view-switch" role="group" aria-label="Inventory view">';
+    th+='<button id="invViewFlat" aria-pressed="'+String(st.viewMode==='flat')+'" style="padding:4px 10px;border-radius:4px 0 0 4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer;border:1px solid var(--border);'+(st.viewMode==='flat'?'background:#f97316;color:#151c26;border-color:#f97316':'background:var(--bg-tertiary);color:var(--text-muted)')+'">Flat</button>';
+    th+='<button id="invViewTree" aria-pressed="'+String(st.viewMode==='tree')+'" style="padding:4px 10px;border-radius:0 4px 4px 0;font-size:10px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer;border:1px solid var(--border);'+(st.viewMode==='tree'?'background:#f97316;color:#151c26;border-color:#f97316':'background:var(--bg-tertiary);color:var(--text-muted)')+'">Tree</button>';
+    th+='</div></div>';
     tb.innerHTML=th;
     // Wire toolbar events
     document.getElementById('invSearch').addEventListener('input',_debounce(function(){st.search=this.value;st.page=1;_renderInventoryBody()},250));
@@ -2135,17 +2298,17 @@ function _renderInventoryTab(){
     document.getElementById('invVpcFilter').addEventListener('change',_debounce(function(){st.vpcFilter=this.value;st.page=1;_renderInventoryBody()},100));
     document.getElementById('invViewFlat').addEventListener('click',function(){
       if(st.viewMode==='flat') return;
-      st.viewMode='flat';st.page=1;_invToolbarRendered=false;_renderInventoryTab();
+      st.viewMode='flat';st.page=1;_invToolbarRendered=false;_renderInventoryTab();document.getElementById('invViewFlat').focus({preventScroll:true});
     });
     document.getElementById('invViewTree').addEventListener('click',function(){
       if(st.viewMode==='tree') return;
-      st.viewMode='tree';st.page=1;_invToolbarRendered=false;_renderInventoryTab();
+      st.viewMode='tree';st.page=1;_invToolbarRendered=false;_renderInventoryTab();document.getElementById('invViewTree').focus({preventScroll:true});
     });
   }
   _renderInventoryBody();
 }
 
-var _invFilterCache=null;var _invFilterKey='';
+var _invFilterCache=null;var _invFilterKey='';var _invFilterSource=null;
 function _renderInventoryBody(){
   var body=document.getElementById('udashBody');
   var footer=document.getElementById('udashFooter');
@@ -2155,23 +2318,25 @@ function _renderInventoryBody(){
     _renderInventoryTree(body,footer);
     return;
   }
-  // Cache filtered/sorted results — only recompute when filters or sort change
-  var fk=st.typeFilter+'|'+st.regionFilter+'|'+st.accountFilter+'|'+st.vpcFilter+'|'+st.search+'|'+st.sort+'|'+st.sortDir+'|'+_inventoryData.length;
-  if(fk!==_invFilterKey){_invFilterCache=_filterInventory();_invFilterKey=fk}
+  // Cache filtered/sorted results / only recompute when filters or sort change
+  var fk=_udashAcctFilter+'|'+st.typeFilter+'|'+st.regionFilter+'|'+st.accountFilter+'|'+st.vpcFilter+'|'+st.search+'|'+st.sort+'|'+st.sortDir+'|'+_inventoryData.length;
+  if(fk!==_invFilterKey || _invFilterSource!==_inventoryData){
+    _invFilterCache=_filterInventory();_invFilterKey=fk;_invFilterSource=_inventoryData;
+  }
   var items=_invFilterCache;
-  // Summary cards — total + top 5 types
+  // Summary cards / total + top 5 types
   var typeCounts={};
   items.forEach(function(r){typeCounts[r.type]=(typeCounts[r.type]||0)+1});
   var topTypes=Object.keys(typeCounts).map(function(t){return{type:t,count:typeCounts[t]}})
     .sort(function(a,b){return b.count-a.count}).slice(0,5);
-  var bh='<div class="gov-tier-cards" style="margin-bottom:16px">';
+  var bh='<div class="gov-tier-cards inventory-summary">';
   bh+='<div class="gov-tier-card" style="border-color:#f97316"><h3 style="color:#f97316">Total Resources</h3><div class="gov-tier-count" style="color:#f97316">'+items.length+'</div></div>';
   topTypes.forEach(function(d){
     var tc=_INV_TYPE_COLORS[d.type]||'var(--border)';
     bh+='<div class="gov-tier-card" style="border-color:'+tc+'"><h3 style="color:'+tc+'">'+esc(d.type)+'</h3><div class="gov-tier-count" style="color:'+tc+'">'+d.count+'</div></div>';
   });
   bh+='</div>';
-  // Tag summary panel — show tag keys and unique values for filtered set
+  // Tag summary panel / show tag keys and unique values for filtered set
   var tagSummary={};
   items.forEach(function(r){
     var tk=Object.keys(r.tags||{});
@@ -2226,7 +2391,7 @@ function _renderInventoryBody(){
   var start=(st.page-1)*perPage;
   var pageItems=items.slice(start,start+perPage);
   // Table
-  bh+='<table class="gov-table"><thead><tr>';
+  bh+='<div class="udash-table-scroll" tabindex="0" role="region" aria-label="Scrollable data table"><table class="gov-table"><thead><tr>';
   cols.forEach(function(c){
     var cls='';if(st.sort===c.key) cls=st.sortDir==='asc'?' sort-asc':' sort-desc';
     bh+='<th data-sort-col="'+c.key+'" class="'+cls+'">'+c.label+'</th>';
@@ -2240,20 +2405,22 @@ function _renderInventoryBody(){
     var tc=_INV_TYPE_COLORS[r.type]||'#64748b';
     bh+='<tr data-inv-row="'+rowId+'" style="cursor:pointer">';
     // Type badge
-    bh+='<td><span style="font-size:8px;font-weight:700;padding:2px 6px;border-radius:3px;background:rgba(0,0,0,.2);color:'+tc+';border:1px solid '+tc+'30;white-space:nowrap">'+esc(r.type)+'</span></td>';
+    bh+='<td><span class="inv-type-label" style="font-weight:700;padding:2px 6px;border-radius:3px;background:rgba(0,0,0,.2);color:'+tc+';border:1px solid '+tc+'30;white-space:nowrap">'+esc(r.type)+'</span></td>';
     // Name
-    bh+='<td style="color:var(--accent-cyan);font-size:10px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(r.name)+'</td>';
+    bh+='<td class="inv-identity"><button type="button" aria-expanded="false" aria-controls="'+rowId+'-exp">'+esc(r.name||r.id)+'</button>';
+    if(r.id && r.name && r.id!==r.name)bh+='<small>'+esc(r.id)+'</small>';
+    bh+='</td>';
     // Account (multi-account only)
     if(hasMultiAcct) bh+='<td>'+_acctPill(r.account)+'</td>';
     // Config
-    bh+='<td style="font-size:9px;color:var(--text-muted);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(r.config||'\u2014')+'</td>';
+    bh+='<td class="inv-config">'+esc(r.config||'Unknown')+'</td>';
     // State
-    var stColor=(r.state||'').match(/running|available|active/i)?'#10b981':(r.state||'').match(/stopped|terminated/i)?'#ef4444':'var(--text-muted)';
-    bh+='<td style="font-size:9px;color:'+stColor+'">'+esc(r.state||'\u2014')+'</td>';
+    var stColor=(r.state||'').match(/running|available|active/i)?'var(--success-ink)':(r.state||'').match(/stopped|terminated/i)?'var(--critical-ink)':'var(--text-muted)';
+    bh+='<td style="color:'+stColor+'">'+esc(r.state||'Unknown')+'</td>';
     // VPC
-    bh+='<td style="font-size:9px;color:var(--text-muted)">'+esc(r.vpcName||'\u2014')+'</td>';
+    bh+='<td style="color:var(--text-muted)">'+esc(r.vpcName||'Unknown')+'</td>';
     // Region
-    bh+='<td style="font-size:9px;color:var(--text-muted)">'+esc(r.region||'\u2014')+'</td>';
+    bh+='<td style="color:var(--text-muted)">'+esc(r.region||'Unknown')+'</td>';
     // Tags
     var tKeys=Object.keys(r.tags||{});
     if(tKeys.length){
@@ -2264,20 +2431,20 @@ function _renderInventoryBody(){
       if(tKeys.length>4) bh+='<span style="font-size:9px;color:var(--text-muted)">+'+(tKeys.length-4)+'</span>';
       bh+='</div></td>';
     } else {
-      bh+='<td style="font-size:9px;color:var(--text-muted)">\u2014</td>';
+      bh+='<td style="color:var(--text-muted)">Not available</td>';
     }
     // Classification tier
     if(r.classificationTier){
       bh+='<td><span class="gov-tier-badge '+r.classificationTier+'">'+r.classificationTier+'</span></td>';
     } else {
-      bh+='<td style="font-size:9px;color:var(--text-muted)">\u2014</td>';
+      bh+='<td style="color:var(--text-muted)">Not available</td>';
     }
     // BUDR tier
     if(r.budrTier && _BUDR_TIER_META[r.budrTier]){
       var bm=_BUDR_TIER_META[r.budrTier];
       bh+='<td><span style="font-size:8px;font-weight:600;padding:2px 6px;border-radius:3px;background:rgba(0,0,0,.2);color:'+bm.color+';border:1px solid '+bm.color+'30">'+esc(bm.name)+'</span></td>';
     } else {
-      bh+='<td style="font-size:9px;color:var(--text-muted)">\u2014</td>';
+      bh+='<td style="color:var(--text-muted)">Not available</td>';
     }
     // Compliance mini-bar
     var cp=r.compliancePass||0;var cf=r.complianceFail||0;var ctot=cp+cf;
@@ -2288,13 +2455,13 @@ function _renderInventoryBody(){
       if(cf>0) bh+='<div style="width:'+fw+'%;background:#ef4444"></div>';
       bh+='</div><span style="font-size:8px;color:var(--text-muted)">'+cp+'/'+ctot+'</span></div></td>';
     } else {
-      bh+='<td style="font-size:9px;color:var(--text-muted)">\u2014</td>';
+      bh+='<td style="color:var(--text-muted)">Not available</td>';
     }
     bh+='</tr>';
-    // Expandable detail row (lazy — populated on first expand)
+    // Expandable detail row (lazy / populated on first expand)
     bh+='<tr><td colspan="'+cols.length+'" class="gov-iam-expand" id="'+rowId+'-exp" data-inv-idx="'+(start+idx)+'"></td></tr>';
   });
-  bh+='</tbody></table>';
+  bh+='</tbody></table></div>';
   body.innerHTML=bh;
   body.scrollTop=0;
   // Footer
@@ -2319,7 +2486,7 @@ function _renderInventoryBody(){
 
 function _buildInvExpandedDetail(r){
   var h='';
-  // ID — hyperlinked to AWS Console
+  // ID / hyperlinked to AWS Console
   var idUrl=_awsConsoleUrl(r.type,r.id,r.region);
   if(idUrl){
     h+='<div style="margin-bottom:6px"><b style="color:var(--text-muted);font-size:9px">ID:</b> <a href="'+esc(idUrl)+'" target="_blank" rel="noopener" style="font-size:10px;background:var(--bg-input);padding:2px 6px;border-radius:3px;color:var(--accent-cyan);text-decoration:underline dotted;text-underline-offset:2px;font-family:monospace" title="Open in AWS Console">'+esc(r.id)+'</a></div>';
@@ -2334,7 +2501,7 @@ function _buildInvExpandedDetail(r){
   if(locParts.length){
     h+='<div style="margin-bottom:6px;font-size:10px;color:var(--text-secondary)">'+locParts.join(' &middot; ')+'</div>';
   }
-  // Related resources — hyperlinked
+  // Related resources / hyperlinked
   if(r._related && r._related.length){
     h+='<div style="margin-bottom:6px"><b style="color:var(--text-muted);font-size:9px">Related:</b> ';
     var prefixTypeMap={'sg-':'Security Group','i-':'EC2','subnet-':'Subnet','vpc-':'VPC','vol-':'EBS Volume','igw-':'IGW','nat-':'NAT GW','eni-':'ENI','rtb-':'Route Table','acl-':'NACL','pcx-':'VPC Peering','vpce-':'VPC Endpoint'};
@@ -2399,7 +2566,7 @@ function _buildInvExpandedDetail(r){
     });
     h+='</div></div>';
   }
-  // Go to Map button — only for types with SVG representation
+  // Go to Map button / only for types with SVG representation
   if(!_INV_NO_MAP_TYPES[r.type]){
     h+='<div style="margin-top:8px"><button class="inv-goto-map" data-rid="'+esc(r.id)+'" style="background:rgba(34,211,238,.1);border:1px solid #22d3ee;color:#22d3ee;padding:4px 12px;border-radius:4px;font-size:9px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer">Go to Map</button></div>';
   }
@@ -2447,7 +2614,7 @@ function _wireInventoryEvents(body,footer,items,cols){
       if(!exp) return;
       var isOpen=exp.classList.contains('open');
       body.querySelectorAll('.gov-iam-expand.open').forEach(function(e){e.classList.remove('open')});
-      body.querySelectorAll('tr[data-inv-row].expanded').forEach(function(r){r.classList.remove('expanded')});
+      body.querySelectorAll('tr[data-inv-row].expanded').forEach(function(r){r.classList.remove('expanded');r.querySelector('.inv-identity button').setAttribute('aria-expanded','false')});
       if(!isOpen){
         // Lazy: populate detail on first expand
         if(!exp.dataset.loaded){
@@ -2458,14 +2625,14 @@ function _wireInventoryEvents(body,footer,items,cols){
           var mapBtn=exp.querySelector('.inv-goto-map');
           if(mapBtn) mapBtn.addEventListener('click',function(e){
             e.stopPropagation();var rid=this.dataset.rid;if(!rid)return;
-            closeUnifiedDash();setTimeout(function(){_zoomAndShowDetail(rid)},250);
+            _zoomAndShowDetail(rid);
           });
         }
-        exp.classList.add('open');this.classList.add('expanded');
+        exp.classList.add('open');this.classList.add('expanded');this.querySelector('.inv-identity button').setAttribute('aria-expanded','true');
       }
     });
   });
-  // CSV export — all filtered items
+  // CSV export / all filtered items
   document.getElementById('invExportCSV').addEventListener('click',function(){
     var rows=[['Type','Name','ID','Config','State','VPC','Region','Account','AZ','Classification','BUDR','Compliance Pass','Compliance Fail','Encrypted','SG Count']];
     items.forEach(function(r){
@@ -2474,7 +2641,7 @@ function _wireInventoryEvents(body,footer,items,cols){
     var csv=rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\n');
     downloadBlob(new Blob([csv],{type:'text/csv'}),'inventory-export.csv');
   });
-  // JSON export — all filtered items minus _raw
+  // JSON export / all filtered items minus _raw
   document.getElementById('invExportJSON').addEventListener('click',function(){
     var clean=items.map(function(r){
       var o={};for(let k in r){if(k!=='_raw') o[k]=r[k]}return o;
@@ -2511,36 +2678,36 @@ function _renderInventoryTree(body,footer){
     var acctId='inv-tree-a-'+(grpIdx++);
     if(multiAccount){
       h+='<div class="inv-tree-group">';
-      h+='<div class="inv-tree-hdr" data-inv-toggle="'+acctId+'" style="padding:6px 10px;cursor:pointer;font-size:12px;font-weight:700;color:#f97316;font-family:Segoe UI,system-ui,sans-serif;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;user-select:none">';
+      h+='<button type="button" aria-expanded="true" class="inv-tree-hdr" data-inv-toggle="'+acctId+'" style="padding:6px 10px;cursor:pointer;font-size:12px;font-weight:700;color:#f97316;font-family:Segoe UI,system-ui,sans-serif;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;user-select:none">';
       h+='<span class="inv-tree-arrow" style="font-size:10px">\u25BC</span>'+esc(acct);
-      h+='</div>';
+      h+='</button>';
       h+='<div class="inv-tree-body" id="'+acctId+'">';
     }
     var regionKeys=Object.keys(tree[acct]).sort();
     regionKeys.forEach(function(rgn){
       var rgnId='inv-tree-r-'+(grpIdx++);
       h+='<div class="inv-tree-group" style="margin-left:'+(multiAccount?'12':'0')+'px">';
-      h+='<div class="inv-tree-hdr" data-inv-toggle="'+rgnId+'" style="padding:5px 10px;cursor:pointer;font-size:11px;font-weight:700;color:#22d3ee;font-family:Segoe UI,system-ui,sans-serif;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;user-select:none">';
+      h+='<button type="button" aria-expanded="true" class="inv-tree-hdr" data-inv-toggle="'+rgnId+'" style="padding:5px 10px;cursor:pointer;font-size:11px;font-weight:700;color:#22d3ee;font-family:Segoe UI,system-ui,sans-serif;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;user-select:none">';
       h+='<span class="inv-tree-arrow" style="font-size:10px">\u25BC</span>'+esc(rgn);
-      h+='</div>';
+      h+='</button>';
       h+='<div class="inv-tree-body" id="'+rgnId+'">';
       var vpcKeys=Object.keys(tree[acct][rgn]).sort();
       vpcKeys.forEach(function(vpc){
         var vpcId='inv-tree-v-'+(grpIdx++);
         var vpcItems=tree[acct][rgn][vpc];
         h+='<div class="inv-tree-group" style="margin-left:12px">';
-        h+='<div class="inv-tree-hdr" data-inv-toggle="'+vpcId+'" style="padding:4px 10px;cursor:pointer;font-size:10px;font-weight:700;color:#a78bfa;font-family:Segoe UI,system-ui,sans-serif;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;user-select:none">';
+        h+='<button type="button" aria-expanded="true" class="inv-tree-hdr" data-inv-toggle="'+vpcId+'" style="padding:4px 10px;cursor:pointer;font-size:10px;font-weight:700;color:#a78bfa;font-family:Segoe UI,system-ui,sans-serif;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;user-select:none">';
         h+='<span class="inv-tree-arrow" style="font-size:10px">\u25BC</span>'+esc(vpc);
         h+='<span style="font-size:9px;font-weight:400;color:var(--text-muted);margin-left:4px">('+vpcItems.length+')</span>';
-        h+='</div>';
+        h+='</button>';
         h+='<div class="inv-tree-body" id="'+vpcId+'" style="margin-left:12px">';
         vpcItems.forEach(function(r){
           var tc=_INV_TYPE_COLORS[r.type]||'#64748b';
-          h+='<div style="padding:4px 10px;border-bottom:1px solid rgba(255,255,255,.03);display:flex;align-items:center;gap:8px;font-family:Segoe UI,system-ui,sans-serif">';
+          h+='<div class="inv-tree-resource" style="padding:4px 10px;border-bottom:1px solid rgba(255,255,255,.03);display:flex;align-items:center;gap:8px;font-family:Segoe UI,system-ui,sans-serif">';
           // Type badge
           h+='<span style="font-size:8px;font-weight:700;padding:2px 6px;border-radius:3px;background:rgba(0,0,0,.2);color:'+tc+';border:1px solid '+tc+'30;white-space:nowrap;flex-shrink:0">'+esc(r.type)+'</span>';
           // Name
-          h+='<span style="font-size:10px;color:var(--accent-cyan);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px">'+esc(r.name)+'</span>';
+          h+='<span class="inv-tree-name" style="color:var(--accent-cyan)">'+esc(r.name)+'</span>';
           // Config
           if(r.config){
             h+='<span style="font-size:9px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px">'+esc(r.config)+'</span>';
@@ -2576,6 +2743,7 @@ function _renderInventoryTree(body,footer){
       var target=document.getElementById(targetId);
       if(!target) return;
       var arrow=this.querySelector('.inv-tree-arrow');
+      this.setAttribute('aria-expanded',String(target.style.display==='none'));
       if(target.style.display==='none'){
         target.style.display='';
         if(arrow) arrow.textContent='\u25BC';
@@ -2615,124 +2783,34 @@ function _renderInventoryTree(body,footer){
 // evaluateCondition, _collectStatements, canDo, summarizePermissions moved to governance.js module
 
 // === IAM PRINCIPAL DETAIL PANEL ===
+function detailBackButton(){
+  return '<button type="button" id="dpBack" class="record-link">Back</button>';
+}
 function openIAMPrincipalPanel(principal,iamData,ctx){
   const dp=document.getElementById('detailPanel');
-  const dpTitle=document.getElementById('dpTitle');
-  const dpSub=document.getElementById('dpSub');
-  const dpBody=document.getElementById('dpBody');
-  const isRole=!!principal.RoleName;
   const name=principal.RoleName||principal.UserName||'Unknown';
-  const arn=principal.Arn||'';
   if(_lastRlType){const savedType=_lastRlType;_navStack.push({fn:()=>openResourceList(savedType,false)})}
-  const backBtn=_navStack.length>0?'<span id="dpBack" style="cursor:pointer;color:var(--accent-blue);font-size:calc(10px * var(--txt-scale) * var(--dp-txt-scale));font-family:Segoe UI,system-ui,sans-serif;margin-right:8px" title="Back">&lt; Back</span>':'';
   const badges=[];
   if(principal._isAdmin)badges.push('<span class="sev-badge sev-CRITICAL">ADMIN</span>');
   if(principal._hasWildcard&&!principal._isAdmin)badges.push('<span class="sev-badge sev-HIGH">WILDCARD</span>');
-  if(principal.PermissionsBoundary)badges.push('<span class="sev-badge sev-LOW" style="background:rgba(16,185,129,.15);color:#10b981;border-color:rgba(16,185,129,.3)">BOUNDARY</span>');
-  if(!isRole&&!(principal.MFADevices||[]).length)badges.push('<span class="sev-badge sev-HIGH">NO MFA</span>');
-  dpTitle.innerHTML=backBtn+esc(name)+' '+badges.join(' ');
-  dpSub.innerHTML='<span class="copyable" data-copy="'+esc(arn)+'">'+esc(arn)+'</span>';
-  let h='<div style="font-family:Segoe UI,system-ui,sans-serif;font-size:calc(9px * var(--txt-scale,1) * var(--dp-txt-scale,1))">';
-  function sec(title,count,bodyHtml,startOpen){
-    return '<div class="dp-section"><div class="dp-sec-hdr'+(startOpen?'':' collapsed')+'" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">'+title+'</span><span><span class="dp-sec-count">'+count+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body'+(startOpen?'':' hidden')+'">'+bodyHtml+'</div></div>';
-  }
-  // Trust Policy (roles only)
-  if(isRole&&principal.AssumeRolePolicyDocument){
-    const trust=_safePolicyParse(principal.AssumeRolePolicyDocument);
-    const stmts=_stmtArr(trust.Statement);
-    let tb='<div class="fw-legend"><span><span class="fw-dot" style="background:var(--accent-green)"></span>Allow</span><span><span class="fw-dot" style="background:var(--accent-red)"></span>Deny</span></div>';
-    stmts.forEach(s=>{
-      const isAllow=s.Effect==='Allow';
-      const pr=s.Principal||{};
-      let src='';
-      if(pr.Service)src=Array.isArray(pr.Service)?pr.Service.join(', '):pr.Service;
-      else if(pr.AWS)src=Array.isArray(pr.AWS)?pr.AWS.join(', '):pr.AWS;
-      else if(pr.Federated)src=Array.isArray(pr.Federated)?pr.Federated.join(', '):pr.Federated;
-      else if(pr==='*')src='* (anyone)';
-      const condStr=s.Condition?'<br><span style="color:var(--text-muted);font-size:7px">Cond: '+esc(JSON.stringify(s.Condition).substring(0,80))+'</span>':'';
-      tb+='<div class="fw-rule-bar"><span class="fw-arrow" style="color:'+(isAllow?'var(--accent-green)':'var(--accent-red)')+'">&#9654;</span><span class="fw-proto">TRUST</span><span class="fw-port '+(isAllow?'allow':'deny')+'">AssumeRole</span><span class="fw-src">'+esc(src)+condStr+'</span></div>';
-    });
-    h+=sec('Trust Policy',stmts.length+' statement(s)',tb,true);
-  }
-  // Effective Permissions
-  const perms=summarizePermissions(principal,iamData);
-  let pb='';
-  if(perms.isAdmin){
-    pb+='<div style="padding:8px;background:rgba(220,38,38,.1);border:1px solid rgba(220,38,38,.3);border-radius:4px;color:#dc2626;font-weight:700;margin-bottom:6px">FULL ADMIN ACCESS (*:*)</div>';
-  }else{
-    const svcKeys=Object.keys(perms.services).sort();
-    if(!svcKeys.length)pb+='<div style="color:var(--text-muted)">No direct permissions found</div>';
-    svcKeys.forEach(svc=>{
-      const sd=perms.services[svc];
-      pb+='<div style="font-weight:600;color:var(--accent-cyan);margin:6px 0 2px;text-transform:uppercase;font-size:8px;letter-spacing:.5px">'+esc(svc)+' ('+sd.allowed.length+' allowed'+(sd.denied.length?', '+sd.denied.length+' denied':'')+')</div>';
-      sd.allowed.forEach(a=>{
-        const res=sd.resources[a]||'*';
-        pb+='<div class="fw-rule-bar"><span class="fw-arrow" style="color:var(--accent-green)">&#9654;</span><span class="fw-proto">'+esc(svc)+'</span><span class="fw-port allow">'+esc(a)+'</span><span class="fw-src">'+esc(res)+'</span></div>';
-      });
-      sd.denied.forEach(a=>{
-        pb+='<div class="fw-rule-bar"><span class="fw-arrow" style="color:var(--accent-red)">&#9654;</span><span class="fw-proto">'+esc(svc)+'</span><span class="fw-port deny">'+esc(a)+'</span><span class="fw-src">Denied</span></div>';
-      });
-    });
-  }
-  pb+='<div style="color:var(--text-muted);font-size:7px;margin-top:6px;padding-top:4px;border-top:1px solid var(--border)">Simplified view. Actual permissions depend on SCPs, session policies, and resource-based policies.</div>';
-  const permCount=perms.isAdmin?'ADMIN':Object.values(perms.services).reduce((n,s)=>n+s.allowed.length,0)+' actions';
-  h+=sec('Effective Permissions',permCount,pb,true);
-  // Permission Boundary
-  if(principal.PermissionsBoundary){
-    const bArn=principal.PermissionsBoundary.PermissionsBoundaryArn||principal.PermissionsBoundary;
-    const bb='<div class="dp-kv"><span class="k">Boundary ARN</span><span class="v copyable" data-copy="'+esc(bArn)+'">'+esc(bArn)+'</span></div>';
-    h+=sec('Permission Boundary','1',bb,true);
-  }
-  // Attached Resources
-  if(ctx&&ctx.iamRoleResources){
-    const res=ctx.iamRoleResources[name];
-    if(res){
-      let rb='';let resCount=0;
-      if(res.ec2&&res.ec2.length){
-        rb+='<div style="font-weight:600;color:var(--accent-cyan);margin:4px 0 2px;font-size:8px;letter-spacing:.5px">EC2 INSTANCES ('+res.ec2.length+')</div>';
-        res.ec2.forEach(i=>{const iName=(i.Tags||[]).find(t=>t.Key==='Name')?.Value||i.InstanceId;rb+='<div class="dp-row" style="border-left:3px solid #3b82f6;padding-left:8px;margin:3px 0">'+esc(iName)+' <span class="k">'+esc(i.InstanceType)+'</span></div>'});
-        resCount+=res.ec2.length;
-      }
-      if(res.lambda&&res.lambda.length){
-        rb+='<div style="font-weight:600;color:var(--accent-cyan);margin:4px 0 2px;font-size:8px;letter-spacing:.5px">LAMBDA FUNCTIONS ('+res.lambda.length+')</div>';
-        res.lambda.forEach(fn=>{rb+='<div class="dp-row" style="border-left:3px solid #a855f7;padding-left:8px;margin:3px 0">'+esc(fn.FunctionName)+' <span class="k">'+esc(fn.Runtime)+'</span></div>'});
-        resCount+=res.lambda.length;
-      }
-      if(res.ecs&&res.ecs.length){
-        rb+='<div style="font-weight:600;color:var(--accent-cyan);margin:4px 0 2px;font-size:8px;letter-spacing:.5px">ECS SERVICES ('+res.ecs.length+')</div>';
-        res.ecs.forEach(svc=>{rb+='<div class="dp-row" style="border-left:3px solid #f97316;padding-left:8px;margin:3px 0">'+esc(svc.serviceName)+' <span class="k">'+esc(svc.launchType||'')+'</span></div>'});
-        resCount+=res.ecs.length;
-      }
-      if(resCount>0)h+=sec('Attached Resources',resCount+' resource(s)',rb,true);
-    }
-  }
-  // Compliance Findings
-  if(_complianceFindings&&_complianceFindings.length){
-    const myFindings=_complianceFindings.filter(f=>f.resource===name||f.resourceName===name);
-    if(myFindings.length){
-      let cb='';
-      myFindings.forEach(f=>{cb+='<div class="dp-row" style="border-left:3px solid '+(f.severity==='CRITICAL'?'#dc2626':f.severity==='HIGH'?'#f97316':f.severity==='MEDIUM'?'#f59e0b':'#3b82f6')+';padding-left:8px;margin:3px 0"><span class="sev-badge sev-'+f.severity+'">'+f.severity+'</span> <span class="k">'+esc(f.control)+'</span> '+esc(f.message)+'</div>'});
-      h+=sec('Compliance Findings',myFindings.length+' finding(s)',cb,true);
-    }
-  }
-  // Metadata
-  let mb='';
-  if(principal.CreateDate)mb+='<div class="dp-kv"><span class="k">Created</span><span class="v">'+new Date(principal.CreateDate).toLocaleDateString()+'</span></div>';
-  if(principal.RoleLastUsed?.LastUsedDate)mb+='<div class="dp-kv"><span class="k">Last Used</span><span class="v">'+new Date(principal.RoleLastUsed.LastUsedDate).toLocaleDateString()+'</span></div>';
-  if(isRole){
-    mb+='<div class="dp-kv"><span class="k">Policies</span><span class="v">'+(principal.RolePolicyList||[]).length+' inline, '+(principal.AttachedManagedPolicies||[]).length+' managed</span></div>';
-  }else{
-    mb+='<div class="dp-kv"><span class="k">Policies</span><span class="v">'+(principal.UserPolicyList||[]).length+' inline, '+(principal.AttachedManagedPolicies||[]).length+' managed</span></div>';
-    mb+='<div class="dp-kv"><span class="k">MFA</span><span class="v">'+((principal.MFADevices||[]).length?'Enabled':'Not configured')+'</span></div>';
-  }
-  if(mb)h+=sec('Metadata','',mb,false);
-  h+='</div>';
-  dpBody.innerHTML=h;dp.classList.add('open');
-  _updateBreadcrumbs([{label:'IAM: '+(principal.UserName||principal.RoleName||principal.GroupName||'Principal')}]);
+  if(principal.PermissionsBoundary)badges.push('<span class="sev-badge sev-LOW">BOUNDARY</span>');
+  if(!principal.RoleName&&Array.isArray(principal.MFADevices)&&!principal.MFADevices.length)badges.push('<span class="sev-badge sev-HIGH">NO MFA</span>');
+  document.getElementById('dpTitle').innerHTML=(_navStack.length?detailBackButton():'')+esc(name)+' '+badges.join(' ');
+  document.getElementById('dpSub').innerHTML=principal.Arn?'<button type="button" class="record-link copyable" data-copy="'+esc(principal.Arn)+'">'+esc(principal.Arn)+'</button>':'';
+  const trust=_stmtArr(_safePolicyParse(principal.AssumeRolePolicyDocument).Statement);
+  const findings=(_complianceFindings||[]).filter(f=>f.resource===name||f.resourceName===name);
+  const ui={section:_detailSection,facts:_detailFactList,value:_detailFactValue};
+  document.getElementById('dpBody').innerHTML=renderPrincipalRecord(principal,trust,summarizePermissions(principal,iamData),ctx?.iamRoleResources?.[name],findings,ui);
+  document.getElementById('dpExpandAll').style.display='';
+  document.getElementById('dpCollapseAll').style.display='';
+  document.getElementById('dpTraceFrom').style.display='none';
+  window._dpTraceCtx=null;
+  dp.classList.add('open');
+  _updateBreadcrumbs([{label:'IAM: '+name}]);
   applyDpScale();
-  const backEl=document.getElementById('dpBack');
-  if(backEl){backEl.addEventListener('click',(e)=>{e.stopPropagation();const prev=_navStack.pop();if(prev&&prev.fn)prev.fn();else dp.classList.remove('open')})}
-  dpBody.addEventListener('click',function(e){var el=e.target.closest('.copyable');if(!el)return;e.stopPropagation();navigator.clipboard.writeText(el.dataset.copy);var t=document.getElementById('copyToast');if(t){t.textContent='Copied!';t.classList.add('show');setTimeout(function(){t.classList.remove('show')},1200)}});
+  document.getElementById('dpBack')?.addEventListener('click',()=>{
+    const prev=_navStack.pop();if(prev?.fn)prev.fn();else dp.classList.remove('open');
+  });
 }
 
 // #endregion GOVERNANCE & INVENTORY
@@ -3072,8 +3150,23 @@ function _mapZoomToFit(duration){
   const W=main&&main.clientWidth,H=main&&main.clientHeight;
   if(!W||!H)return;
   const pad=_isMobile()?.82:.92;
-  const s=_clamp(pad/Math.max(b.width/W,b.height/H),0.25,_MAP_FIT_ZOOM_MAX);
-  const target=d3.zoomIdentity.translate(W/2-s*(b.x+b.width/2),H/2-s*(b.y+b.height/2)).scale(s);
+  const viewport = main.getBoundingClientRect();
+  const sidebar = document.querySelector('.sidebar:not(.collapsed)');
+  const covered = sidebar ? Math.max(0, sidebar.getBoundingClientRect().right - viewport.left) : 0;
+  const left = covered < W ? covered : 0;
+  let right=W, bottom=H;
+  const rail=main.querySelector('.zoom-controls')?.getBoundingClientRect();
+  if(rail?.width && rail.left>viewport.left+left)right=Math.min(W,rail.left-viewport.left);
+  for(const id of ['statsBar','bottomToolbar']){
+    const bar=document.getElementById(id)?.getBoundingClientRect();
+    if(bar?.height && bar.top>viewport.top)bottom=Math.min(bottom,bar.top-viewport.top);
+  }
+  const width = right - left;
+  const scale = Math.min(_MAP_FIT_ZOOM_MAX, pad / Math.max(b.width / width, b.height / bottom));
+  if (!Number.isFinite(scale) || scale <= 0) return;
+  const target = d3.zoomIdentity
+    .translate(left + width / 2 - scale * (b.x + b.width / 2), bottom / 2 - scale * (b.y + b.height / 2))
+    .scale(scale);
   _animateMapZoomTo(target,duration==null?_MAP_FIT_ZOOM_DURATION:duration);
 }
 function _createMapZoom(svg,g){
@@ -3090,6 +3183,7 @@ function bindZoomButtons(){
   d3.select('#zoomFit').on('click',()=>_mapZoomToFit());
 }
 function _fitMapWhenReady(attempts){
+  MapLabels.layout(document.getElementById('mapSvg'));
   if(!_mapSvg||!_mapZoom||!_mapG)return;
   let n=0;
   const max=attempts||12;
@@ -3126,30 +3220,39 @@ function copyText(text){
   }).catch(()=>{});
 }
 
-function openResourceList(type, pushNav){
+function openResourceList(request, pushNav){
+  const type=typeof request==='string'?request:request.type;
   const ctx=_rlCtx;if(!ctx)return;
   if(pushNav===undefined) pushNav=true;
   if(pushNav) _navStack=[];
-  _lastRlType=type;
+  _lastRlType=request;
   const dp=document.getElementById('detailPanel');
   const dpTitle=document.getElementById('dpTitle');
   const dpSub=document.getElementById('dpSub');
   const dpBody=document.getElementById('dpBody');
 
-  function vpcName(id){const v=(ctx.vpcs||[]).find(v=>v.VpcId===id);return v?gn(v,id):esc(id)||'--'}
-  function subName(id){const s=(ctx.subnets||[]).find(s=>s.SubnetId===id);return s?gn(s,id):id||'--'}
+  function rawName(item,id){return item?.Tags?.find(tag=>tag.Key==='Name')?.Value||id}
+  function nameTagField(item){
+    const name=item?.Tags?.find(tag=>tag.Key==='Name')?.Value;
+    return name?[['Name',name]]:[];
+  }
+  function vpcName(id){return rawName((ctx.vpcs||[]).find(v=>v.VpcId===id),id)}
+  function subName(id){return rawName((ctx.subnets||[]).find(s=>s.SubnetId===id),id)}
+  function endpoint(ep){return ep?.Address ? ep.Address+(ep.Port==null?'':':'+ep.Port) : null}
 
-  // row builder: action = {t:'vpc'|'sub', id:'...'} or null
-  function row(main,details,color,action){
-    const act=action?` data-act="${esc(action.t)}" data-id="${esc(action.id)}"`:'';
-    const style=` style="border-left:3px solid ${color||'var(--border)'};padding-left:8px;margin:4px 0${action?';cursor:pointer':''}"`;
-    const navBtn=action?'<span class="dp-nav-btn" data-nav="1" data-nav-t="'+esc(action.t)+'" data-nav-id="'+esc(action.id)+'" title="Navigate to resource on map">Go to</span>':'';
-    const tog=details?'<span class="dp-tog">&#9660;</span>':'';
-    const detailHtml=details?esc(details).replace(/&lt;br\s*\/?&gt;/gi,'<br>'):'';
-    const det=details?'<span class="dp-det"><br><span class="k">'+detailHtml+'</span></span>':'';
-    return '<div class="dp-row"'+act+style+'>'
-      +tog+'<span class="i" style="color:'+(color||'var(--text-primary)')+'">'+esc(main)+'</span>'+navBtn
-      +det+'</div>';
+  let listIndex=0;
+  function row(name,fields,action,extra=''){
+    const target='rl-detail-'+(++listIndex), title=esc(name||'Unnamed resource');
+    const hasAction=Boolean(action?.id);
+    const toggle=' type="button" class="rl-disclose" aria-expanded="true" aria-controls="'+target+'"';
+    const nameHtml=hasAction?'<button type="button" class="rl-open">'+title+'</button>':
+      '<button'+toggle+'>'+title+'</button>';
+    const nav=hasAction?'<button type="button" class="dp-nav-btn" data-nav="1" data-nav-t="'+esc(action.t)+'" data-nav-id="'+esc(action.id)+'" aria-label="Go to '+title+' on the map">Go to</button>':'';
+    const marker='<button'+toggle+' aria-label="Toggle details for '+title+'"></button>';
+    const facts=fields.map(([label,value,suffix])=>'<div><dt>'+esc(label)+'</dt><dd>'+_detailFactValue(value,suffix)+'</dd></div>').join('');
+    const act=hasAction?' data-act="'+esc(action.t)+'" data-id="'+esc(action.id)+'"':'';
+    return '<div class="dp-row rl-row"'+act+'><div class="rl-row-head">'+(hasAction?marker:'')+nameHtml+nav+'</div>'+
+      '<div class="rl-details" id="'+target+'"><dl class="rl-facts">'+facts+'</dl>'+extra+'</div></div>';
   }
 
   // Find first subnet containing a resource
@@ -3160,245 +3263,260 @@ function openResourceList(type, pushNav){
     });
   });
   function findSubForInst(iid){return _instSubMap[iid]}
-  function findSubForAlb(arn){return (ctx.subnets||[]).find(s=>((ctx.albBySub||{})[s.SubnetId]||[]).some(a=>a.LoadBalancerArn===arn))?.SubnetId}
-  function findSubForEni(eid){return (ctx.subnets||[]).find(s=>((ctx.eniBySub||{})[s.SubnetId]||[]).some(e=>e.NetworkInterfaceId===eid))?.SubnetId}
-  function findSubForRds(dbid){for(const[sid,dbs]of Object.entries(ctx.rdsBySub||{})){if(dbs.some(d=>d.DBInstanceIdentifier===dbid))return sid}return null}
-  function findSubForEcs(name){for(const[sid,svcs]of Object.entries(ctx.ecsBySub||{})){if(svcs.some(s=>s.serviceName===name))return sid}return null}
-  function findSubForLambda(fn){for(const[sid,fns]of Object.entries(ctx.lambdaBySub||{})){if(fns.some(f=>f.FunctionName===fn))return sid}return null}
+  const subnetsById=new Map((ctx.subnets||[]).map(sub=>[sub.SubnetId,sub]));
+  function navigationSubnet(record,subnetIds,index){
+    const matches=id=>subnetsById.has(id) && (!request.vpcId || subnetsById.get(id).VpcId===request.vpcId);
+    return subnetIds.find(matches) || Object.keys(index||{}).find(id=>matches(id) && index[id].includes(record));
+  }
 
   let title='',sub='',items=[];
-
-  switch(type){
+  const mixed=type==='VPC Resources';
+  const categories=mixed?request.groups:[{type,resources:request.resources ?? getMapResourceRows(ctx,type)}];
+  let mixedCount=0;
+  for(const {type,resources:records,label} of categories){
+    if(mixed){
+      if(!records.length)continue;
+      mixedCount+=records.length;
+      items.push('<h3 class="rl-group">'+esc(label||type)+' ('+records.length+')</h3>');
+    }
+    switch(type){
     case 'VPCs':{
-      const d=ctx.vpcs||[];
+      const d=records;
       const accounts=new Set(d.map(v=>v._accountId).filter(a=>a&&a!=='default'));
       title='VPCs';sub=d.length+' total'+(accounts.size>1?' | '+accounts.size+' accounts':'');
       // Group by account if multi-account
       if(accounts.size>1||_loadedContexts.length>1){
         const grouped={};d.forEach(v=>{const a=v._accountLabel||v._accountId||'default';(grouped[a]=grouped[a]||[]).push(v)});
         Object.entries(grouped).forEach(([acct,vpcList])=>{
-          const acCol=vpcList[0]._ctxColor||getAccountColor(acct);
-          items.push('<div style="font-size:calc(9px * var(--txt-scale) * var(--dp-txt-scale));font-weight:600;color:'+(acCol||'var(--text-secondary)')+';padding:6px 0 2px;border-bottom:1px solid var(--border);margin-top:6px;text-transform:uppercase;letter-spacing:.5px">'+esc(acct)+'</div>');
+          items.push('<h3 class="rl-group">'+esc(acct)+'</h3>');
           vpcList.forEach(v=>{
             const sc=(ctx.subnets||[]).filter(s=>s.VpcId===v.VpcId).length;
-            items.push(row(gn(v,v.VpcId),'ID: '+v.VpcId+' | CIDR: '+(v.CidrBlock||'?')+' | '+sc+' subnets','#7C3AED',{t:'vpc',id:v.VpcId}));
+            const subnetCount=mapCollectionState(ctx,'subnets',v)==='complete'?sc:sc?sc+' loaded':'Unknown';
+            items.push(row(rawName(v,v.VpcId),[['ID',v.VpcId],['CIDR',v.CidrBlock],['Subnets',subnetCount]],{t:'vpc',id:v.VpcId}));
           });
         });
       } else {
         d.forEach(v=>{
           const sc=(ctx.subnets||[]).filter(s=>s.VpcId===v.VpcId).length;
-          items.push(row(gn(v,v.VpcId),'ID: '+v.VpcId+' | CIDR: '+(v.CidrBlock||'?')+' | '+sc+' subnets','#7C3AED',{t:'vpc',id:v.VpcId}));
+            const subnetCount=mapCollectionState(ctx,'subnets',v)==='complete'?sc:sc?sc+' loaded':'Unknown';
+          items.push(row(rawName(v,v.VpcId),[['ID',v.VpcId],['CIDR',v.CidrBlock],['Subnets',subnetCount]],{t:'vpc',id:v.VpcId}));
         });
       }
       break;
     }
-    case 'Subnets':case 'Public':case 'Private':{
-      let d=ctx.subnets||[];
-      if(type==='Public')d=d.filter(s=>ctx.pubSubs.has(s.SubnetId));
-      if(type==='Private')d=d.filter(s=>!ctx.pubSubs.has(s.SubnetId));
-      title=type+' Subnets';sub=d.length+' total';
+    case 'Subnets':case 'Public':case 'Private':case 'Unknown':{
+      const d=records;
+      title=type==='Subnets'?'Subnets':type==='Unknown'?'Subnets with unknown visibility':type+' Subnets';sub=d.length+' total';
       d.forEach(s=>{
-        const isPub=ctx.pubSubs.has(s.SubnetId);
-        items.push(row(gn(s,s.SubnetId),'CIDR: '+s.CidrBlock+' | AZ: '+(s.AvailabilityZone||'?')+' | VPC: '+vpcName(s.VpcId)+' | '+(isPub?'Public':'Private'),isPub?'#10b981':'#3b82f6',{t:'sub',id:s.SubnetId}));
+        const visibility=getSubnetVisibility(ctx,s);
+        items.push(row(rawName(s,s.SubnetId),[['ID',s.SubnetId],['CIDR',s.CidrBlock],['AZ',s.AvailabilityZone],['VPC',vpcName(s.VpcId)],['Visibility',visibility]],{t:'sub',id:s.SubnetId}));
       });break;
     }
     case 'Gateways':{
-      const d=[...(ctx.igws||[]).map(g=>({...g,_type:'IGW',_id:g.InternetGatewayId,_vpc:(g.Attachments||[])[0]?.VpcId})),
-        ...(ctx.nats||[]).map(g=>({...g,_type:'NAT',_id:g.NatGatewayId,_vpc:g.VpcId})),
-        ...(ctx.vpces||[]).map(g=>({...g,_type:'VPCE',_id:g.VpcEndpointId,_vpc:g.VpcId}))];
-      title='Gateways';sub=d.length+' total';
-      d.forEach(g=>{
-        items.push(row(gn(g,g._id),'Type: '+g._type+' | ID: '+g._id,gch(g._type),g._vpc?{t:'vpc',id:g._vpc}:null));
-      });break;
+      let gateways=records;
+      title='Gateways';
+      if(request.gatewayType){
+        gateways=gateways.filter(g=>g.type===request.gatewayType);
+        title='Transit Gateways';
+      }else if(request.vpcId && !request.resources){
+        gateways=gateways.filter(g=>g.vpcId===request.vpcId && g.type!=='VPCE' && !isShared(g.type));
+      }
+      sub=gateways.length+' total';
+      for(const gateway of gateways){
+        const vpcId=gateway.record?gateway.attachedVpcId:gateway.vpcId;
+        const action=vpcId && vpcId!=='shared' && vpcId!=='unk'?{t:'vpc',id:vpcId}:null;
+        items.push(row(rawName(gateway.record,gateway.id),[['Type',gateway.type],['ID',gateway.id],['Evidence',gateway.record?'Gateway inventory':(ctx.tgwAttachments||[]).some(a=>!a._routeDerived && a.TransitGatewayId===gateway.id && a.State==='available')?'Transit gateway attachment':'Route table reference']],action));
+      }
+      break;
     }
     case 'RTs':{
-      const d=ctx.rts||[];title='Route Tables';sub=d.length+' total';
+      const d=records;title='Route Tables';sub=d.length+' total';
       d.forEach(rt=>{
-        const rc=(rt.Routes||[]).length;const ac=(rt.Associations||[]).length;
-        items.push(row(gn(rt,rt.RouteTableId),'ID: '+rt.RouteTableId+' | VPC: '+vpcName(rt.VpcId)+' | '+rc+' routes | '+ac+' assoc','#6366f1',{t:'vpc',id:rt.VpcId}));
+        const rc=rt.Routes?.length??'Unknown';const ac=rt.Associations?.length??'Unknown';
+        items.push(row(rawName(rt,rt.RouteTableId),[['ID',rt.RouteTableId],['VPC',vpcName(rt.VpcId)],['Routes',rc],['Associations',ac]],{t:'vpc',id:rt.VpcId}));
       });break;
     }
     case 'NACLs':{
-      const d=ctx.nacls||[];title='Network ACLs';sub=d.length+' total';
+      const d=records;title='Network ACLs';sub=d.length+' total';
       d.forEach(n=>{
-        const rc=(n.Entries||[]).length;
-        items.push(row(gn(n,n.NetworkAclId),'ID: '+n.NetworkAclId+' | VPC: '+vpcName(n.VpcId)+' | '+rc+' rules','#8b5cf6',{t:'vpc',id:n.VpcId}));
+        const rc=n.Entries?.length??'Unknown';
+        items.push(row(rawName(n,n.NetworkAclId),[['ID',n.NetworkAclId],['VPC',vpcName(n.VpcId)],['Rules',rc]],{t:'vpc',id:n.VpcId}));
       });break;
     }
     case 'SGs':{
-      const d=ctx.sgs||[];title='Security Groups';sub=d.length+' total';
+      const d=records;title='Security Groups';sub=d.length+' total';
       d.forEach(sg=>{
-        const inR=(sg.IpPermissions||[]).length;const outR=(sg.IpPermissionsEgress||[]).length;
-        items.push(row(esc(sg.GroupName||sg.GroupId),'ID: '+sg.GroupId+' | VPC: '+vpcName(sg.VpcId)+' | In: '+inR+' Out: '+outR,'#f59e0b',{t:'vpc',id:sg.VpcId}));
+        const inR=sg.IpPermissions?.length??'Unknown';const outR=sg.IpPermissionsEgress?.length??'Unknown';
+        items.push(row(sg.GroupName||sg.GroupId,[['ID',sg.GroupId],['VPC',vpcName(sg.VpcId)],['Inbound',inR],['Outbound',outR]],{t:'vpc',id:sg.VpcId}));
       });break;
     }
     case 'EC2':{
-      const d=ctx.instances||[];title='EC2 Instances';sub=d.length+' total';
+      const d=records;title='EC2 Instances';sub=d.length+' total';
       d.forEach(i=>{
         const pip=(i.NetworkInterfaces||[]).flatMap(n=>[n.PrivateIpAddress]).filter(Boolean).join(', ');
         const sid=i.SubnetId||findSubForInst(i.InstanceId);
-        items.push(row(gn(i,i.InstanceId),'Type: '+i.InstanceType+' | State: '+(i.State?.Name||'?')+' | IP: '+pip+' | Subnet: '+subName(i.SubnetId),'#10b981',sid?{t:'sub',id:sid}:null));
+        items.push(row(rawName(i,i.InstanceId),[['ID',i.InstanceId],['Type',i.InstanceType],['State',i.State?.Name],['IP',pip],['Subnet',subName(i.SubnetId)]],{t:'sub',id:sid}));
       });break;
     }
     case 'ENIs':{
-      const d=ctx.enis||[];title='ENIs';sub=d.length+' total';
+      const d=records;title='ENIs';sub=d.length+' total';
       d.forEach(e=>{
-        items.push(row(gn(e,e.NetworkInterfaceId),'Type: '+(e.InterfaceType||'?')+' | Status: '+(e.Status||'?')+' | IP: '+(e.PrivateIpAddress||'?')+' | Subnet: '+subName(e.SubnetId),'#3b82f6',e.SubnetId?{t:'sub',id:e.SubnetId}:null));
+        items.push(row(rawName(e,e.NetworkInterfaceId),[['ID',e.NetworkInterfaceId],['Type',e.InterfaceType],['Status',e.Status],['IP',e.PrivateIpAddress],['Subnet',subName(e.SubnetId)]],{t:'sub',id:e.SubnetId}));
       });break;
     }
     case 'ALBs':{
-      const d=ctx.albs||[];title='Load Balancers';sub=d.length+' total';
+      const d=records;title='Load Balancers';sub=d.length+' total';
       d.forEach(a=>{
         const tgc=((ctx.tgByAlb||{})[a.LoadBalancerArn]||[]).length;
         const wc=((ctx.wafByAlb||{})[a.LoadBalancerArn]||[]).length;
         const cfc=((ctx.cfByAlb||{})[a.LoadBalancerArn]||[]).length;
-        let det='Type: '+(a.Type||'?')+' | Scheme: '+(a.Scheme||'?')+' | TGs: '+tgc;
-        if(wc)det+=' | WAF: '+wc;
-        if(cfc)det+=' | CF: '+cfc;
-        det+='<br>DNS: '+esc(a.DNSName||'?');
-        const sid=findSubForAlb(a.LoadBalancerArn);
-        items.push(row(esc(a.LoadBalancerName)+'<span class="k" style="margin-left:6px">'+(a.Scheme||'')+'</span>',det,'#38bdf8',sid?{t:'sub',id:sid}:null));
+        const sid=navigationSubnet(a,(a.AvailabilityZones||[]).map(zone=>zone.SubnetId),ctx.albBySub);
+        items.push(row(a.LoadBalancerName,[['ARN',a.LoadBalancerArn],['Type',a.Type],['Scheme',a.Scheme],['Target groups',tgc],['WAF',wc],['CloudFront',cfc],['DNS',a.DNSName]],{t:'sub',id:sid}));
       });break;
     }
     case 'TGs':{
-      const d=ctx.tgs||[];title='Target Groups';sub=d.length+' total';
+      const d=records;title='Target Groups';sub=d.length+' total';
       d.forEach(tg=>{
-        const tc=(tg.Targets||[]).length;
+        const tc=tg.Targets?.length??'Unknown';
         const vid=tg.VpcId;
-        items.push(row(esc(tg.TargetGroupName),'Protocol: '+(tg.Protocol||'?')+':'+(tg.Port||'?')+' | Type: '+(tg.TargetType||'?')+' | Targets: '+tc+(tg.HealthCheckPath?' | HC: '+esc(tg.HealthCheckPath):''),'#06b6d4',vid?{t:'vpc',id:vid}:null));
+        items.push(row(tg.TargetGroupName,[['Protocol',tg.Protocol],['Port',tg.Port],['Type',tg.TargetType],['Targets',tc],['Health check path',tg.HealthCheckPath]],{t:'vpc',id:vid}));
       });break;
     }
     case 'RDS':{
-      const d=ctx.rdsInstances||[];title='RDS Instances';sub=d.length+' total';
+      const d=records;title='RDS Instances';sub=d.length+' total';
       d.forEach(db=>{
-        let det='Engine: '+db.Engine+' | Class: '+db.DBInstanceClass+' | Status: '+db.DBInstanceStatus;
-        if(db.MultiAZ)det+=' | Multi-AZ';
-        det+=' | Storage: '+db.AllocatedStorage+'GB';
-        if(db.Endpoint)det+='<br>Endpoint: '+esc(db.Endpoint.Address)+':'+esc(db.Endpoint.Port);
-        const sid=findSubForRds(db.DBInstanceIdentifier);
-        items.push(row(esc(db.DBInstanceIdentifier),det,'#3b82f6',sid?{t:'sub',id:sid}:null));
+        const sid=navigationSubnet(db,(db.DBSubnetGroup?.Subnets||[]).map(s=>s.SubnetIdentifier),ctx.rdsBySub);
+        items.push(row(db.DBInstanceIdentifier,[...nameTagField(db),['Engine',db.Engine],['Class',db.DBInstanceClass],['Status',db.DBInstanceStatus],['Multi-AZ',db.MultiAZ],['Storage',db.AllocatedStorage,' GB'],['Endpoint',endpoint(db.Endpoint)]],{t:'sub',id:sid}));
       });break;
     }
     case 'ECS':{
-      const d=ctx.ecsServices||[];title='ECS Services';sub=d.length+' total';
+      const d=records;title='ECS Services';sub=d.length+' total';
       d.forEach(svc=>{
         const cluster=(svc.clusterArn||'').split('/').pop();
-        const sid=findSubForEcs(svc.serviceName);
-        items.push(row(esc(svc.serviceName),'Cluster: '+cluster+' | Launch: '+(svc.launchType||'?')+' | Tasks: '+svc.runningCount+'/'+svc.desiredCount+(svc.cpu?' | CPU: '+svc.cpu:'')+(svc.memory?' | Mem: '+svc.memory+'MB':''),'#f97316',sid?{t:'sub',id:sid}:null));
+        const config=(svc.networkConfiguration||svc.NetworkConfiguration)?.awsvpcConfiguration;
+        const sid=navigationSubnet(svc,config?.subnets||config?.Subnets||[],ctx.ecsBySub);
+        items.push(row(svc.serviceName,[['ARN',svc.serviceArn],['Cluster',cluster],['Launch',svc.launchType],['Running',svc.runningCount],['Desired',svc.desiredCount],['CPU',svc.cpu],['Memory',svc.memory,' MB']],{t:'sub',id:sid}));
       });break;
     }
     case 'Lambda':{
-      const d=ctx.lambdaFns||[];title='Lambda Functions (VPC)';sub=d.length+' total';
+      const d=records;title='Lambda Functions (VPC)';sub=d.length+' total';
       d.forEach(fn=>{
-        const sid=findSubForLambda(fn.FunctionName);
-        items.push(row(esc(fn.FunctionName),'Runtime: '+fn.Runtime+' | Mem: '+fn.MemorySize+'MB | Timeout: '+fn.Timeout+'s | VPC: '+vpcName(fn.VpcConfig?.VpcId),'#a855f7',sid?{t:'sub',id:sid}:{t:'vpc',id:fn.VpcConfig?.VpcId}));
+        const sid=navigationSubnet(fn,fn.VpcConfig?.SubnetIds||[],ctx.lambdaBySub);
+        items.push(row(fn.FunctionName,[['Runtime',fn.Runtime],['Memory',fn.MemorySize,' MB'],['Timeout',fn.Timeout,' s'],['VPC',vpcName(fn.VpcConfig?.VpcId)]],sid?{t:'sub',id:sid}:{t:'vpc',id:fn.VpcConfig?.VpcId}));
       });break;
     }
     case 'Cache':{
-      const d=ctx.ecacheClusters||[];title='ElastiCache Clusters';sub=d.length+' total';
+      const d=records;title='ElastiCache Clusters';sub=d.length+' total';
       d.forEach(c=>{
-        const ep=(c.CacheNodes||[]).length>0?c.CacheNodes[0].Endpoint?.Address:'--';
-        items.push(row(esc(c.CacheClusterId),'Engine: '+c.Engine+' | Type: '+c.CacheNodeType+' | Nodes: '+c.NumCacheNodes+' | VPC: '+vpcName(c.VpcId)+(ep?'<br>Endpoint: '+esc(ep):''),'#ef4444',c.VpcId?{t:'vpc',id:c.VpcId}:null));
+        const ep=c.CacheNodes?.[0]?.Endpoint?.Address;
+        items.push(row(c.CacheClusterId,[...nameTagField(c),['Engine',c.Engine],['Type',c.CacheNodeType],['Nodes',c.NumCacheNodes],['VPC',vpcName(c.VpcId)],['Endpoint',ep]],{t:'vpc',id:c.VpcId}));
       });break;
     }
     case 'Redshift':{
-      const d=ctx.redshiftClusters||[];title='Redshift Clusters';sub=d.length+' total';
+      const d=records;title='Redshift Clusters';sub=d.length+' total';
       d.forEach(c=>{
-        items.push(row(esc(c.ClusterIdentifier),'Type: '+c.NodeType+' | Nodes: '+c.NumberOfNodes+' | Status: '+c.ClusterStatus+' | VPC: '+vpcName(c.VpcId)+(c.Endpoint?'<br>Endpoint: '+esc(c.Endpoint.Address)+':'+esc(c.Endpoint.Port):''),'#dc2626',c.VpcId?{t:'vpc',id:c.VpcId}:null));
+        items.push(row(c.ClusterIdentifier,[...nameTagField(c),['Type',c.NodeType],['Nodes',c.NumberOfNodes],['Status',c.ClusterStatus],['VPC',vpcName(c.VpcId)],['Endpoint',endpoint(c.Endpoint)]],{t:'vpc',id:c.VpcId}));
       });break;
     }
     case 'Peering':{
-      const d=ctx.peerings||[];title='VPC Peering';sub=d.length+' total';
+      const d=records;title='VPC Peering';sub=d.length+' total';
       d.forEach(p=>{
         const req=p.RequesterVpcInfo||{};const acc=p.AccepterVpcInfo||{};
-        items.push(row(gn(p,p.VpcPeeringConnectionId),'Status: '+(p.Status?.Code||'?')+' | Requester: '+vpcName(req.VpcId)+' ('+((req.CidrBlock)||'?')+') | Accepter: '+vpcName(acc.VpcId)+' ('+(acc.CidrBlock||'?')+')','#fb923c',req.VpcId?{t:'vpc',id:req.VpcId}:null));
+        items.push(row(rawName(p,p.VpcPeeringConnectionId),[['Status',p.Status?.Code],['Requester',vpcName(req.VpcId)],['Requester CIDR',req.CidrBlock],['Accepter',vpcName(acc.VpcId)],['Accepter CIDR',acc.CidrBlock]],{t:'vpc',id:req.VpcId}));
       });break;
     }
     case 'VPNs':{
-      const d=ctx.vpns||[];title='VPN Connections';sub=d.length+' total';
+      const d=records;title='VPN Connections';sub=d.length+' total';
       d.forEach(v=>{
-        items.push(row(gn(v,v.VpnConnectionId),'Type: '+(v.Type||'?')+' | State: '+(v.State||'?')+' | VGW: '+(v.VpnGatewayId||'?')+' | CGW: '+(v.CustomerGatewayId||'?'),'#ef4444'));
+        items.push(row(rawName(v,v.VpnConnectionId),[['Type',v.Type],['State',v.State],['Virtual private gateway',v.VpnGatewayId],['Customer gateway',v.CustomerGatewayId]]));
       });break;
     }
     case 'Endpoints':{
-      const d=ctx.vpces||[];title='VPC Endpoints';sub=d.length+' total';
+      const d=records;title='VPC Endpoints';sub=d.length+' total';
       d.forEach(e=>{
-        items.push(row(gn(e,e.VpcEndpointId),'Service: '+(e.ServiceName||'?').split('.').pop()+' | Type: '+(e.VpcEndpointType||'?')+' | VPC: '+vpcName(e.VpcId),'#a78bfa',e.VpcId?{t:'vpc',id:e.VpcId}:null));
+        items.push(row(rawName(e,e.VpcEndpointId),[['ID',e.VpcEndpointId],['Service',e.ServiceName],['Type',e.VpcEndpointType],['VPC',vpcName(e.VpcId)]],{t:'vpc',id:e.VpcId}));
       });break;
     }
     case 'Volumes':{
-      const d=ctx.volumes||[];title='EBS Volumes';sub=d.length+' total';
+      const d=records;title='EBS Volumes';sub=d.length+' total';
       d.forEach(v=>{
         const att=(v.Attachments||[]).map(a=>a.InstanceId).filter(Boolean).join(', ')||'detached';
-        items.push(row(gn(v,v.VolumeId),'Size: '+v.Size+'GB | Type: '+(v.VolumeType||'?')+' | State: '+(v.State||'?')+' | AZ: '+(v.AvailabilityZone||'?')+' | Attached: '+att,'#64748b'));
+        items.push(row(rawName(v,v.VolumeId),[['ID',v.VolumeId],['Size',v.Size,' GB'],['Type',v.VolumeType],['State',v.State],['AZ',v.AvailabilityZone],['Attached',att]]));
       });break;
     }
     case 'Snapshots':{
-      const d=ctx.snapshots||[];title='EBS Snapshots';sub=d.length+' total';
+      const d=records;title='EBS Snapshots';sub=d.length+' total';
       d.forEach(s=>{
-        items.push(row(gn(s,s.SnapshotId),'Volume: '+(s.VolumeId||'?')+' | Size: '+(s.VolumeSize||'?')+'GB | State: '+(s.State||'?')+' | Started: '+((s.StartTime||'').split('T')[0]||'?'),'#94a3b8'));
+        items.push(row(rawName(s,s.SnapshotId),[['Volume',s.VolumeId],['Size',s.VolumeSize,' GB'],['State',s.State],['Started',s.StartTime?.split('T')[0]]]));
       });break;
     }
     case 'S3':{
-      const d=ctx.s3bk||[];title='S3 Buckets';sub=d.length+' total';
+      const d=records;title='S3 Buckets';sub=d.length+' total';
       d.forEach(b=>{
-        items.push(row(esc(b.Name),'Created: '+((b.CreationDate||'').split('T')[0]||'?'),'#ea580c'));
+        items.push(row(b.Name,[['Created',b.CreationDate?.split('T')[0]]]));
       });break;
     }
+    case 'DNS Records':{
+      title='Route 53 Record Sets';sub=getZoneRecordLabel(request.zone,records.length)+' | '+request.zone.Name;
+      for(const record of records){
+        const values=record.AliasTarget?.DNSName || (record.ResourceRecords||[]).map(r=>r.Value).join(', ');
+        items.push(row(record.Name,[['Type',record.Type],['Value',values],['TTL',record.TTL]]));
+      }
+      break;
+    }
     case 'R53':{
-      const d=ctx.zones||[];const rbz=ctx.recsByZone||{};
+      const d=records;const rbz=ctx.recsByZone||{};
       title='Route 53 Hosted Zones';sub=d.length+' total';
       d.forEach(z=>{
         const priv=z.Config?.PrivateZone;
         const zid=(z.Id||'').replace('/hostedzone/','');
         const vpcsStr=(z.VPCs||[]).map(v=>vpcName(v.VPCId||v.VpcId)).join(', ');
-        const firstVpc=(z.VPCs||[])[0];const fvid=firstVpc?.VPCId||firstVpc?.VpcId;
-        const zColor=priv?'#0ea5e9':'#10b981';
-        const zRecs=rbz[zid]||[];
-        let det='ID: '+zid+' | '+(priv?'Private':'Public')+' | Records: '+(z.ResourceRecordSetCount||'?');
-        if(vpcsStr)det+=' | VPCs: '+vpcsStr;
-        if(zRecs.length>0){
-          det+='<div style="margin-top:6px;border-top:1px solid rgba(255,255,255,.08);padding-top:6px">';
-          zRecs.forEach(rec=>{
-            const rName=esc((rec.Name||'').replace(/\.$/,''));
-            const rType=rec.Type||'';
-            const rVal=rec.AliasTarget?'ALIAS → '+esc((rec.AliasTarget.DNSName||'').replace(/\.$/,'')):
-              esc((rec.ResourceRecords||[]).map(rr=>rr.Value).join(', '));
-            const ttl=rec.TTL?'TTL: '+rec.TTL:'';
-            const tColor=rType==='A'||rType==='AAAA'?'#34d399':rType==='CNAME'?'#60a5fa':rType==='MX'?'#f59e0b':rType==='TXT'?'#a78bfa':rType==='NS'?'#94a3b8':rType==='SOA'?'#64748b':'#e2e8f0';
-            det+='<div style="margin:3px 0;padding:3px 0;display:flex;gap:6px;align-items:baseline">';
-            det+='<span style="background:'+tColor+';color:#0f172a;font-size:calc(7px * var(--txt-scale) * var(--dp-txt-scale));font-weight:700;padding:1px 4px;border-radius:2px;min-width:36px;text-align:center;flex-shrink:0">'+rType+'</span>';
-            det+='<span style="color:var(--text-primary);font-size:calc(9px * var(--txt-scale) * var(--dp-txt-scale));min-width:120px">'+rName+'</span>';
-            det+='<span style="color:var(--text-muted);font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale));word-break:break-all">'+rVal+(ttl?' <span style="color:#475569;font-size:calc(7px * var(--txt-scale) * var(--dp-txt-scale))">['+ttl+']</span>':'')+'</span>';
-            det+='</div>';
-          });
-          det+='</div>';
-        }else{
-          det+='<div style="margin-top:4px;color:#64748b;font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale));font-style:italic">No record sets loaded. Paste output of:<br><code style="color:#0ea5e9;font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale))">aws route53 list-resource-record-sets --hosted-zone-id '+zid+'</code><br>into the "Record Sets" input field.</div>';
-        }
-        items.push(row(esc(z.Name),det,zColor,fvid?{t:'vpc',id:fvid}:null));
+        const firstVpc=(z.VPCs||[])[0];const fvid=request.vpcId||firstVpc?.VPCId||firstVpc?.VpcId;
+        const records=rbz[zid]||[];
+        const columns=['Type','Name','Value','TTL'];
+        const recordsHtml=records.length
+          ? '<table class="record-rules rl-dns"><thead><tr>'+columns.map(c=>'<th scope="col">'+c+'</th>').join('')+'</tr></thead><tbody>'+
+            records.map(rec=>'<tr>'+[rec.Type,rec.Name,rec.AliasTarget?'Alias → '+rec.AliasTarget.DNSName:
+              (rec.ResourceRecords||[]).map(rr=>rr.Value).join(', '),rec.TTL].map(val=>'<td>'+_detailFactValue(val)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'
+          : '<p class="rl-hint">No record sets loaded. Paste the output of <code>aws route53 list-resource-record-sets --hosted-zone-id '+esc(zid)+'</code> into Record Sets.</p>';
+        items.push(row(z.Name,[['ID',zid],['Visibility',priv==null?null:priv?'Private':'Public'],['Record sets loaded',records.length],['Record sets reported',z.ResourceRecordSetCount],
+          ['VPCs',vpcsStr]],{t:'vpc',id:fvid},recordsHtml));
       });break;
     }
     case 'WAF':{
-      const d=ctx.wafAcls||[];title='WAF WebACLs';sub=d.length+' total';
+      const d=records;title='WAF WebACLs';sub=d.length+' total';
       d.forEach(w=>{
-        const rc=(w.Rules||[]).length;const res=(w.ResourceArns||[]).length;
-        let det='Rules: '+rc+' | Resources: '+res;
-        if(w.Description)det+='<br>'+esc(w.Description);
-        if(rc)det+='<br>Rules: '+(w.Rules||[]).map(r=>r.Name).join(', ');
-        items.push(row(esc(w.Name),det,'#f59e0b'));
+        const rc=w.Rules?.length??'Unknown';const res=w.ResourceArns?.length??'Unknown';
+        items.push(row(w.Name,[['Rule count',rc],['Resources',res],['Description',w.Description],['Rule names',(w.Rules||[]).map(r=>r.Name).join(', ')]]));
       });break;
     }
     case 'CF':{
-      const d=ctx.cfDistributions||[];title='CloudFront Distributions';sub=d.length+' total';
+      const d=records;title='CloudFront Distributions';sub=d.length+' total';
       d.forEach(cf=>{
         const aliases=(cf.Aliases?.Items||[]).join(', ');
         const origins=(cf.Origins?.Items||[]).map(o=>o.DomainName).join(', ');
-        let det='ID: '+cf.Id+' | Status: '+(cf.Status||'?');
-        if(aliases)det+=' | Aliases: '+aliases;
-        det+='<br>Origins: '+origins;
-        items.push(row(esc(cf.DomainName||cf.Id),det,'#8b5cf6'));
+        items.push(row(cf.DomainName||cf.Id,[['ID',cf.Id],['Status',cf.Status],['Aliases',aliases],['Origins',origins]]));
       });break;
+    }
+    case 'Accounts':case 'Regions':{
+      const isAccount=type==='Accounts';
+      const ids=isAccount?ctx._accounts:ctx._regions;
+      title=type;sub=ids.size+' total';
+      for(const id of ids){
+        const vpcs=ctx.vpcs.filter(v=>(isAccount?v._accountId:v._region)===id);
+        const name=isAccount?(vpcs.find(v=>v._accountLabel)?._accountLabel||id):id;
+        items.push(row(name,[[isAccount?'Account ID':'Region',id],['VPCs on map',vpcs.length]]));
+      }
+      break;
+    }
+    case 'Design validation':{
+      const errors=_lastDesignValidation?.errors||[],warnings=_lastDesignValidation?.warnings||[];
+      title=type;sub=(errors.length+warnings.length)+' total';
+      for(const [level,messages] of [['Error',errors],['Warning',warnings]]){
+        for(const message of messages)items.push(row(message,[['Level',level]]));
+      }
+      if(!items.length)items.push('<p class="record-meta">No validation issues.</p>');
+      break;
     }
     case 'IAM':{
       const iamData=_iamData||(()=>{const r=safeParse(gv('in_iam'));if(r){_iamData=parseIAMData(r)}return _iamData})();
@@ -3415,31 +3533,26 @@ function openResourceList(type, pushNav){
         if(uAdmin)adminCount++;
         if(!(u.MFADevices||[]).length)noMfaCount++;
       });
-      const riskHtml='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;padding:8px 0;border-bottom:1px solid var(--border)">'
-        +'<div class="iam-risk-card critical"><span class="count">'+adminCount+'</span><span class="label">Admin</span></div>'
-        +'<div class="iam-risk-card warning"><span class="count">'+wildcardCount+'</span><span class="label">Wildcard</span></div>'
-        +'<div class="iam-risk-card warning"><span class="count">'+noMfaCount+'</span><span class="label">No MFA</span></div>'
-        +'<div class="iam-risk-card clean"><span class="count">'+boundaryCount+'</span><span class="label">Boundary</span></div>'
-        +'</div>';
-      items.push(riskHtml);
-      items.push('<div class="iam-dashboard-link" data-action="open-gov-dash">Open Full Governance Dashboard <span style="opacity:.6">\u2192</span></div>');
+      const summary=[['Admin',adminCount],['Wildcard',wildcardCount],['No MFA',noMfaCount],['Boundary',boundaryCount]];
+      items.push('<dl class="rl-facts rl-risk">'+summary.map(([label,count])=>'<div><dt>'+label+'</dt><dd>'+count+'</dd></div>').join('')+'</dl>');
+      items.push('<button type="button" class="iam-dashboard-link record-link" data-action="open-gov-dash">Open governance dashboard</button>');
       // Roles section
       if(roles.length){
-        items.push('<div style="font-weight:700;color:var(--accent-cyan);margin:8px 0 4px;font-size:calc(10px * var(--txt-scale,1) * var(--dp-txt-scale,1));text-transform:uppercase;letter-spacing:.5px">ROLES ('+roles.length+')</div>');
+        items.push('<h3 class="rl-group">Roles ('+roles.length+')</h3>');
         roles.forEach((r,ri)=>{
           const badges=[];
           if(r._isAdmin)badges.push('<span class="sev-badge sev-CRITICAL">ADMIN</span>');
           if(r._hasWildcard&&!r._isAdmin)badges.push('<span class="sev-badge sev-HIGH">WILDCARD</span>');
           if(r.PermissionsBoundary)badges.push('<span class="sev-badge sev-LOW" style="background:rgba(16,185,129,.15);color:#10b981;border-color:rgba(16,185,129,.3)">BOUNDARY</span>');
           const resCount=ctx.iamRoleResources?ctx.iamRoleResources[r.RoleName]:null;
-          const rcText=resCount?(' | '+(resCount.ec2?.length||0)+' EC2, '+(resCount.lambda?.length||0)+' Lambda, '+(resCount.ecs?.length||0)+' ECS'):'';
+          const rcText=resCount?(' · '+(resCount.ec2?.length||0)+' EC2, '+(resCount.lambda?.length||0)+' Lambda, '+(resCount.ecs?.length||0)+' ECS'):'';
           const trustSvc=r.AssumeRolePolicyDocument?(function(){try{const td=_safePolicyParse(r.AssumeRolePolicyDocument);return _stmtArr(td.Statement).map(s=>{const p=s.Principal||{};return p.Service||p.AWS||''}).flat().join(', ')}catch(e){return ''}})():'';
-          items.push('<div class="dp-row" data-iam-role="'+ri+'" style="border-left:3px solid #f59e0b;padding-left:8px;margin:3px 0;cursor:pointer">'+badges.join(' ')+' <span style="color:var(--accent-cyan);text-decoration:underline;text-decoration-style:dashed;text-underline-offset:3px;text-decoration-color:rgba(103,232,249,.3)">'+esc(r.RoleName)+'</span><br><span class="k">Trust: '+esc((trustSvc||'?').substring(0,60))+esc(rcText)+'</span></div>');
+          items.push('<button type="button" class="dp-row rl-principal" data-iam-role="'+ri+'">'+badges.join(' ')+' <span class="rl-principal-name">'+esc(r.RoleName)+'</span><br><span class="k">Trust: '+esc((trustSvc||'Not reported'))+esc(rcText)+'</span></button>');
         });
       }
       // Users section
       if(users.length){
-        items.push('<div style="font-weight:700;color:var(--accent-cyan);margin:12px 0 4px;font-size:calc(10px * var(--txt-scale,1) * var(--dp-txt-scale,1));text-transform:uppercase;letter-spacing:.5px">USERS ('+users.length+')</div>');
+        items.push('<h3 class="rl-group">Users ('+users.length+')</h3>');
         users.forEach((u,ui)=>{
           const badges=[];
           let uAdm=false;const ups2=[...(u.UserPolicyList||[]),...(u.AttachedManagedPolicies||[])];
@@ -3449,7 +3562,7 @@ function openResourceList(type, pushNav){
           if(!(u.MFADevices||[]).length)badges.push('<span class="sev-badge sev-HIGH">NO MFA</span>');
           else badges.push('<span class="sev-badge sev-LOW" style="background:rgba(16,185,129,.15);color:#10b981;border-color:rgba(16,185,129,.3)">MFA</span>');
           const polCount=(u.UserPolicyList||[]).length+(u.AttachedManagedPolicies||[]).length;
-          items.push('<div class="dp-row" data-iam-user="'+ui+'" style="border-left:3px solid #3b82f6;padding-left:8px;margin:3px 0;cursor:pointer">'+badges.join(' ')+' <span style="color:var(--accent-cyan);text-decoration:underline;text-decoration-style:dashed;text-underline-offset:3px;text-decoration-color:rgba(103,232,249,.3)">'+esc(u.UserName)+'</span><br><span class="k">'+polCount+' policies</span></div>');
+          items.push('<button type="button" class="dp-row rl-principal" data-iam-user="'+ui+'">'+badges.join(' ')+' <span class="rl-principal-name">'+esc(u.UserName)+'</span><br><span class="k">'+polCount+' policies</span></button>');
         });
       }
       // Delegated click handler for IAM role/user/dashboard links
@@ -3471,18 +3584,22 @@ function openResourceList(type, pushNav){
       })}
       break;
     }
-    default: return;
+    default:return;
+    }
   }
+  if(mixed){title='VPC Resources';sub=mixedCount+' total'}
+  if(request.vpcId)sub+=' | '+vpcName(request.vpcId);
 
-  const backHtml='<span id="dpBack" style="cursor:pointer;color:var(--accent-blue);font-size:calc(10px * var(--txt-scale) * var(--dp-txt-scale));font-family:Segoe UI,system-ui,sans-serif;margin-right:8px" title="Back">&lt; Back</span>';
-  dpTitle.innerHTML=backHtml+title;
+  const backHtml=detailBackButton();
+  dpTitle.innerHTML=backHtml+esc(title);
+  if(!mixed && mapCountCollection(type) && mapCollectionState(ctx,mapCountCollection(type),request.scope)!=='complete')sub=sub.replace(/^([0-9]+) total/, '$1 loaded | incomplete inventory');
   dpSub.textContent=sub;
-
-  // Build with search filter and expand/collapse toggle
-  let h='<div style="margin-bottom:8px;display:flex;gap:6px;align-items:center"><input type="text" id="rlFilter" placeholder="Filter..." style="flex:1;background:var(--bg-input);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);font-family:Segoe UI,system-ui,sans-serif;font-size:calc(10px * var(--txt-scale) * var(--dp-txt-scale));padding:5px 8px;box-sizing:border-box">';
-  h+='<span id="rlToggleAll" style="font-family:Segoe UI,system-ui,sans-serif;font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale));color:var(--accent-blue);cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid rgba(59,130,246,.3);border-radius:4px;background:rgba(59,130,246,.08)">Collapse All</span></div>';
-  h+='<div id="rlItems">'+items.join('')+'</div>';
-  dpBody.innerHTML=h;
+  dpBody.innerHTML='<section class="resource-list" aria-label="'+esc(title)+'"><div class="rl-tools">'+
+    '<input type="search" id="rlFilter" aria-label="Filter resources" placeholder="Filter resources">'+
+    '<button type="button" id="rlToggleAll" aria-controls="rlItems">Collapse all</button></div>'+
+    '<div id="rlItems">'+items.join('')+'</div><p class="rl-empty" hidden>No matching resources</p></section>';
+  window._dpTraceCtx=null;
+  for(const id of ['dpTraceFrom','dpExpandAll','dpCollapseAll'])document.getElementById(id).style.display='none';
   dp.classList.add('open');
   _updateBreadcrumbs(null); // resource list has no hierarchy breadcrumbs
   // Inject design toolbar for VPC resource list
@@ -3508,38 +3625,45 @@ function openResourceList(type, pushNav){
     });
   }
 
-  // filter logic
-  const filterEl=document.getElementById('rlFilter');
-  const itemsEl=document.getElementById('rlItems');
-  if(filterEl){
-    filterEl.focus();
-    filterEl.addEventListener('input',function(){
-      const q=this.value.toLowerCase();
-      const rows=itemsEl.querySelectorAll('.dp-row');
-      rows.forEach(r=>{r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'});
-    });
-  }
-  // expand/collapse all toggle
+  const filterEl=document.getElementById('rlFilter'),itemsEl=document.getElementById('rlItems');
   const toggleAllBtn=document.getElementById('rlToggleAll');
-  if(toggleAllBtn&&itemsEl){
-    let allCollapsed=false;
-    toggleAllBtn.addEventListener('click',function(){
-      allCollapsed=!allCollapsed;
-      itemsEl.querySelectorAll('.dp-row').forEach(r=>{
-        if(allCollapsed)r.classList.add('collapsed');
-        else r.classList.remove('collapsed');
-      });
-      this.textContent=allCollapsed?'Expand All':'Collapse All';
-    });
+  const rows=[...itemsEl.querySelectorAll('.dp-row')];
+  function setExpanded(button,expanded){
+    button.setAttribute('aria-expanded',String(expanded));
+    document.getElementById(button.getAttribute('aria-controls')).hidden=!expanded;
   }
-  // click-to-navigate
+  function visibleControls(){
+    return rows.filter(r=>!r.hidden).map(r=>r.querySelector('.rl-disclose')).filter(Boolean);
+  }
+  function syncToggleAll(){
+    const controls=visibleControls();
+    toggleAllBtn.hidden=!controls.length;
+    toggleAllBtn.textContent=controls.every(b=>b.getAttribute('aria-expanded')==='true')?'Collapse all':'Expand all';
+  }
+  filterEl.focus();
+  filterEl.addEventListener('input',()=>{
+    const query=filterEl.value.trim().toLowerCase();
+    rows.forEach(r=>{r.hidden=!r.textContent.toLowerCase().includes(query)});
+    itemsEl.querySelectorAll('.rl-group').forEach(heading=>{
+      let next=heading.nextElementSibling;
+      while(next&&!next.classList.contains('rl-group')&&(!next.classList.contains('dp-row')||next.hidden))next=next.nextElementSibling;
+      heading.hidden=!next||!next.classList.contains('dp-row');
+    });
+    dpBody.querySelector('.rl-empty').hidden=!query||rows.some(r=>!r.hidden);
+    syncToggleAll();
+  });
+  toggleAllBtn.addEventListener('click',()=>{
+    const controls=visibleControls(),expanded=controls.some(b=>b.getAttribute('aria-expanded')!=='true');
+    controls.forEach(b=>setExpanded(b,expanded));
+    syncToggleAll();
+  });
+  syncToggleAll();
   if(itemsEl){
     itemsEl.addEventListener('click',function(e){
-      // toggle detail expand/collapse
-      const tog=e.target.closest('.dp-tog');
-      if(tog){
-        e.stopPropagation();
-        tog.closest('.dp-row').classList.toggle('collapsed');
+      const disclosure=e.target.closest('.rl-disclose');
+      if(disclosure){
+        setExpanded(disclosure,disclosure.getAttribute('aria-expanded')!=='true');
+        syncToggleAll();
         return;
       }
       // "Go to" nav button - switch layout and zoom
@@ -3567,6 +3691,7 @@ function openResourceList(type, pushNav){
         return;
       }
       // regular row click
+      if(!e.target.closest('.rl-open'))return;
       const r=e.target.closest('.dp-row[data-act]');if(!r)return;
       const act=r.dataset.act,id=r.dataset.id;if(!act||!id)return;
       const sel=act==='vpc'?'[data-vpc-id="'+id+'"]':'[data-subnet-id="'+id+'"]';
@@ -3589,16 +3714,16 @@ let _lastRlType=null;
 let _navStack=[]; // navigation stack for detail panel back button
 
 // Breadcrumb builder for detail panel hierarchy navigation
-// crumbs: [{label,click?}] — last item is current (no click)
+// crumbs: [{label,click?}] / last item is current (no click)
 function _updateBreadcrumbs(crumbs){
   const el=document.getElementById('dpBreadcrumbs');
   if(!el)return;
   if(!crumbs||!crumbs.length){el.style.display='none';el.innerHTML='';return}
   let h='';
   crumbs.forEach((c,i)=>{
-    if(i>0) h+='<span class="dp-crumb-sep">&#x25B8;</span>';
+    if(i>0) h+='<span class="dp-crumb-sep" aria-hidden="true">&#x25B8;</span>';
     if(i<crumbs.length-1&&c.click){
-      h+='<span class="dp-crumb" data-bc-idx="'+i+'">'+esc(c.label)+'</span>';
+      h+='<button type="button" class="dp-crumb record-link" data-bc-idx="'+i+'">'+esc(c.label)+'</button>';
     } else {
       h+='<span class="dp-crumb-current">'+esc(c.label)+'</span>';
     }
@@ -3614,66 +3739,55 @@ function _updateBreadcrumbs(crumbs){
 // Shared detail panel builder for both layouts
 function routeTgtHtml(tgtId){
   if(!tgtId||tgtId==='local')return '<span class="p">local</span>';
-  const nm=gwNames[tgtId];
-  const label=nm?(nm+' ('+tgtId+')'):(tgtId);
-  const gwType=clsGw(tgtId);
-  const safeId=esc(tgtId);
-  const safeLabel=esc(label);
-  if(tgtId.startsWith('nat-'))return '<span class="p dp-link" data-gwid="'+safeId+'" data-gwtype="NAT" style="cursor:pointer;color:var(--nat-color)">'+safeLabel+'</span>';
-  if(tgtId.startsWith('tgw-'))return '<span class="p dp-link" data-gwid="'+safeId+'" data-gwtype="TGW" style="cursor:pointer;color:var(--tgw-color)">'+safeLabel+'</span>';
-  if(tgtId.startsWith('igw-'))return '<span class="p dp-link" data-gwid="'+safeId+'" data-gwtype="IGW" style="cursor:pointer;color:var(--igw-color)">'+safeLabel+'</span>';
-  if(tgtId.startsWith('vgw-'))return '<span class="p dp-link" data-gwid="'+safeId+'" data-gwtype="VGW" style="cursor:pointer;color:var(--vgw-color)">'+safeLabel+'</span>';
-  if(tgtId.startsWith('vpce-'))return '<span class="p dp-link" data-gwid="'+safeId+'" data-gwtype="VPCE" style="cursor:pointer;color:var(--vpce-color)">'+safeLabel+'</span>';
-  if(tgtId.startsWith('pcx-'))return '<span class="p dp-link" data-gwid="'+safeId+'" data-gwtype="PCX" style="cursor:pointer;color:var(--pcx-color)">'+safeLabel+'</span>';
-  return '<span class="p">'+safeId+'</span>';
+  const match=/^(nat|tgw|igw|vgw|vpce|pcx)-/.exec(tgtId);
+  if(!match)return '<span class="p">'+esc(tgtId)+'</span>';
+  const prefix=match[1], name=gwNames[tgtId];
+  const label = name && name !== tgtId ? name + ' (' + tgtId + ')' : tgtId;
+  return '<button type="button" class="p dp-link record-link" data-gwid="'+esc(tgtId)+'" data-gwtype="'+prefix.toUpperCase()+'" style="color:var(--'+prefix+'-color)">'+esc(label)+'</button>';
 }
+let _detailSectionSerial=0;
+function _detailSectionStart(title,count,expanded){
+  const id='dp-content-'+(++_detailSectionSerial);
+  const amount=count==null||count===''?'':'<span class="dp-sec-count">'+esc(String(count))+'</span>';
+  return '<div class="dp-section"><h3 class="dp-section-heading"><button type="button" class="dp-sec-hdr'+(expanded?'':' collapsed')+'" aria-expanded="'+expanded+'" aria-controls="'+id+'">'+
+    '<span class="dp-sec-arr" aria-hidden="true"></span><span class="dp-sec-title">'+esc(title)+'</span>'+amount+
+    '</button></h3><div id="'+id+'" class="dp-sec-body'+(expanded?'':' hidden')+'">';
+}
+function _detailSection(title,count,content,expanded){
+  return _detailSectionStart(title,count,expanded)+content+'</div></div>';
+}
+
 function openSubnetPanel(sub,vpcId,lk){
   const dp=document.getElementById('detailPanel');
   const dpTitle=document.getElementById('dpTitle');
   const dpSub=document.getElementById('dpSub');
   const dpBody=document.getElementById('dpBody');
-  const isPub=lk.pubSubs.has(sub.SubnetId);
+  const visibility=getSubnetVisibility(_rlCtx||lk,sub,lk.subRT?.[sub.SubnetId]);
   // push current resource list state if coming from one
   if(_lastRlType){
     const savedType=_lastRlType;
     _navStack.push({fn:()=>openResourceList(savedType,false)});
   }
-  const backBtn=_navStack.length>0?'<span id="dpBack" style="cursor:pointer;color:var(--accent-blue);font-size:calc(10px * var(--txt-scale) * var(--dp-txt-scale));font-family:Segoe UI,system-ui,sans-serif;margin-right:8px" title="Back">&lt; Back</span>':'';
-  dpTitle.innerHTML=backBtn+esc(gn(sub,sub.SubnetId))+' <span class="dp-badge '+(isPub?'pub':'prv')+'">'+(isPub?'PUBLIC':'PRIVATE')+'</span>';
-  // IP capacity calculation
-  const subPrefix=parseInt((sub.CidrBlock||'').split('/')[1],10);
-  const totalIps=isNaN(subPrefix)?0:Math.pow(2,32-subPrefix);
-  const usableIps=Math.max(0,totalIps-5);
-  const eniCount=(lk.eniBySub[sub.SubnetId]||[]).length;
-  const usedIps=eniCount;
-  const ipCapHtml=usableIps>0?(' | <span style="color:'+(usedIps>=usableIps?'#dc2626':usedIps>usableIps*0.8?'var(--accent-orange)':'var(--accent-green)')+'">'+usedIps+'/'+usableIps+' IPs used</span>'):'';
-  dpSub.innerHTML='<span class="copyable" data-copy="'+esc(sub.SubnetId)+'">'+esc(sub.SubnetId)+'</span> | '+esc(sub.CidrBlock)+' | '+esc(sub.AvailabilityZone||'N/A')+ipCapHtml;
-  let h='';
-  function sec(title,count,bodyHtml,startOpen){
-    return '<div class="dp-section"><div class="dp-sec-hdr'+(startOpen?'':' collapsed')+'" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">'+title+'</span><span><span class="dp-sec-count">'+count+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body'+(startOpen?'':' hidden')+'">'+bodyHtml+'</div></div>';
-  }
-  // IP capacity visual bar
-  if(usableIps>0){
-    const pct=Math.min(100,Math.round(usedIps/usableIps*100));
-    const barCol=pct>=90?'#dc2626':pct>=70?'var(--accent-orange)':'var(--accent-green)';
-    h+='<div style="margin-bottom:8px;padding:6px;background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:4px;column-span:all">';
-    h+='<div style="display:flex;justify-content:space-between;font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale));margin-bottom:3px"><span style="color:var(--text-muted)">IP Capacity</span><span style="color:'+barCol+'">'+pct+'% ('+usedIps+' of '+usableIps+' usable)</span></div>';
-    h+='<div style="height:4px;background:var(--bg-tertiary);border-radius:2px;overflow:hidden"><div style="height:100%;width:'+pct+'%;background:'+barCol+';border-radius:2px;transition:width .3s"></div></div>';
-    h+='<div style="font-size:calc(7px * var(--txt-scale) * var(--dp-txt-scale));color:var(--text-muted);margin-top:2px">'+totalIps+' total - 5 AWS reserved = '+usableIps+' usable</div>';
-    h+='</div>';
-  }
+  const backBtn=_navStack.length?detailBackButton():'';
+  dpTitle.innerHTML=backBtn+gn(sub,sub.SubnetId)+' <span class="dp-badge '+(visibility==='Public'?'pub':visibility==='Private'?'prv':'')+'">'+visibility.toUpperCase()+'</span>';
+  const capacity=subnetCapacityView(sub);
+  const ipCapHtml='<span class="dp-subnet-usage" style="color:'+capacity.color+'">'+capacity.summary+'</span>';
+  dpSub.innerHTML='<div class="dp-subnet-meta"><button type="button" class="record-link copyable" data-copy="'+esc(sub.SubnetId)+'" title="Copy subnet ID">'+esc(sub.SubnetId)+'</button>'+
+    '<span>'+esc(sub.CidrBlock)+'</span><span>'+esc(sub.AvailabilityZone||'N/A')+'</span>'+ipCapHtml+'</div>';
+  let h=capacity.html;
   const si=lk.instBySub[sub.SubnetId]||[];
   const se=lk.eniBySub[sub.SubnetId]||[];
   const sa=lk.albBySub[sub.SubnetId]||[];
   // Route Table (interactive)
   const rt=lk.subRT[sub.SubnetId];
   if(rt){
-    h+=sec('Route Table',(rt.Routes||[]).length+' routes',_fwRenderRtInline(rt, vpcId, lk),true);
+    const routeCount=(rt.Routes||[]).length;
+    h+=_detailSection('Route Table',routeCount+(routeCount===1?' route':' routes'),_fwRenderRtInline(rt, vpcId, lk),true);
   }
   // NACLs (interactive)
   const nc=lk.subNacl[sub.SubnetId];
   if(nc){
-    h+=sec('NACLs',(nc.Entries||[]).filter(e=>!e.Egress).length+' in / '+(nc.Entries||[]).filter(e=>e.Egress).length+' out',_fwRenderNaclInline(nc, sub),false);
+    h+=_detailSection('NACLs',(nc.Entries||[]).filter(e=>!e.Egress).length+' in / '+(nc.Entries||[]).filter(e=>e.Egress).length+' out',_fwRenderNaclInline(nc, sub),false);
   }
   // EC2 Instances
   if(si.length){
@@ -3716,7 +3830,7 @@ function openSubnetPanel(sub,vpcId,lk){
       }
       eb+='</div>';
     });
-    h+=sec('EC2 Instances',si.length,eb,true);
+    h+=_detailSection('EC2 Instances',si.length,eb,true);
   }
   // ENIs
   if(se.length){
@@ -3735,7 +3849,7 @@ function openSubnetPanel(sub,vpcId,lk){
       enb+='</div>';
       enb+='</div>';
     });
-    h+=sec('ENIs',se.length,enb,false);
+    h+=_detailSection('ENIs',se.length,enb,false);
   }
   // Load Balancers
   if(sa.length){
@@ -3747,7 +3861,7 @@ function openSubnetPanel(sub,vpcId,lk){
       lb+='<span class="k">Type</span><span class="v">'+esc(a.Type)+'</span>';
       lb+='<span class="k">Scheme</span><span class="v">'+esc(a.Scheme)+'</span>';
       if(a.DNSName)lb+='<span class="k">DNS</span><span class="v">'+esc(a.DNSName)+'</span>';
-      if(a.LoadBalancerArn)lb+='<span class="k">ARN</span><span class="v" style="font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale))">'+esc(a.LoadBalancerArn)+'</span>';
+      if(a.LoadBalancerArn)lb+='<span class="k">ARN</span><span class="v" style="font-size:var(--dp-reading-body,calc(8px * var(--txt-scale) * var(--dp-txt-scale)))">'+esc(a.LoadBalancerArn)+'</span>';
       lb+='</div>';
       if(a.LoadBalancerArn){
         const albTgs=(lk.tgByAlb||{})[a.LoadBalancerArn]||[];
@@ -3792,7 +3906,7 @@ function openSubnetPanel(sub,vpcId,lk){
       }
       lb+='</div>';
     });
-    h+=sec('Load Balancers',sa.length,lb,false);
+    h+=_detailSection('Load Balancers',sa.length,lb,false);
   }
   // RDS Instances
   const sr=(lk.rdsBySub||{})[sub.SubnetId]||[];
@@ -3811,7 +3925,7 @@ function openSubnetPanel(sub,vpcId,lk){
       rb+='</div>';
       rb+='</div>';
     });
-    h+=sec('RDS Instances',sr.length,rb,false);
+    h+=_detailSection('RDS Instances',sr.length,rb,false);
   }
   // ECS Services
   const secs=(lk.ecsBySub||{})[sub.SubnetId]||[];
@@ -3830,7 +3944,7 @@ function openSubnetPanel(sub,vpcId,lk){
       eb+='</div>';
       eb+='</div>';
     });
-    h+=sec('ECS Services',secs.length,eb,false);
+    h+=_detailSection('ECS Services',secs.length,eb,false);
   }
   // Lambda Functions
   const slm=(lk.lambdaBySub||{})[sub.SubnetId]||[];
@@ -3846,7 +3960,7 @@ function openSubnetPanel(sub,vpcId,lk){
       lmb+='</div>';
       lmb+='</div>';
     });
-    h+=sec('Lambda (VPC)',slm.length,lmb,false);
+    h+=_detailSection('Lambda (VPC)',slm.length,lmb,false);
   }
   // Security Groups (interactive)
   const vSgs=lk.sgByVpc[vpcId]||[];
@@ -3860,10 +3974,8 @@ function openSubnetPanel(sub,vpcId,lk){
     if(subSgs.length&&vSgs.length>subSgs.length){
       sgb+='<div class="dp-row"><span class="k">+ '+(vSgs.length-subSgs.length)+' more SGs in VPC (not attached to this subnet)</span></div>';
     }
-    h+=sec('Security Groups',displaySgs.length,sgb,false);
+    h+=_detailSection('Security Groups',displaySgs.length,sgb,false);
   }
-  // --- Split point: everything above goes to left column, compliance goes to right ---
-  var hLeft=h; h='';
   // Compliance Findings for this subnet and its resources
   if(_complianceFindings&&_complianceFindings.length){
     const subResIds=new Set([sub.SubnetId,vpcId]);
@@ -3878,122 +3990,29 @@ function openSubnetPanel(sub,vpcId,lk){
       let cfb='';
       subFindings.sort((a,b)=>(_SEV_ORDER[a.severity]||9)-(_SEV_ORDER[b.severity]||9));
       subFindings.forEach(f=>{
-        cfb+='<div class="dp-row" style="border-left:3px solid '+(f.severity==='CRITICAL'?'#ef4444':f.severity==='HIGH'?'#f97316':f.severity==='MEDIUM'?'#eab308':'#3b82f6')+';padding-left:8px">';
-        cfb+='<span class="sev-badge sev-'+esc(f.severity)+'" style="font-size:8px;padding:1px 4px">'+esc(f.severity)+'</span> ';
-        cfb+='<span style="color:var(--accent-cyan);font-size:10px">'+esc(f.control)+(f.ckv?' <span style="opacity:.5">('+esc(f.ckv)+')</span>':'')+'</span> ';
-        cfb+='<span style="color:var(--text-muted);font-size:9px">['+esc(f.framework)+']</span><br>';
-        cfb+='<span style="color:var(--text-secondary);font-size:10px">'+esc(f.message)+'</span><br>';
-        cfb+='<span style="color:var(--text-muted);font-size:9px;font-style:italic">'+esc(f.remediation)+'</span>';
+        const severityColor=f.severity==='CRITICAL'?'var(--accent-red)':f.severity==='HIGH'?'var(--accent-orange)':f.severity==='MEDIUM'?'#eab308':'var(--accent-blue)';
+        cfb+='<div class="dp-row dp-finding" style="--finding-color:'+severityColor+'"><div class="dp-finding-meta">';
+        cfb+='<span class="sev-badge sev-'+esc(f.severity)+'">'+esc(f.severity)+'</span>';
+        cfb+='<strong>'+esc(f.control)+'</strong>'+(f.ckv?'<span>('+esc(f.ckv)+')</span>':'')+'<span>['+esc(f.framework)+']</span></div>';
+        cfb+='<p class="dp-finding-message">'+esc(f.message)+'</p><p class="dp-finding-remediation">'+esc(f.remediation)+'</p>';
         cfb+='</div>';
       });
-      h+=sec('Compliance Findings',subFindings.length,cfb,subFindings.some(f=>f.severity==='CRITICAL'||f.severity==='HIGH'));
+      h+=_detailSection('Compliance Findings',subFindings.length,cfb,subFindings.some(f=>f.severity==='CRITICAL'||f.severity==='HIGH'));
     }
   }
-  var hRight=h; h='';
   // === Related Resources section ===
   if(_rlCtx){
-    let relBody='';
-    // --- Network Flow Paths ---
-    const naclIn=nc?(nc.Entries||[]).filter(e=>!e.Egress).length:0;
-    const naclOut=nc?(nc.Entries||[]).filter(e=>e.Egress).length:0;
-    const sgCount=displaySgs?displaySgs.length:0;
-    const sgInRules=displaySgs?displaySgs.reduce((a,sg)=>a+(sg.IpPermissions||[]).length,0):0;
-    const sgOutRules=displaySgs?displaySgs.reduce((a,sg)=>a+(sg.IpPermissionsEgress||[]).length,0):0;
-    const rdsCount=(lk.rdsBySub[sub.SubnetId]||[]).length;
-    const ecsCount=(lk.ecsBySub[sub.SubnetId]||[]).length;
-    const lamCount=(lk.lambdaBySub[sub.SubnetId]||[]).length;
-    let resParts=[];
-    if(si.length) resParts.push(si.length+' EC2');
-    if(rdsCount) resParts.push(rdsCount+' RDS');
-    if(ecsCount) resParts.push(ecsCount+' ECS');
-    if(lamCount) resParts.push(lamCount+' Lambda');
-    if(sa.length) resParts.push(sa.length+' ALB');
-    const resLabel=resParts.length?resParts.join(' &middot; '):'no resources';
-
-    // Build ingress flow per gateway source
-    const gwTargets=[];
-    if(rt){
-      (rt.Routes||[]).forEach(r=>{
-        const gw=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId||r.VpcEndpointId||'';
-        if(gw&&gw!=='local'){
-          const type=gw.startsWith('igw-')?'IGW':gw.startsWith('nat-')?'NAT':gw.startsWith('tgw-')?'TGW':gw.startsWith('pcx-')?'Peering':gw.startsWith('vpce-')?'VPCE':gw.startsWith('vgw-')?'VGW':'GW';
-          if(!gwTargets.some(g=>g.id===gw)) gwTargets.push({id:gw,type:type,dest:r.DestinationCidrBlock||'',name:gn({Tags:((_rlCtx.igws||[]).concat(_rlCtx.nats||[]).find(x=>(x.InternetGatewayId||x.NatGatewayId||x.TransitGatewayId||'')===gw)||{}).Tags},gw)});
-        }
-      });
-    }
-
-    // Source labels and role descriptions for gateway types
-    const gwSource=(g)=>g.type==='IGW'?'Internet':g.type==='NAT'?'Internet (outbound)':g.type==='TGW'?'Other VPCs / On-prem':g.type==='Peering'?'Peered VPC':g.type==='VGW'?'On-premises (VPN)':g.type==='VPCE'?'AWS Service':'External';
-    const gwRole=(t)=>t==='IGW'?'Edge gateway':t==='NAT'?'Network translation':t==='TGW'?'Transit hub':t==='Peering'?'Cross-VPC link':t==='VGW'?'VPN tunnel':t==='VPCE'?'Private link':'Gateway';
-    // Build hop pill with role descriptor
-    function _hop(n,lbl,det,role,attrs){
-      return '<span class="dp-flow-hop"'+(attrs||'')+'><span class="dp-flow-hopnum">'+n+'</span><div class="dp-flow-hopbody"><span class="dp-flow-hoplbl">'+lbl+'</span><span class="dp-flow-hopdet">'+det+'</span><span class="dp-flow-hoprole">'+role+'</span></div></span>';
-    }
-    // Compute NACL allow/deny breakdown
-    const naclAllowIn=nc?(nc.Entries||[]).filter(e=>!e.Egress&&e.RuleAction==='allow').length:0;
-    const naclDenyIn=naclIn-naclAllowIn;
-    const naclAllowOut=nc?(nc.Entries||[]).filter(e=>e.Egress&&e.RuleAction==='allow').length:0;
-    const naclDenyOut=naclOut-naclAllowOut;
-    // Compute common open ports from SG inbound rules
-    const openPorts=new Set();
-    if(displaySgs) displaySgs.forEach(sg=>(sg.IpPermissions||[]).forEach(p=>{
-      if(p.FromPort===p.ToPort&&p.FromPort>0) openPorts.add(p.FromPort);
-      else if(p.FromPort===-1) openPorts.add('all');
-    }));
-    const portStr=openPorts.size?[...openPorts].slice(0,5).join(', '):'none';
-    const rtRouteCount=rt?(rt.Routes||[]).length:0;
-
-    relBody+='<div class="dp-flow-paths">';
-    relBody+='<div class="dp-flow-label">INGRESS</div>';
-    if(gwTargets.length){
-      gwTargets.forEach((g,gi)=>{
-        relBody+='<div class="dp-flow-row">';
-        relBody+=_hop(1,gwSource(g),esc(g.dest),'Traffic origin');
-        relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-        relBody+='<span class="dp-flow-hop" data-rel-gw="'+esc(g.id)+'" data-rel-gwtype="'+esc(g.type)+'" style="border-color:'+gcv(g.type)+'"><span class="dp-flow-hopnum">2</span><div class="dp-flow-hopbody"><span class="dp-flow-hoplbl">'+g.type+'</span><span class="dp-flow-hopdet">'+esc(g.name)+'</span><span class="dp-flow-hoprole">'+gwRole(g.type)+'</span></div></span>';
-        relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-        relBody+=_hop(3,'Route Table',(rt?gn(rt,rt.RouteTableId):'none')+' &middot; '+rtRouteCount+' routes','Path selection','data-rel-scroll="Route Table"');
-        relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-        relBody+=_hop(4,'NACL',naclAllowIn+' allow &middot; '+naclDenyIn+' deny','Stateless filter','data-rel-scroll="NACLs"');
-        relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-        relBody+=_hop(5,'SGs',sgCount+' groups &middot; ports: '+portStr,'Stateful filter','data-rel-scroll="Security Groups"');
-        relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-        relBody+=_hop(6,'Resources',resLabel,'Destination','data-rel-scroll="EC2 Instances"');
-        relBody+='</div>';
-      });
-    } else {
-      relBody+='<div class="dp-flow-row">';
-      relBody+=_hop(1,'VPC Local',esc(sub.CidrBlock||''),'Traffic origin');
-      relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-      relBody+=_hop(2,'Route Table',(rt?gn(rt,rt.RouteTableId):'none')+' &middot; '+rtRouteCount+' routes','Path selection','data-rel-scroll="Route Table"');
-      relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-      relBody+=_hop(3,'NACL',naclAllowIn+' allow &middot; '+naclDenyIn+' deny','Stateless filter','data-rel-scroll="NACLs"');
-      relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-      relBody+=_hop(4,'SGs',sgCount+' groups &middot; ports: '+portStr,'Stateful filter','data-rel-scroll="Security Groups"');
-      relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-      relBody+=_hop(5,'Resources',resLabel,'Destination','data-rel-scroll="EC2 Instances"');
-      relBody+='</div>';
-    }
-
-    // Egress flow
-    relBody+='<div class="dp-flow-label" style="margin-top:8px">EGRESS</div>';
-    relBody+='<div class="dp-flow-row">';
-    relBody+=_hop(1,'Resources',resLabel,'Traffic origin','data-rel-scroll="EC2 Instances"');
-    relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-    relBody+=_hop(2,'SGs',sgOutRules+' outbound rules','Stateful filter','data-rel-scroll="Security Groups"');
-    relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-    relBody+=_hop(3,'NACL',naclAllowOut+' allow &middot; '+naclDenyOut+' deny','Stateless filter','data-rel-scroll="NACLs"');
-    relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-    relBody+=_hop(4,'Route Table',(rt?gn(rt,rt.RouteTableId):'none')+' &middot; '+rtRouteCount+' routes','Path selection','data-rel-scroll="Route Table"');
-    relBody+='<span class="dp-dep-arrow">&#10132;</span>';
-    if(gwTargets.length){
-      const gwLabels=gwTargets.map(g=>g.type).filter((v,i,a)=>a.indexOf(v)===i).join(' / ');
-      relBody+=_hop(5,gwLabels,gwTargets.map(g=>esc(g.dest)).join(', '),'Egress target');
-    } else {
-      relBody+=_hop(5,'VPC Local','local routing only','Egress target');
-    }
-    relBody+='</div>';
-    relBody+='</div>';
+    const linkedGroups=new Set(subSgIds);
+    for(const i of si)for(const g of i.SecurityGroups||[])linkedGroups.add(g.GroupId);
+    for(const db of sr)for(const g of db.VpcSecurityGroups||[])linkedGroups.add(g.VpcSecurityGroupId);
+    for(const lb of sa)for(const id of lb.SecurityGroups||[])linkedGroups.add(id);
+    for(const fn of slm)for(const id of fn.VpcConfig?.SecurityGroupIds||[])linkedGroups.add(id);
+    for(const svc of secs)for(const id of svc.networkConfiguration?.awsvpcConfiguration?.securityGroups||[])linkedGroups.add(id);
+    const resources=[[si,'EC2','EC2 Instances'],[sr,'RDS','RDS Instances'],[secs,'ECS','ECS Services'],
+      [slm,'Lambda','Lambda (VPC)'],[sa,'load balancer','Load Balancers']].filter(([rows])=>rows.length)
+      .map(([rows,label,section])=>({label:rows.length+' '+(label==='load balancer'&&rows.length>1?'load balancers':label),section}));
+    const paths=renderSubnetPaths(_rlCtx,sub,rt,nc,vSgs.filter(g=>linkedGroups.has(g.GroupId)),resources);
+    let relBody=paths;
 
     // --- VPC Sibling Subnets ---
     const allSubs=(_rlCtx.subnets||[]).filter(s=>s.VpcId===vpcId&&s.SubnetId!==sub.SubnetId);
@@ -4004,18 +4023,18 @@ function openSubnetPanel(sub,vpcId,lk){
       relBody+='<div class="dp-related-group"><div class="dp-related-title">VPC Subnets ('+allSubs.length+')</div>';
       Object.keys(byAz).sort().forEach(az=>{
         byAz[az].forEach(s=>{
-          const sIsPub=lk.pubSubs&&lk.pubSubs.has(s.SubnetId);
+          const siblingVisibility=getSubnetVisibility(_rlCtx,s);
           const sInst=(lk.instBySub[s.SubnetId]||[]).length;
           const sEni=(lk.eniBySub[s.SubnetId]||[]).length;
           const sAlb=(lk.albBySub[s.SubnetId]||[]).length;
-          const resCnt=sInst+sEni+sAlb;
-          relBody+='<div class="dp-related-item" data-rel-sub="'+esc(s.SubnetId)+'">';
+          const resCnt=sInst+sEni+sAlb+(lk.rdsBySub[s.SubnetId]||[]).length+(lk.ecsBySub[s.SubnetId]||[]).length+(lk.lambdaBySub[s.SubnetId]||[]).length;
+          relBody+='<button type="button" class="dp-related-item" data-rel-sub="'+esc(s.SubnetId)+'">';
           relBody+='<span class="rel-name">'+gn(s,s.SubnetId)+'</span>';
           relBody+='<span class="rel-cidr">'+esc(s.CidrBlock||'')+'</span>';
-          relBody+='<span class="rel-badge '+(sIsPub?'pub':'prv')+'">'+(sIsPub?'PUB':'PRV')+'</span>';
-          if(resCnt) relBody+='<span class="rel-count">'+resCnt+' res</span>';
+          relBody+='<span class="rel-badge '+(siblingVisibility==='Public'?'pub':'prv')+'">'+siblingVisibility+'</span>';
+          if(resCnt) relBody+='<span class="rel-count">'+resCnt+' listed</span>';
           relBody+='<span class="rel-az">'+esc(az)+'</span>';
-          relBody+='</div>';
+          relBody+='</button>';
         });
       });
       relBody+='</div>';
@@ -4094,33 +4113,32 @@ function openSubnetPanel(sub,vpcId,lk){
     if(crossLinks.length){
       relBody+='<div class="dp-related-group"><div class="dp-related-title">Cross-Subnet Links ('+crossLinks.length+')</div>';
       crossLinks.forEach(cl=>{
-        relBody+='<div class="dp-related-item'+(cl.subId?' data-rel-sub="'+esc(cl.subId)+'"':'')+'">';
+        relBody+=cl.subId?'<button type="button" class="dp-related-item" data-rel-sub="'+esc(cl.subId)+'">':'<div class="dp-related-item">';
         relBody+='<span style="color:var(--text-muted);min-width:16px;text-align:center">'+cl.icon+'</span>';
         relBody+='<span class="rel-name" style="color:'+(cl.type==='sg'?'var(--accent-orange)':cl.type.startsWith('alb')?'var(--accent-cyan)':'var(--accent-purple)')+'">'+esc(cl.label)+'</span>';
-        relBody+='<span style="color:var(--text-muted);font-size:calc(9px * var(--txt-scale) * var(--dp-txt-scale))">'+esc(cl.detail)+'</span>';
-        relBody+='</div>';
+        relBody+='<span class="rel-description">'+esc(cl.detail)+'</span>';
+        relBody+=cl.subId?'</button>':'</div>';
       });
       relBody+='</div>';
     }
 
     const totalRelated=allSubs.length+crossLinks.length;
-    if(totalRelated) h+=sec('Related Resources',totalRelated,relBody,false);
+    if(totalRelated || paths) h+=_detailSection('Related Resources',totalRelated || '',relBody,false);
   }
 
-  // Wrap sections in grid container (2-col grid in fullscreen)
-  var hFull=h;
-  h='<div class="dp-grid"><div class="dp-col-left">'+hLeft+'</div><div class="dp-col-right">'+hRight+'</div><div class="dp-col-full">'+hFull+'</div></div>';
-  document.getElementById('dpExpandAll').style.display='';
-  document.getElementById('dpCollapseAll').style.display='';
+  h='<div class="dp-grid resource-detail-sections">'+h+'</div>';
   document.getElementById('dpTraceFrom').style.display='';
   dpBody.innerHTML=h;
+  const hasDisclosures=Boolean(dpBody.querySelector('.dp-sec-hdr'));
+  document.getElementById('dpExpandAll').style.display=hasDisclosures?'':'none';
+  document.getElementById('dpCollapseAll').style.display=hasDisclosures?'':'none';
   dp.classList.add('open');
   // Breadcrumbs: VPC > Subnet
   const _bcVpc=(lk.vpcs||[]).find(v=>v.VpcId===vpcId);
-  const _bcVpcLabel=_bcVpc?gn(_bcVpc,vpcId):vpcId;
+  const _bcVpcLabel=_bcVpc?.Tags?.find(t=>t.Key==='Name')?.Value || vpcId;
   _updateBreadcrumbs([
     {label:_bcVpcLabel,click:()=>{const sel='[data-vpc-id="'+vpcId+'"]';zoomToNode(sel)}},
-    {label:gn(sub,sub.SubnetId)}
+    {label:sub.Tags?.find(t=>t.Key==='Name')?.Value || sub.SubnetId}
   ]);
   if(window._fwDpBodyHandler) dpBody.removeEventListener('click', window._fwDpBodyHandler);
   window._fwDpBodyHandler = function(ev){ _fwHandleAction(ev, sub, vpcId, lk); };
@@ -4128,8 +4146,8 @@ function openSubnetPanel(sub,vpcId,lk){
   injectDesignToolbar(dpBody,{type:'subnet',data:sub});
   applyDpScale();
   window._dpTraceCtx={type:'subnet',id:sub.SubnetId};
-  // Delegated click handler for detail panel navigation links
-  dpBody.addEventListener('click',function(e){
+  // Bind to this record so replacing the body also removes its navigation handler.
+  dpBody.querySelector('.resource-detail-sections').addEventListener('click',function(e){
     var link=e.target.closest('.dp-link,[data-rel-sub],[data-rel-gw],[data-rel-scroll]');
     if(!link)return;
     e.stopPropagation();
@@ -4177,195 +4195,27 @@ function openGatewayPanel(gwId,gwType,lk){
   const dpTitle=document.getElementById('dpTitle');
   const dpSub=document.getElementById('dpSub');
   const dpBody=document.getElementById('dpBody');
-  const nm=esc(lk.gwNames[gwId]||gwId);
-  const col=gcv(gwType);
-  function sec(title,count,bodyHtml,startOpen){
-    return '<div class="dp-section"><div class="dp-sec-hdr'+(startOpen?'':' collapsed')+'" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">'+title+'</span><span><span class="dp-sec-count">'+count+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body'+(startOpen?'':' hidden')+'">'+bodyHtml+'</div></div>';
-  }
-  dpTitle.innerHTML='<span id="dpBack" style="cursor:pointer;color:var(--accent-blue);font-size:calc(10px * var(--txt-scale) * var(--dp-txt-scale));font-family:Segoe UI,system-ui,sans-serif;margin-right:8px" title="Back">&lt; Back</span><span style="color:'+col+'">'+gwType+'</span>: '+esc(nm);
-  dpSub.innerHTML='<span class="copyable" data-copy="'+esc(gwId)+'">'+esc(gwId)+'</span>';
-  let h='';
-
-  // General info
-  let gi='<div class="dp-kv"><span class="k">Type</span><span class="v">'+esc(gwType)+'</span></div>';
-  gi+='<div class="dp-kv"><span class="k">ID</span><span class="v">'+esc(gwId)+'</span></div>';
-  if(nm&&nm!==gwId) gi+='<div class="dp-kv"><span class="k">Name</span><span class="v">'+esc(nm)+'</span></div>';
-
-  // Type-specific info
-  if(gwType==='IGW'){
-    const igw=(lk.igws||[]).find(g=>g.InternetGatewayId===gwId);
-    if(igw){
-      const att=igw.Attachments||[];
-      att.forEach(a=>{
-        const vn=lk.vpcs?lk.vpcs.find(v=>v.VpcId===a.VpcId):null;
-        gi+='<div class="dp-kv"><span class="k">VPC</span><span class="v">'+(vn?gn(vn,a.VpcId):a.VpcId)+'</span></div>';
-        gi+='<div class="dp-kv"><span class="k">State</span><span class="v"><span class="dp-badge pub">'+(a.State||'attached')+'</span></span></div>';
-      });
-      // Tags
-      const tags=(igw.Tags||[]).filter(t=>t.Key!=='Name');
-      if(tags.length){
-        gi+='<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:6px">';
-        tags.forEach(t=>{gi+='<div class="dp-kv"><span class="k">'+esc(t.Key)+'</span><span class="v">'+esc(t.Value)+'</span></div>'});
-        gi+='</div>';
-      }
-    }
-  } else if(gwType==='NAT'){
-    const nat=(lk.nats||[]).find(n=>n.NatGatewayId===gwId);
-    if(nat){
-      gi+='<div class="dp-kv"><span class="k">State</span><span class="v"><span class="dp-badge '+(nat.State==='available'?'pub':'prv')+'">'+(nat.State||'N/A')+'</span></span></div>';
-      if(nat.SubnetId) gi+='<div class="dp-kv"><span class="k">Subnet</span><span class="v">'+nat.SubnetId+'</span></div>';
-      if(nat.VpcId){
-        const vn=lk.vpcs?lk.vpcs.find(v=>v.VpcId===nat.VpcId):null;
-        gi+='<div class="dp-kv"><span class="k">VPC</span><span class="v">'+(vn?gn(vn,nat.VpcId):nat.VpcId)+'</span></div>';
-      }
-      if(nat.ConnectivityType) gi+='<div class="dp-kv"><span class="k">Connectivity</span><span class="v">'+nat.ConnectivityType+'</span></div>';
-      const eips=(nat.NatGatewayAddresses||[]);
-      eips.forEach((a,i)=>{
-        if(a.PublicIp) gi+='<div class="dp-kv"><span class="k">Public IP'+(eips.length>1?' '+(i+1):'')+'</span><span class="v">'+a.PublicIp+'</span></div>';
-        if(a.PrivateIp) gi+='<div class="dp-kv"><span class="k">Private IP'+(eips.length>1?' '+(i+1):'')+'</span><span class="v">'+a.PrivateIp+'</span></div>';
-        if(a.AllocationId) gi+='<div class="dp-kv"><span class="k">EIP Alloc</span><span class="v">'+a.AllocationId+'</span></div>';
-      });
-      const tags=(nat.Tags||[]).filter(t=>t.Key!=='Name');
-      if(tags.length){
-        gi+='<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:6px">';
-        tags.forEach(t=>{gi+='<div class="dp-kv"><span class="k">'+esc(t.Key)+'</span><span class="v">'+esc(t.Value)+'</span></div>'});
-        gi+='</div>';
-      }
-    }
-  } else if(gwType==='VGW'){
-    // Show VPN connections for this VGW
-    const gwVpns=(lk.vpns||[]).filter(v=>v.VpnGatewayId===gwId);
-    if(gwVpns.length){
-      gi+='<div class="dp-kv"><span class="k">VPN Connections</span><span class="v">'+gwVpns.length+'</span></div>';
-    }
-  } else if(gwType==='VPCE'){
-    const vpce=(lk.vpces||[]).find(v=>v.VpcEndpointId===gwId);
-    if(vpce){
-      if(vpce.VpcEndpointType) gi+='<div class="dp-kv"><span class="k">Endpoint Type</span><span class="v">'+vpce.VpcEndpointType+'</span></div>';
-      if(vpce.ServiceName) gi+='<div class="dp-kv"><span class="k">Service</span><span class="v">'+esc(vpce.ServiceName)+'</span></div>';
-      if(vpce.State) gi+='<div class="dp-kv"><span class="k">State</span><span class="v"><span class="dp-badge pub">'+vpce.State+'</span></span></div>';
-      if(vpce.VpcId){
-        const vn=lk.vpcs?lk.vpcs.find(v=>v.VpcId===vpce.VpcId):null;
-        gi+='<div class="dp-kv"><span class="k">VPC</span><span class="v">'+(vn?gn(vn,vpce.VpcId):vpce.VpcId)+'</span></div>';
-      }
-      // API Gateway enrichment (governance data)
-      const vpceApis=(_rlCtx&&_rlCtx.apiGwByVpce||{})[gwId]||[];
-      vpceApis.forEach(function(api){
-        gi+='<div class="dp-kv"><span class="k">API Gateway</span><span class="v">'+esc(api.name||api.id||'—')+' ['+esc((api.endpointConfiguration||{}).types?api.endpointConfiguration.types.join(','):'—')+']</span></div>';
-      });
-    }
-  } else if(gwType==='PCX'){
-    const pcx=(lk.peerings||[]).find(p=>p.VpcPeeringConnectionId===gwId);
-    if(pcx){
-      if(pcx.Status) gi+='<div class="dp-kv"><span class="k">Status</span><span class="v"><span class="dp-badge pub">'+(pcx.Status.Code||pcx.Status)+'</span></span></div>';
-      const req=pcx.RequesterVpcInfo;
-      if(req){
-        const vn=lk.vpcs?lk.vpcs.find(v=>v.VpcId===req.VpcId):null;
-        gi+='<div class="dp-kv"><span class="k">Requester VPC</span><span class="v">'+(vn?gn(vn,req.VpcId):req.VpcId||'N/A')+'</span></div>';
-        if(req.CidrBlock) gi+='<div class="dp-kv"><span class="k">Requester CIDR</span><span class="v">'+req.CidrBlock+'</span></div>';
-      }
-      const acc=pcx.AccepterVpcInfo;
-      if(acc){
-        const vn=lk.vpcs?lk.vpcs.find(v=>v.VpcId===acc.VpcId):null;
-        gi+='<div class="dp-kv"><span class="k">Accepter VPC</span><span class="v">'+(vn?gn(vn,acc.VpcId):acc.VpcId||'N/A')+'</span></div>';
-        if(acc.CidrBlock) gi+='<div class="dp-kv"><span class="k">Accepter CIDR</span><span class="v">'+acc.CidrBlock+'</span></div>';
-      }
-    }
-  }
-  h+=sec('Details','',gi,true);
-
-  // TGW Attachments section (for TGW type)
-  if(gwType==='TGW'){
-    const atts=(lk.tgwAttachments||[]).filter(a=>a.TransitGatewayId===gwId);
-    if(atts.length){
-      let ab='';
-      atts.forEach(a=>{
-        const rid=a.ResourceId||'N/A';
-        const vn=(a.ResourceType==='vpc'&&lk.vpcs)?lk.vpcs.find(v=>v.VpcId===rid):null;
-        const rName=vn?gn(vn,rid):rid;
-        const isVpc=a.ResourceType==='vpc'&&rid.startsWith('vpc-');
-        ab+='<div class="dp-row'+(isVpc?' tgw-att-link':'')+'"'+(isVpc?' data-act="vpc" data-id="'+rid+'" style="cursor:pointer"':'')+'><span class="p" style="color:var(--accent-cyan)">'+esc(rName)+'</span>';
-        ab+=' <span style="color:var(--text-muted);font-size:0.85em">'+a.ResourceType+'</span>';
-        ab+=' <span class="dp-badge pub">'+(a.State||'available')+'</span>';
-        if(a.Association?.TransitGatewayRouteTableId) ab+='<br><span style="color:var(--text-muted);font-size:0.85em">RT: '+a.Association.TransitGatewayRouteTableId+'</span>';
-        ab+='</div>';
-      });
-      h+=sec('TGW Attachments',atts.length,ab,true);
-    }
-  }
-
-  // Route tables referencing this gateway
-  const refRts=(lk.rts||[]).filter(rt=>(rt.Routes||[]).some(r=>
-    r.GatewayId===gwId||r.NatGatewayId===gwId||r.TransitGatewayId===gwId||r.VpcPeeringConnectionId===gwId
-  ));
-  if(refRts.length){
-    let rb='';
-    refRts.forEach(rt=>{
-      const rtName=gn(rt,rt.RouteTableId);
-      rb+='<div style="margin-bottom:8px;padding:6px;background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:4px">';
-      rb+='<div style="font-weight:bold;color:var(--accent-cyan);margin-bottom:4px">'+esc(rtName)+'</div>';
-      rb+='<div style="color:var(--text-muted);font-size:0.85em;margin-bottom:4px">'+rt.RouteTableId+'</div>';
-      (rt.Routes||[]).forEach(r=>{
-        const dest=r.DestinationCidrBlock||r.DestinationPrefixListId||'?';
-        const tgt=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId||'local';
-        const isThis=(tgt===gwId);
-        if(isThis)rb+='<div class="dp-row">'+dest+' <span class="p">-></span> <span class="p" style="color:var(--accent-cyan);font-weight:bold">'+gwType+' (this)</span></div>';
-        else rb+='<div class="dp-row">'+dest+' <span class="p">-></span> '+routeTgtHtml(tgt)+'</div>';
-      });
-      rb+='</div>';
-    });
-    h+=sec('Route Tables',refRts.length+' tables',rb,false);
-  }
-
-  // VPN connections (for VGW)
-  if(gwType==='VGW'){
-    const gwVpns=(lk.vpns||[]).filter(v=>v.VpnGatewayId===gwId);
-    if(gwVpns.length){
-      let vb='';
-      gwVpns.forEach(v=>{
-        vb+='<div style="margin-bottom:8px;padding:6px;background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:4px">';
-        vb+='<div style="font-weight:bold;color:var(--accent-red)">'+gn(v,v.VpnConnectionId)+'</div>';
-        vb+='<div class="dp-kv"><span class="k">ID</span><span class="v">'+v.VpnConnectionId+'</span></div>';
-        vb+='<div class="dp-kv"><span class="k">State</span><span class="v"><span class="dp-badge '+(v.State==='available'?'pub':'prv')+'">'+v.State+'</span></span></div>';
-        if(v.CustomerGatewayId) vb+='<div class="dp-kv"><span class="k">Customer GW</span><span class="v">'+v.CustomerGatewayId+'</span></div>';
-        if(v.Type) vb+='<div class="dp-kv"><span class="k">Type</span><span class="v">'+v.Type+'</span></div>';
-        vb+='</div>';
-      });
-      h+=sec('VPN Connections',gwVpns.length,vb,true);
-    }
-  }
-
-  // Connected subnets (subnets whose route tables point to this gateway)
-  const connSubs=[];
-  (lk.subnets||[]).forEach(s=>{
-    const rt=lk.subRT[s.SubnetId];
-    if(!rt)return;
-    const hasRoute=(rt.Routes||[]).some(r=>r.GatewayId===gwId||r.NatGatewayId===gwId||r.TransitGatewayId===gwId||r.VpcPeeringConnectionId===gwId);
-    if(hasRoute) connSubs.push(s);
-  });
-  if(connSubs.length){
-    let sb='';
-    connSubs.forEach(s=>{
-      const isPub=lk.pubSubs.has(s.SubnetId);
-      const vn=lk.vpcs?lk.vpcs.find(v=>v.VpcId===s.VpcId):null;
-      sb+='<div class="dp-row" data-act="sub" data-id="'+s.SubnetId+'" style="cursor:pointer">'+gn(s,s.SubnetId)+' <span class="dp-badge '+(isPub?'pub':'prv')+'">'+(isPub?'PUB':'PRV')+'</span>';
-      sb+=' <span style="color:var(--text-muted);font-size:0.85em">'+s.CidrBlock+'</span>';
-      if(vn) sb+=' <span style="color:var(--text-muted);font-size:0.85em">| '+(gn(vn,vn.VpcId))+'</span>';
-      sb+='</div>';
-    });
-    h+=sec('Connected Subnets',connSubs.length,sb,false);
-  }
-
+  const nm=getGatewayLabel(gwId,gwType,lk);
+  const kinds={IGW:'Internet gateway',NAT:'NAT gateway',TGW:'Transit gateway',VGW:'Virtual private gateway',
+    VPCE:'VPC endpoint',PCX:'VPC peering',EIGW:'Egress-only internet gateway',LGW:'Local gateway'};
+  const kind=esc(kinds[gwType]||gwType);
+  const hasName=nm && nm!==esc(gwId);
+  dpTitle.innerHTML='<div class="gateway-heading-nav">'+detailBackButton()+(hasName?'<span>'+kind+'</span>':'')+'</div>'+
+    '<h2 class="gateway-heading-name">'+(hasName?nm:kind)+'</h2>';
+  dpSub.innerHTML='<button type="button" class="record-link copyable gateway-id" aria-label="Copy gateway ID: '+esc(gwId)+'" data-copy="'+esc(gwId)+'">'+esc(gwId)+'</button>';
+  const apis=(_rlCtx?.apiGwByVpce||{})[gwId]||[];
+  const ui={section:_detailSection,facts:_detailFactList,value:_detailFactValue};
+  const h=renderGatewayRecord(gwId,gwType,lk,apis,ui);
+  window._dpTraceCtx=null;
   document.getElementById('dpExpandAll').style.display='';
   document.getElementById('dpCollapseAll').style.display='';
   document.getElementById('dpTraceFrom').style.display='none';
   dpBody.innerHTML=h;
   dp.classList.add('open');
-  // Breadcrumbs: just gateway type + name
-  _updateBreadcrumbs([{label:gwType+': '+(lk.gwNames[gwId]||gwId)}]);
+  _updateBreadcrumbs(null);
   injectDesignToolbar(dpBody,{type:'gateway',gwType:gwType,data:gwId});
   applyDpScale();
-  dpBody.querySelectorAll('.dp-row[data-act]').forEach(el=>{
+  dpBody.querySelectorAll('[data-act]').forEach(el=>{
     el.addEventListener('click',(e)=>{
       e.stopPropagation();
       const act=el.dataset.act,id=el.dataset.id;if(!act||!id)return;
@@ -4455,33 +4305,33 @@ function buildResTree(subId, ctx){
       ie.forEach(e=>attachedEnis.add(e.NetworkInterfaceId));
     }
     res.push({type:'EC2',name:inst.Tags?.find(t=>t.Key==='Name')?.Value||inst.InstanceId?.slice(-8),state:inst.State?.Name,ip:inst.PrivateIpAddress||'',col:'#10b981',bg:'rgba(16,185,129,.12)',children:ch,
-      rid:inst.InstanceId,itype:inst.InstanceType||'',sgIds:(inst.SecurityGroups||[]).map(s=>s.GroupName||s.GroupId).join(', ')});
+      record:inst,rid:inst.InstanceId,itype:inst.InstanceType||'',sgIds:(inst.SecurityGroups||[]).map(s=>s.GroupName||s.GroupId).join(', ')});
   });
   // ALB with TGs + WAF + CF
   (albBySub[subId]||[]).forEach(lb=>{
     const ch=[];
     if(_showNested){
-      ((tgByAlb||{})[lb.LoadBalancerArn]||[]).forEach(tg=>ch.push({type:'TG',name:tg.TargetGroupName||'TG',detail:(tg.Targets||[]).length+' tgt',col:'#06b6d4',bg:'rgba(6,182,212,.08)'}));
-      ((wafByAlb||{})[lb.LoadBalancerArn]||[]).forEach(w=>ch.push({type:'WAF',name:w.Name||'WAF',detail:(w.Rules||[]).length+' rules',col:'#eab308',bg:'rgba(234,179,8,.08)'}));
+      ((tgByAlb||{})[lb.LoadBalancerArn]||[]).forEach(tg=>ch.push({type:'TG',name:tg.TargetGroupName||'TG',detail:Array.isArray(tg.Targets)?tg.Targets.length+' tgt':'Targets unknown',col:'#06b6d4',bg:'rgba(6,182,212,.08)'}));
+      ((wafByAlb||{})[lb.LoadBalancerArn]||[]).forEach(w=>ch.push({type:'WAF',name:w.Name||'WAF',detail:Array.isArray(w.Rules)?w.Rules.length+' rules':'Rules unknown',col:'#eab308',bg:'rgba(234,179,8,.08)'}));
       (((cfByAlb||{})[lb.LoadBalancerArn])||[]).forEach(cf=>ch.push({type:'CF',name:cf.DomainName||'CF',detail:'',col:'#8b5cf6',bg:'rgba(139,92,246,.08)'}));
     }
-    res.push({type:'ALB',name:lb.LoadBalancerName||'ALB',ip:lb.Scheme||'',col:'#38bdf8',bg:'rgba(56,189,248,.12)',children:ch,
-      rid:lb.LoadBalancerArn?.split('/').pop()||'',lbType:lb.Type||'application',sgIds:(lb.SecurityGroups||[]).join(', ')});
+    res.push({type:getLoadBalancerLabel(lb.Type),name:lb.LoadBalancerName||'Load balancer',ip:lb.Scheme||'',col:'#38bdf8',bg:'rgba(56,189,248,.12)',children:ch,
+      rid:lb.LoadBalancerArn?.split('/').pop()||lb.LoadBalancerName||'',record:lb,lbType:lb.Type||'',sgIds:(lb.SecurityGroups||[]).join(', ')});
   });
   // RDS
   (rdsBySub[subId]||[]).forEach(db=>res.push({type:'RDS',name:db.DBInstanceIdentifier||'RDS',ip:db.Engine||'',col:'#3b82f6',bg:'rgba(59,130,246,.12)',children:[],
-    rid:db.DBInstanceIdentifier,itype:db.DBInstanceClass||'',extra:db.EngineVersion||''}));
+    record:db,rid:db.DBInstanceIdentifier,itype:db.DBInstanceClass||'',extra:db.EngineVersion||''}));
   // ECS
   (ecsBySub[subId]||[]).forEach(svc=>res.push({type:'ECS',name:svc.serviceName||'ECS',ip:svc.launchType||'',col:'#f97316',bg:'rgba(249,115,22,.12)',children:[],
-    rid:svc.serviceName,extra:'Tasks: '+(svc.runningCount||0)+'/'+(svc.desiredCount||0)}));
+    record:svc,rid:svc.serviceName||svc.serviceArn,extra:'Tasks: '+(svc.runningCount??'unknown')+'/'+(svc.desiredCount??'unknown')}));
   // Lambda
   (lambdaBySub[subId]||[]).forEach(fn=>res.push({type:'FN',name:fn.FunctionName||'Lambda',ip:fn.Runtime||'',col:'#a855f7',bg:'rgba(168,85,247,.12)',children:[],
-    rid:fn.FunctionName,extra:fn.MemorySize?fn.MemorySize+'MB':''}));
+    record:fn,rid:fn.FunctionName||fn.FunctionArn,extra:fn.MemorySize?fn.MemorySize+'MB':''}));
   // Unattached ENIs
   (eniBySub[subId]||[]).forEach(e=>{
     if(attachedEnis.has(e.NetworkInterfaceId))return;
     res.push({type:'ENI',name:e.NetworkInterfaceId.slice(-8),ip:e.PrivateIpAddress||'',col:'#3b82f6',bg:'rgba(59,130,246,.12)',children:[],
-      rid:e.NetworkInterfaceId,extra:e.Description||'',sgIds:(e.Groups||[]).map(g=>g.GroupName||g.GroupId).join(', ')});
+      record:e,rid:e.NetworkInterfaceId,extra:e.Description||'',sgIds:(e.Groups||[]).map(g=>g.GroupName||g.GroupId).join(', ')});
   });
   // Standalone EBS volumes (instance not in EC2 data, placed via ENI subnet)
   ((volBySub||{})[subId]||[]).forEach(v=>{
@@ -4489,7 +4339,7 @@ function buildResTree(subId, ctx){
     const att=(v.Attachments||[])[0];
     res.push({type:'VOL',name:v.Size+'GB '+(v.VolumeType||''),ip:att?att.InstanceId?.slice(-8)||'':'detached',
       col:'#f59e0b',bg:'rgba(245,158,11,.12)',children:[],
-      rid:v.VolumeId,extra:(v.State||'')+(sc?' · '+sc+' snap':'')});
+      record:v,rid:v.VolumeId,extra:(v.State||'')+(sc?' · '+sc+' snap':'')});
   });
   return res;
 }
@@ -4503,13 +4353,10 @@ function renderLandingZoneMap(ctx){
     subByVpc,pubSubs,subRT,gwSet,subNacl,sgByVpc,instBySub,eniBySub,eniByInst,albBySub,volByInst,volBySub,pvGws,shGws,vpceByVpc,vpceIds,gwNames,
     snapByVol,tgByAlb,wafAcls,wafByAlb,
     rdsInstances,ecsServices,lambdaFns,ecacheClusters,redshiftClusters,tgwAttachments,cfDistributions,
-    rdsBySub,ecsBySub,lambdaBySub,ecacheByVpc,redshiftByVpc,cfByAlb,_multiAccount,_accounts,iamRoleResources,
+    rdsBySub,ecsBySub,lambdaBySub,ecacheByVpc,redshiftByVpc,cfByAlb,_multiAccount,_accounts,_regions,iamRoleResources,
     cloudtrailTrails,cwAlarms,logGroups,flowLogs,configRecorders,configRules,configConformance,securityHubStds,accessAnalyzers,kmsKeys,guarddutyDetectors,secrets,ssmParams,ecrRepos,asgs,apiGateways,snsTopics,sqsQueues,flowLogsByVpc,apiGwByVpce}=ctx;
 
-  // Parse record sets for DNS expanded view
-  const lzAllRecSets=ext(safeParse(gv('in_r53records')),['ResourceRecordSets','RecordSets']);
-  const lzRecsByZone={};
-  lzAllRecSets.forEach(r=>{if(r.HostedZoneId)(lzRecsByZone[r.HostedZoneId]=lzRecsByZone[r.HostedZoneId]||[]).push(r)});
+  const lzRecsByZone=ctx.recsByZone;
 
   const svg=d3.select('#mapSvg');
   const W=_getMain().clientWidth,H=_getMain().clientHeight;
@@ -4590,7 +4437,14 @@ function renderLandingZoneMap(ctx){
     });
     return layouts;
   }
-  function calcVpcSize(vpc,maxW){
+  const topology=getMapTopology(ctx);
+  const gatewayRoutes=MapGatewayRoutes.buildIndex(topology);
+  const owned=new Map(topology.gateways.map(([vid,id])=>[id,vid]));
+  const ownedGateways=vid=>(pvGws[vid]||[]).filter(g=>owned.get(g.id)===vid);
+  const captionSpace=MapLabels.gatewayCaptionDepth(svg,MAX_MAP_TEXT_SCALE)+8;
+  const gatewayLane=(radius,first)=>({radius,first,pitch:2*radius+captionSpace});
+  const hubLane=gatewayLane(GR,50), spokeLane=gatewayLane(16,30);
+  function calcVpcSize(vpc,maxW,lane){
     const ss=subByVpc[vpc.VpcId]||[];
     let sw=240;
     const vpcNameLen=gn(vpc,vpc.VpcId).length*CW+60;
@@ -4602,11 +4456,13 @@ function renderLandingZoneMap(ctx){
     sorted.forEach((s,i)=>{subnetHeight+=lzSubH(s.SubnetId)+(i<sorted.length-1?SG:0)});
     subnetHeight+=lzCountAZHeaders(sorted)*(LZ_AZ_HDR+SG);
     const totalHeight=VH+VP+subnetHeight+VP+40;
-    return {w:sw+VP*2,h:Math.max(totalHeight,140),sw};
+    const count=ownedGateways(vpc.VpcId).length;
+    const stackHeight=count ? lane.first+(count-1)*lane.pitch+lane.radius+captionSpace : 0;
+    return {w:sw+VP*2,h:Math.max(totalHeight,stackHeight,140),sw};
   }
   
   // Layout hub VPC (larger, on left)
-  const hubSize=calcVpcSize(hubVpc,450);
+  const hubSize=calcVpcSize(hubVpc,450,hubLane);
   const hubSubs=subByVpc[hubVpc.VpcId]||[];
   const hubLayout={
     vpc:hubVpc,x:HUB_X,y:HUB_Y,w:hubSize.w,h:hubSize.h,sw:hubSize.sw,isHub:true,
@@ -4617,7 +4473,7 @@ function renderLandingZoneMap(ctx){
   const actualSpokeStartX=Math.max(SPOKE_START_X,HUB_X+hubSize.w+180);
   
   // Calculate spoke VPC sizes first
-  const spokeSizes=spokeVpcs.map(vpc=>({vpc,...calcVpcSize(vpc,320)}));
+  const spokeSizes=spokeVpcs.map(vpc=>({vpc,...calcVpcSize(vpc,320,spokeLane)}));
   
   // Determine optimal column count - prefer wide/flat layout over tall columns
   const totalSpokeHeight=spokeSizes.reduce((sum,s)=>sum+s.h,0);
@@ -4663,14 +4519,9 @@ function renderLandingZoneMap(ctx){
   
   const vL=[hubLayout,...spokeLayouts];
   
-  // Find TGW for hub-spoke connections
-  let tgwId=null;
-  shGws.forEach(gw=>{if(gw.type==='TGW')tgwId=gw.id});
-  
   // Calculate diagram bounds
   const maxX=Math.max(...vL.map(v=>v.x+v.w))+200;
   const maxY=Math.max(...vL.map(v=>v.y+v.h))+100;
-  const minSpokeX=spokeLayouts.length?Math.min(...spokeLayouts.map(s=>s.x)):actualSpokeStartX;
   
   // SVG setup
   const g=svg.append('g').attr('class','map-root');
@@ -4690,172 +4541,20 @@ function renderLandingZoneMap(ctx){
   const allVpcMaxY=Math.max(...vL.map(v=>v.y+v.h));
   const diagramCenterY=(allVpcMinY+allVpcMaxY)/2;
   
-  // TGW position (centered between hub and first spoke column)
-  const tgwX=(hubLayout.x+hubLayout.w+minSpokeX)/2;
-  const tgwY=diagramCenterY;
   
   // Internet node position (top left, well above all routing) - defined early for routing calculations
   const iX=HUB_X-180;
-  const iY=Math.min(HUB_Y-60, tgwY-80);
+  const iY=Math.min(HUB_Y-60, diagramCenterY-80);
   
-  // Draw connections from hub to TGW
-  const lzAllPaths=[]; // {path, vids:[]} for highlight system
-  const lzVpcRoutes=new Map(); // vid -> [{d, stroke}] per-VPC clipped routes
-  if(tgwId){
-    const connY=hubLayout.y+hubLayout.h/2;
-    const path=Math.abs(connY-tgwY)<2
-      ?`M${hubLayout.x+hubLayout.w},${connY} L${tgwX-28},${tgwY}`
-      :`M${hubLayout.x+hubLayout.w},${connY} L${tgwX-28},${connY} L${tgwX-28},${tgwY}`;
-    const p=lzRouteG.append('path')
-      .attr('class','route-trunk animated')
-      .attr('d',path)
-      .attr('stroke','var(--tgw-color)');
-    lzAllPaths.push({p,vids:[hubVpc.VpcId],shared:true});
-    // hub gets its own route entry
-    if(!lzVpcRoutes.has(hubVpc.VpcId))lzVpcRoutes.set(hubVpc.VpcId,[]);
-    lzVpcRoutes.get(hubVpc.VpcId).push({d:path,stroke:'var(--tgw-color)'});
+  const lzVpcRoutes=new Map();
+  const summaryLinks=drawMapSummaryLinks({layouts:vL,topology,lines:lzRouteG,nodes:ndL,hub:true,
+    onSelect:id=>{_lastRlType=null;_navStack=[];openGatewayPanel(id,'TGW',ctx)}});
+  const lzAllPaths=summaryLinks.paths;
+  for(const {p,vids} of lzAllPaths)for(const vid of vids){
+    if(!lzVpcRoutes.has(vid))lzVpcRoutes.set(vid,[]);
+    lzVpcRoutes.get(vid).push({d:p.attr('d'),stroke:p.attr('stroke')});
   }
-  
-  // Draw connections from TGW to spokes - route ABOVE all VPCs but below NET routing
-  if(spokeLayouts.length&&tgwId){
-    const colMap=new Map();
-    spokeLayouts.forEach(s=>{
-      const colKey=Math.round(s.x/100)*100;
-      if(!colMap.has(colKey))colMap.set(colKey,[]);
-      colMap.get(colKey).push(s);
-    });
-    
-    const sortedCols=[...colMap.entries()].sort((a,b)=>a[0]-b[0]);
-    const firstColX=sortedCols[0]?sortedCols[0][1][0].x:tgwX+100;
-    
-    // Route Y for TGW: 30px above VPCs (leaving room for NET routing above)
-    const allVpcTops=[hubLayout.y,...spokeLayouts.map(s=>s.y)];
-    const minVpcTop=Math.min(...allVpcTops);
-    const routeY=minVpcTop-30;
-    
-    // Main trunk from TGW UP to route level
-    const allSpokeVids=spokeLayouts.map(s=>s.vpc.VpcId);
-    const trunkD=`M${tgwX+28},${tgwY} L${tgwX+28},${routeY}`;
-    const p0=lzRouteG.append('path')
-      .attr('class','route-trunk animated')
-      .attr('d',trunkD)
-      .attr('stroke','var(--tgw-color)');
-    lzAllPaths.push({p:p0,vids:allSpokeVids,shared:true});
-    
-    let prevBusX=tgwX+28;
-    const horizSegs=[]; // accumulate horizontal segments across columns
-    sortedCols.forEach(([colKey,colSpokes],colIdx)=>{
-      const colX=Math.min(...colSpokes.map(s=>s.x));
-      const localBusX=colX-60; // More clearance from VPC (was 30)
-      const sortedSpokes=[...colSpokes].sort((a,b)=>a.y-b.y);
-      const colVids=colSpokes.map(s=>s.vpc.VpcId);
-      
-      // Horizontal segment to column bus
-      const horizD=`M${prevBusX},${routeY} L${localBusX},${routeY}`;
-      horizSegs.push({d:horizD,stroke:'var(--tgw-color)'});
-      const p1=lzRouteG.append('path')
-        .attr('class','route-trunk animated')
-        .attr('d',horizD)
-        .attr('stroke','var(--tgw-color)');
-      const laterVids=sortedCols.slice(colIdx).flatMap(([,cs])=>cs.map(s=>s.vpc.VpcId));
-      lzAllPaths.push({p:p1,vids:laterVids,shared:true});
-      prevBusX=localBusX;
-      
-      // Vertical segments from route level down through all spokes
-      // Calculate all connection Y positions first
-      const spokeConnYs=sortedSpokes.map(spoke=>{
-        const spokeGws=pvGws[spoke.vpc.VpcId]||[];
-        return spoke.y+Math.max(60,spokeGws.length*50+20);
-      });
-      const maxConnY=Math.max(...spokeConnYs);
-      
-      // Single vertical from routeY to max connection
-      const vertFullD=`M${localBusX},${routeY} L${localBusX},${maxConnY}`;
-      const p2=lzRouteG.append('path')
-        .attr('class','route-trunk animated')
-        .attr('d',vertFullD)
-        .attr('stroke','var(--tgw-color)');
-      lzAllPaths.push({p:p2,vids:colVids,shared:true});
-      
-      // Snapshot current horizontal segments for this column
-      const horizForThisCol=[...horizSegs];
-      
-      // Horizontal branches + build per-VPC clipped routes
-      sortedSpokes.forEach((spoke,spokeIdx)=>{
-        // Connect at VPC center, below any gateways
-        const spokeGws=pvGws[spoke.vpc.VpcId]||[];
-        const gwCount=spokeGws.length;
-        const connY=spoke.y+Math.max(60,gwCount*50+20);
-        const branchD=`M${localBusX},${connY} L${spoke.x},${connY}`;
-        const p4=lzRouteG.append('path')
-          .attr('class','route-trunk animated')
-          .attr('d',branchD)
-          .attr('stroke','var(--tgw-color)');
-        lzAllPaths.push({p:p4,vids:[spoke.vpc.VpcId]});
-        
-        // Per-VPC clipped route: trunk + all horiz segs to this col + clipped vertical + branch
-        const vid=spoke.vpc.VpcId;
-        if(!lzVpcRoutes.has(vid))lzVpcRoutes.set(vid,[]);
-        const routes=lzVpcRoutes.get(vid);
-        const cl='var(--tgw-color)';
-        routes.push({d:trunkD,stroke:cl});
-        horizForThisCol.forEach(h=>routes.push(h));
-        routes.push({d:`M${localBusX},${routeY} L${localBusX},${connY}`,stroke:cl});
-        routes.push({d:branchD,stroke:cl});
-      });
-    });
-  }
-  
-  // Draw TGW node with tooltip
-  if(tgwId){
-    const tgwG=ndL.append('g').attr('class','lz-tgw-node').style('cursor','pointer');
-    tgwG.append('circle').attr('cx',tgwX).attr('cy',tgwY).attr('r',28)
-      .attr('fill','rgba(236,72,153,.1)').attr('stroke','var(--tgw-color)').attr('stroke-width',2);
-    tgwG.append('text').attr('x',tgwX).attr('y',tgwY-4).attr('text-anchor','middle')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('font-weight','600').attr('fill','var(--tgw-color)').text('TGW');
-    tgwG.append('text').attr('x',tgwX).attr('y',tgwY+10).attr('text-anchor','middle')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','var(--text-muted)').text('Transit');
-    
-    // TGW tooltip
-    const tgwName=gwNames[tgwId]||'Transit Gateway';
-    tgwG.on('mouseenter',function(){
-      if(_lzLocked) return;
-      lzHlResetNodes();
-      lzOlL.selectAll('*').remove();
-      lzRouteG.style('opacity','0.06');
-      g.classed('hl-active',true);
-      // show all nodes
-      ndL.selectAll('.lz-tgw-node,.lz-gw-node,.internet-node').classed('lz-hl',true);ndL.selectAll('.vpc-group').each(function(){d3.select(this).select('rect').style('stroke-width','3px').style('filter','drop-shadow(0 0 8px rgba(99,180,255,.7))');});
-      const olStyle={fill:'none','stroke-width':'4px',opacity:'1','stroke-dasharray':'8 5','pointer-events':'none'};
-      lzAllPaths.forEach(e=>{try{
-        const d=e.p.attr('d'),stroke=e.p.attr('stroke');
-        if(d){const p=lzOlL.append('path').attr('d',d).style('stroke',stroke);
-        Object.entries(olStyle).forEach(([k,v])=>p.style(k,v));}
-      }catch(ex){console.warn('Path overlay error:',ex)}});
-      let h='<div class="tt-title">'+esc(tgwName)+'</div>';
-      h+='<div class="tt-sub">Transit Gateway</div>';
-      h+='<div class="tt-sec"><div class="tt-sh">Details</div>';
-      h+='<div class="tt-r">ID: <span class="i">'+esc(tgwId)+'</span></div>';
-      h+='<div class="tt-r">Connected VPCs: <span class="i">'+vL.length+'</span></div>';
-      h+='</div>';
-      tt.innerHTML=h;tt.style.display='block';
-    }).on('mousemove',function(event){
-      positionTooltip(event,tt);
-    }).on('mouseleave',()=>{tt.style.display='none';lzClr()})
-    .on('click',function(event){
-      event.stopPropagation();
-      if(_lzLocked&&_lzKey==='tgw'){lzForceClr();return}
-      lzForceClr();
-      lzOlL.selectAll('*').remove();lzRouteG.style('opacity','0.06');g.classed('hl-active',true);
-      ndL.selectAll('.lz-tgw-node,.lz-gw-node,.internet-node').classed('lz-hl',true);ndL.selectAll('.vpc-group').each(function(){d3.select(this).select('rect').style('stroke-width','3px').style('filter','drop-shadow(0 0 8px rgba(99,180,255,.7))');});
-      const olS={fill:'none','stroke-width':'4px',opacity:'1','stroke-dasharray':'8 5','pointer-events':'none'};
-      lzAllPaths.forEach(e=>{try{const d=e.p.attr('d'),s=e.p.attr('stroke');if(d){const p=lzOlL.append('path').attr('d',d).style('stroke',s);Object.entries(olS).forEach(([k,v])=>p.style(k,v))}}catch(ex){console.warn('Path overlay error:',ex)}});
-      _lzLocked=true;_lzKey='tgw';lzShowLock(true);
-      _lastRlType=null;_navStack=[];
-      openGatewayPanel(tgwId,'TGW',{gwNames,igws,nats,vpns,vpces,peerings,rts,subnets,subRT,pubSubs,vpcs,tgwAttachments});
-    });
-  }
-  
+
   // Draw VPC boxes with tooltips
   vL.forEach(vl=>{
     const vG=ndL.append('g').attr('class','vpc-group').attr('data-vpc-id',vl.vpc.VpcId).style('cursor','pointer');
@@ -4877,31 +4576,23 @@ function renderLandingZoneMap(ctx){
     
     // VPC name on first line
     const _lzVpcName=gn(vl.vpc,vl.vpc.VpcId);
-    vG.append('text').attr('class','vpc-label').attr('x',vl.x+12).attr('y',vl.y+16)
-      .attr('textLength',Math.min(_lzVpcName.length*8,vl.w*0.55)).attr('lengthAdjust','spacing').text(_lzVpcName);
 
     // CIDR and region on second line
     const ss=subByVpc[vl.vpc.VpcId]||[];
     const az=ss.find(s=>s.AvailabilityZone)?.AvailabilityZone||'';
     const region=az.replace(/[a-z]$/,'')||'';
     const lzAcctTag=_multiAccount&&vl.vpc._accountId&&vl.vpc._accountId!=='default'?(' ['+vl.vpc._accountId+']'):'';
-    vG.append('text').attr('class','vpc-cidr').attr('x',vl.x+12).attr('y',vl.y+34)
-      .text(vl.vpc.CidrBlock+(region?' '+region:'')+lzAcctTag);
+    MapLabels.vpcHeader(vG,vl,_lzVpcName,vl.vpc.CidrBlock+(region?' '+region:'')+lzAcctTag,VP);
     if(_multiAccount&&vl.vpc._accountId!=='default'){
       const lzAcCol=vl.vpc._ctxColor||getAccountColor(vl.vpc._accountId);
       if(lzAcCol){
-        vG.append('rect').attr('x',vl.x).attr('y',vl.y).attr('width',8).attr('height',vl.h).attr('fill',lzAcCol).attr('rx',2).attr('opacity',.7);
-        const lzAcLbl=vl.vpc._accountLabel||vl.vpc._accountId;
-        const lzMaxCh=Math.floor(vl.h/7);
-        vG.append('text').attr('x',vl.x+5).attr('y',vl.y+vl.h-6).attr('transform','rotate(-90,'+((vl.x+5))+','+((vl.y+vl.h-6))+')')
-          .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','#fff').attr('font-weight','600').attr('letter-spacing','.5px')
-          .text(lzAcLbl.length>lzMaxCh?lzAcLbl.slice(0,lzMaxCh-1)+'…':lzAcLbl);
+        MapLabels.accountStripe(vG,vl,lzAcCol,vl.vpc._accountLabel||vl.vpc._accountId);
       }
     }
 
     
     // VPC tooltip (on header area only)
-    const headerRect=vG.append('rect').attr('x',vl.x).attr('y',vl.y).attr('width',vl.w).attr('height',VH)
+    const headerRect=vG.append('rect').attr('data-map-action','select-vpc').attr('x',vl.x).attr('y',vl.y).attr('width',vl.w).attr('height',VH)
       .attr('fill','transparent').style('cursor','pointer');
     headerRect.on('mouseenter',function(){
       if(!_lzLocked) lzHlVpc(vl.vpc.VpcId);
@@ -4922,6 +4613,7 @@ function renderLandingZoneMap(ctx){
         });
         h+='</div>';
       }
+      const vpcVpces=vpceByVpc[vl.vpc.VpcId]||[];
       if(vpcVpces.length){
         h+='<div class="tt-sec"><div class="tt-sh">VPC Endpoints ('+vpcVpces.length+')</div>';
         vpcVpces.slice(0,5).forEach(v=>{
@@ -4947,7 +4639,7 @@ function renderLandingZoneMap(ctx){
   const lzOlL=g.append('g').attr('class','lz-overlay');
   let _lzLocked=false, _lzKey=null;
   const lzLockInd=document.getElementById('hlLockInd');
-  function lzShowLock(v){lzLockInd.style.display=v?'block':'none'}
+  function lzShowLock(v){lzLockInd.style.display=v?'inline-flex':'none'}
   function lzHlResetNodes(){
     ndL.selectAll('.lz-gw-node').classed('lz-hl',false);
     ndL.selectAll('.lz-tgw-node').classed('lz-hl',false);
@@ -4961,8 +4653,8 @@ function renderLandingZoneMap(ctx){
     lzRouteG.style('opacity','0.06');
     g.classed('hl-active',true);
     lzHlResetNodes();
-    // Show TGW (connects all VPCs)
-    ndL.selectAll('.lz-tgw-node').classed('lz-hl',true);
+    const tgwIds=new Set(topology.attachments.filter(([id])=>id===vid).map(([,gid])=>gid));
+    ndL.selectAll('.lz-tgw-node').classed('lz-hl',function(){return tgwIds.has(this.dataset.gwid)});
     // Glow this VPC box
     ndL.selectAll('.vpc-group[data-vpc-id="'+vid+'"]').each(function(){
       d3.select(this).select('rect').style('stroke-width','3px').style('filter','drop-shadow(0 0 8px rgba(99,180,255,.7))');
@@ -4971,7 +4663,7 @@ function renderLandingZoneMap(ctx){
     ndL.selectAll('.lz-gw-node[data-vpc="'+vid+'"]').classed('lz-hl',true);
     // Show NET if VPC has IGW or NAT
     const hasInet=ndL.selectAll('.lz-gw-node[data-vpc="'+vid+'"]').nodes()
-      .some(n=>{ const t=n.getAttribute('data-gwtype'); return t==='IGW'||t==='NAT'; });
+      .some(n=>{ const t=n.getAttribute('data-gwtype'); return t==='IGW' && topology.internet.includes(n.dataset.gwid); });
     if(hasInet) ndL.selectAll('.internet-node').classed('lz-hl',true);
     
     const olStyle={fill:'none','stroke-width':'4px',opacity:'1','stroke-dasharray':'8 5','pointer-events':'none'};
@@ -4991,6 +4683,39 @@ function renderLandingZoneMap(ctx){
       });
     }
   }
+  function highlightRoutes(layout, gatewayId, subnetId){
+    const targets=gatewayId ? new Set([gatewayId]) :
+      new Set(topology.routes.filter(([id])=>id===subnetId).map(([,target])=>target));
+    lzOlL.selectAll('*').remove();
+    lzRouteG.style('opacity','0.06');
+    g.classed('hl-active',true);
+    lzHlResetNodes();
+    ndL.selectAll('.lz-gw-node').each(function(){
+      const {gwid:id,gwtype:type,vpc}=this.dataset;
+      if(vpc!==layout.vpc.VpcId || !targets.has(id))return;
+      const marker=d3.select(this).classed('lz-hl',true).select('circle');
+      const point={x:+marker.attr('cx'),y:+marker.attr('cy'),radius:+marker.attr('r')};
+      MapGatewayRoutes.drawHubRoutes(lzOlL,layout,{id,type},gatewayRoutes.get(id),point,subnetId);
+    });
+    ndL.selectAll('.lz-tgw-node').classed('lz-hl',function(){return targets.has(this.dataset.gwid)});
+    for(const {p,vids,peerId,gwId} of lzAllPaths){
+      if(!vids.includes(layout.vpc.VpcId) || !targets.has(peerId||gwId))continue;
+      if(!p.classed('summary-peer') && !p.classed('summary-transit') && !p.attr('data-net-vert'))continue;
+      if(p.attr('data-net-vert'))ndL.select('.internet-node').classed('lz-hl',true);
+      lzOlL.append('path').attr('class','route-trunk animated').attr('d',p.attr('d'))
+        .attr('stroke',p.attr('stroke')).style('stroke-width',3);
+    }
+  }
+  function selectGateway(event,gw,layout){
+    event.stopPropagation();
+    const key=gw.id;
+    if(_lzLocked&&_lzKey===key){lzForceClr();return}
+    lzForceClr();
+    highlightRoutes(layout,gw.id);
+    _lzLocked=true;_lzKey=key;lzShowLock(true);
+    _lastRlType=null;_navStack=[];
+    openGatewayPanel(gw.id,gw.type,{gwNames,igws,nats,vpns,vpces,peerings,rts,subnets,subRT,pubSubs,vpcs,tgwAttachments});
+  }
   function lzClr(){
     if(_lzLocked) return;
     lzOlL.selectAll('*').remove();
@@ -4999,6 +4724,7 @@ function renderLandingZoneMap(ctx){
     lzHlResetNodes();
   }
   function lzForceClr(){
+    selectMapCard(null);
     _lzLocked=false;_lzKey=null;lzShowLock(false);
     lzOlL.selectAll('*').remove();
     lzRouteG.style('opacity',null);
@@ -5013,57 +4739,17 @@ function renderLandingZoneMap(ctx){
     }
   });
   
-  // Add clickable hitareas on all LZ route paths
   const lzHitL=g.insert('g','.lz-overlay').attr('class','lz-hitareas');
-  lzAllPaths.forEach(e=>{
-    if(!e.p) return;
-    const d=e.p.attr('d');
-    if(!d) return;
-    // Determine target: single VPC -> that VPC, shared -> 'tgw', gwId -> owning VPC
-    const tgtVid=e.vids.length===1?e.vids[0]:null;
-    const hitKey=tgtVid||'tgw';
-    
-    const ha=lzHitL.append('path').attr('class','route-hitarea').attr('d',d);
-    ha.on('mouseenter',function(){
-      if(_lzLocked) return;
-      if(hitKey==='tgw'){
-        lzHlResetNodes();
-        lzOlL.selectAll('*').remove();
-        lzRouteG.style('opacity','0.06');
-        g.classed('hl-active',true);
-        ndL.selectAll('.lz-tgw-node,.lz-gw-node,.internet-node').classed('lz-hl',true);ndL.selectAll('.vpc-group').each(function(){d3.select(this).select('rect').style('stroke-width','3px').style('filter','drop-shadow(0 0 8px rgba(99,180,255,.7))');});
-        const olS={fill:'none','stroke-width':'4px',opacity:'1','stroke-dasharray':'8 5','pointer-events':'none'};
-        lzAllPaths.forEach(x=>{
-          if(!x.p) return;
-          const pd=x.p.attr('d'),ps=x.p.attr('stroke');
-          const pp=lzOlL.append('path').attr('d',pd).style('stroke',ps);
-          Object.entries(olS).forEach(([k,v])=>pp.style(k,v));
-        });
-      } else {
-        lzHlVpc(hitKey);
-      }
-    }).on('mouseleave',()=>{lzClr()})
-    .on('click',function(event){
-      event.stopPropagation();
-      if(_lzLocked&&_lzKey===hitKey){lzForceClr();return}
-      lzForceClr();
-      if(hitKey==='tgw'){
-        lzOlL.selectAll('*').remove();lzRouteG.style('opacity','0.06');g.classed('hl-active',true);
-        ndL.selectAll('.lz-tgw-node,.lz-gw-node,.internet-node').classed('lz-hl',true);ndL.selectAll('.vpc-group').each(function(){d3.select(this).select('rect').style('stroke-width','3px').style('filter','drop-shadow(0 0 8px rgba(99,180,255,.7))');});
-        const olS={fill:'none','stroke-width':'4px',opacity:'1','stroke-dasharray':'8 5','pointer-events':'none'};
-        lzAllPaths.forEach(x=>{if(!x.p)return;const pd=x.p.attr('d'),ps=x.p.attr('stroke');const pp=lzOlL.append('path').attr('d',pd).style('stroke',ps);Object.entries(olS).forEach(([k,v])=>pp.style(k,v))});
-      } else {
-        lzHlVpc(hitKey);
-      }
-      _lzLocked=true;_lzKey=hitKey;lzShowLock(true);
-    });
-  });
-  // build subRT lookup for LZ tooltips (with Main route table fallback)
-  const lzMainRT={};
-  rts.forEach(rt=>{if((rt.Associations||[]).some(a=>a.Main))lzMainRT[rt.VpcId]=rt});
-  const lzSubRT={};
-  rts.forEach(rt=>{(rt.Associations||[]).forEach(as=>{if(as.SubnetId)lzSubRT[as.SubnetId]=rt})});
-  subnets.forEach(s=>{if(!lzSubRT[s.SubnetId]&&lzMainRT[s.VpcId])lzSubRT[s.SubnetId]=lzMainRT[s.VpcId]});
+  for(const {p,vids,peerId} of lzAllPaths){
+    const hit=lzHitL.append('path').attr('class','route-hitarea').attr('data-map-action',peerId?'open-peering':'select-route-vpc').attr('data-source-vpc',vids[0]).attr('d',p.attr('d'));
+    hit.on('mouseenter',()=>{if(!_lzLocked)lzHlVpc(vids[0])}).on('mouseleave',lzClr)
+      .on('click',event=>{
+        event.stopPropagation();lzForceClr();
+        if(peerId){_lastRlType=null;_navStack=[];openGatewayPanel(peerId,'PCX',ctx);return}
+        lzHlVpc(vids[0]);_lzLocked=true;_lzKey=vids[0];lzShowLock(true);
+      });
+  }
+  const lzSubRT=subRT;
 
   // Draw subnets with tooltips
   vL.forEach(vl=>{
@@ -5073,14 +4759,15 @@ function renderLandingZoneMap(ctx){
       ndL.append('line').attr('x1',sl.x+38).attr('y1',sl.y+LZ_AZ_HDR-5).attr('x2',sl.x+sl.w).attr('y2',sl.y+LZ_AZ_HDR-5).attr('stroke','var(--border)').attr('stroke-width',.5).attr('opacity',.4);
     });
     vl.subs.filter(sl=>sl.sub).forEach(sl=>{
-    const sG=ndL.append('g').attr('class','subnet-node').attr('data-subnet-id',sl.sub.SubnetId).style('cursor','pointer');
-    const col=sl.pub?'var(--subnet-public)':'var(--subnet-private)';
+    const sG=ndL.append('g').attr('class','subnet-node').attr('data-map-action','open-subnet').attr('data-subnet-id',sl.sub.SubnetId).style('cursor','pointer');
+    const visibility=getSubnetVisibility({subRT},sl.sub);
+    const col=visibility==='Unknown'?'var(--text-muted)':sl.pub?'var(--subnet-public)':'var(--subnet-private)';
     sG.append('rect').attr('x',sl.x).attr('y',sl.y).attr('width',sl.w).attr('height',sl.h)
       .attr('fill',sl.pub?'rgba(6,182,212,.15)':'rgba(139,92,246,.15)').attr('stroke',col).attr('stroke-width',1.2);
     sG.append('text').attr('class','subnet-label').attr('x',sl.x+8).attr('y',sl.y+16).text(gn(sl.sub,sl.sub.SubnetId));
     sG.append('text').attr('class','subnet-cidr').attr('x',sl.x+8).attr('y',sl.y+32).text(sl.sub.CidrBlock+(sl.sub.AvailabilityZone?' '+sl.sub.AvailabilityZone.slice(-2):''));
     sG.append('text').attr('x',sl.x+sl.w-6).attr('y',sl.y+12).attr('text-anchor','end')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6px * var(--txt-scale,1))').attr('font-weight','600').attr('fill',col).text(sl.pub?'PUB':'PRV');
+      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6px * var(--txt-scale,1))').attr('font-weight','600').attr('fill',col).text(visibility.toUpperCase());
     
     // Resource icons inside subnet (tree-based with nesting)
     const lzTree=lzSubTrees[sl.sub.SubnetId]||[];
@@ -5111,11 +4798,8 @@ function renderLandingZoneMap(ctx){
           positionTooltip(event,tt);
         }).on('mouseleave',function(){
           tt.style.display='none';
-        }).on('click',function(event){
-          event.stopPropagation();
-          var resId=d3.select(this).attr('data-id');
-          if(resId) _openResourceSpotlight(resId);
         });
+        _bindMapResourceCard(rG,res,sl.sub,()=>{lzForceClr();lzHlVpc(vl.vpc.VpcId);_lzLocked=true;_lzKey=vl.vpc.VpcId;lzShowLock(true)});
         rG.style('cursor','pointer');
         rG.append('rect').attr('x',rx).attr('y',ry).attr('width',iconW).attr('height',iconH)
           .attr('rx',2).attr('fill',res.bg).attr('stroke',res.col).attr('stroke-width',.5);
@@ -5158,14 +4842,14 @@ function renderLandingZoneMap(ctx){
       });
     } else {
       sG.append('text').attr('x',sl.x+sl.w/2).attr('y',sl.y+sl.h/2+4).attr('text-anchor','middle')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6px * var(--txt-scale,1))').attr('fill','var(--text-muted)').attr('opacity',.4).text('No resources');
+        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6px * var(--txt-scale,1))').attr('fill','var(--text-muted)').attr('opacity',.4).text('No resources mapped');
     }
     
     // Subnet tooltip, highlight, and click
     const subSi=instBySub[sl.sub.SubnetId]||[];
     const subSa=albBySub[sl.sub.SubnetId]||[];
     sG.on('mouseenter',function(){
-      if(!_lzLocked) lzHlVpc(vl.vpc.VpcId);
+      if(!_lzLocked) highlightRoutes(vl,null,sl.sub.SubnetId);
       let h='<div class="tt-title">'+gn(sl.sub,sl.sub.SubnetId)+'</div>';
       h+='<div class="tt-sub">'+(sl.pub?'Public':'Private')+' Subnet</div>';
       h+='<div class="tt-sec"><div class="tt-sh">Details</div>';
@@ -5194,10 +4878,10 @@ function renderLandingZoneMap(ctx){
     .on('click',function(event){
       event.stopPropagation();
       tt.style.display='none';
-      const vid=vl.vpc.VpcId;
-      if(!(_lzLocked&&_lzKey===vid)){
-        lzForceClr();lzHlVpc(vid);
-        _lzLocked=true;_lzKey=vid;lzShowLock(true);
+      const sid=sl.sub.SubnetId;
+      if(!(_lzLocked&&_lzKey===sid)){
+        lzForceClr();highlightRoutes(vl,null,sid);
+        _lzLocked=true;_lzKey=sid;lzShowLock(true);
       }
       _lastRlType=null;_navStack=[];
       openSubnetPanel(sl.sub,vl.vpc.VpcId,{pubSubs,subRT,subNacl,instBySub,eniBySub,albBySub,sgByVpc,volByInst,enis,snapByVol,tgByAlb,wafByAlb,rdsBySub,ecsBySub,lambdaBySub,ecacheByVpc,redshiftByVpc,cfByAlb});
@@ -5205,11 +4889,11 @@ function renderLandingZoneMap(ctx){
   });});
 
   // Draw gateways for hub VPC (IGW/NAT on left side)
-  const hubGws=pvGws[hubVpc.VpcId]||[];
-  const igwGws=hubGws.filter(g=>g.type==='IGW'||g.type==='NAT');
+  const hubGws=ownedGateways(hubVpc.VpcId);
+  const internetGateways=new Set(topology.internet);
   
   // Draw NET node first (so lines go behind it)
-  if(igwGws.length){
+  if(internetGateways.size){
     const iG=ndL.append('g').attr('class','internet-node');
     // Outer glow
     iG.append('circle').attr('cx',iX).attr('cy',iY).attr('r',38)
@@ -5227,48 +4911,36 @@ function renderLandingZoneMap(ctx){
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(11px * var(--txt-scale,1))').attr('font-weight','700').attr('fill','var(--igw-color)').text('NET');
     iG.append('text').attr('x',iX).attr('y',iY+48).attr('text-anchor','middle')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(11px * var(--txt-scale,1))').attr('font-weight','500').attr('fill','var(--text-secondary)').text('Internet');
-    iG.style('cursor','pointer');
-    iG.on('mouseenter',function(){
-      if(_lzLocked) return;
-      lzHlVpc(hubVpc.VpcId);
-    }).on('mouseleave',()=>{lzClr()})
-    .on('click',function(event){
-      event.stopPropagation();
-      const vid=hubVpc.VpcId;
-      if(_lzLocked&&_lzKey===vid){lzForceClr();return}
-      lzForceClr();lzHlVpc(vid);_lzLocked=true;_lzKey=vid;lzShowLock(true);
-    });
+    iG.attr('data-map-action','select-internet').style('cursor','pointer');
+    iG.on('mouseenter',()=>{if(!_lzLocked)highlightInternet()}).on('mouseleave',lzClr)
+      .on('click',event=>{
+        event.stopPropagation();
+        if(_lzLocked&&_lzKey==='internet'){lzForceClr();return}
+        lzForceClr();highlightInternet();_lzLocked=true;_lzKey='internet';lzShowLock(true);
+      });
   }
-  
+
   // Draw gateways and animated connection lines
   // Use trunk-based routing: single vertical trunk from NET, horizontal branches to gateways
-  const igwNatGws=hubGws.filter(g=>g.type==='IGW'||g.type==='NAT');
-  const trunkX=iX+50; // Vertical trunk X position
+  const internetPorts=[];
 
-  let gwY=hubLayout.y+50;
   hubGws.forEach((gw,i)=>{
+    const gwY=hubLayout.y+hubLane.first+i*hubLane.pitch;
     const gx=hubLayout.x-70;
-    const gG=ndL.append('g').attr('class','lz-gw-node').attr('data-vpc',hubVpc.VpcId).attr('data-gwtype',gw.type).style('cursor','pointer');
+    const gG=ndL.append('g').attr('class','lz-gw-node').attr('data-map-action','open-gateway').attr('data-vpc',hubVpc.VpcId).attr('data-gwtype',gw.type).attr('data-gwid',gw.id).style('cursor','pointer');
     const col=gw.type==='IGW'?'var(--igw-color)':'var(--nat-color)';
     
     // Gateway circle
     gG.append('circle').attr('cx',gx).attr('cy',gwY).attr('r',GR)
       .attr('fill',gw.type==='IGW'?'rgba(16,185,129,.15)':'rgba(251,146,60,.15)')
       .attr('stroke',col).attr('stroke-width',2);
-    gG.append('text').attr('x',gx).attr('y',gwY+4).attr('text-anchor','middle')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(9px * var(--txt-scale,1))').attr('font-weight','600').attr('fill',col).text(gw.type);
-    const gwNm=gwNames[gw.id]||'';
-    const lzLblTxt=gwNm||sid(gw.id);
-    const lzLblY=gwY+GR+14;
-    const lzTw=lzLblTxt.length*7+18;
-    gG.append('rect').attr('x',gx-lzTw/2).attr('y',lzLblY-10).attr('width',lzTw).attr('height',18).attr('rx',4).attr('class','gw-label-bg').attr('fill','var(--overlay-bg)').attr('stroke','var(--hover-bg)').attr('stroke-width',.5);
-    gG.append('text').attr('x',gx).attr('y',lzLblY).attr('text-anchor','middle')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(11px * var(--txt-scale,1))').attr('fill',gwNm?'var(--text-primary)':'var(--text-muted)').text(lzLblTxt);
+    MapLabels.gateway(gG, {x:gx, y:gwY, radius:GR, type:gw.type, color:col,
+      name:gwNames[gw.id]!==gw.id?gwNames[gw.id]:'', id:sid(gw.id), width:120});
 
     // Gateway tooltip
     const gwName=gwNames[gw.id]||sid(gw.id);
     gG.on('mouseenter',function(){
-      if(!_lzLocked) lzHlVpc(hubVpc.VpcId);
+      if(!_lzLocked) highlightRoutes(hubLayout,gw.id);
       let h='<div class="tt-title">'+esc(gwName)+'</div>';
       h+='<div class="tt-sub">'+esc(gw.type)+' Gateway</div>';
       h+='<div class="tt-sec"><div class="tt-sh">Details</div>';
@@ -5285,22 +4957,16 @@ function renderLandingZoneMap(ctx){
           h+='</div>';
         }
       }
+      h+=MapGatewayRoutes.tooltip(MapGatewayRoutes.destinations(gatewayRoutes.get(gw.id)));
       tt.innerHTML=h;tt.style.display='block';
     }).on('mousemove',function(event){
       positionTooltip(event,tt);
     }).on('mouseleave',()=>{tt.style.display='none';lzClr()})
-    .on('click',function(event){
-      event.stopPropagation();
-      const vid=hubVpc.VpcId;
-      if(_lzLocked&&_lzKey===vid){lzForceClr();return}
-      lzForceClr();lzHlVpc(vid);_lzLocked=true;_lzKey=vid;lzShowLock(true);
-      _lastRlType=null;_navStack=[];
-      openGatewayPanel(gw.id,gw.type,{gwNames,igws,nats,vpns,vpces,peerings,rts,subnets,subRT,pubSubs,vpcs,tgwAttachments});
-    });
+    .on('click',event=>selectGateway(event,gw,hubLayout));
 
     // Connection line from gateway to hub (offset per gateway)
     const hubConnY=gwY;
-    const pg=lzStructG.append('path')
+    const pg=lzStructG.append('path').attr('data-vid',hubVpc.VpcId).attr('data-gid',gw.id)
       .attr('class','route-trunk animated')
       .attr('d',`M${gx+GR},${hubConnY} L${hubLayout.x},${hubConnY}`)
       .attr('stroke',col);
@@ -5308,195 +4974,85 @@ function renderLandingZoneMap(ctx){
     if(!lzVpcRoutes.has(hubVpc.VpcId))lzVpcRoutes.set(hubVpc.VpcId,[]);
     lzVpcRoutes.get(hubVpc.VpcId).push({d:`M${gx+GR},${hubConnY} L${hubLayout.x},${hubConnY}`,stroke:col});
     
-    gwY+=55;
+    if(internetGateways.has(gw.id))internetPorts.push({vid:hubVpc.VpcId,id:gw.id,x:gx-GR,y:gwY,left:true});
   });
-  
-  // Draw NET-to-hub-gateways trunk (single vertical + horizontal branches)
-  // These go in lzStructG for full visibility (not faded route-group)
-  if(igwNatGws.length){
-    const firstGwY=hubLayout.y+50;
-    const lastGwY=firstGwY+(igwNatGws.length-1)*55;
-    const hubGx=hubLayout.x-70;
-    
-    // Route from NET bottom edge: down then right to trunk
-    const netBottomY=iY+34; // Just below NET circle edge
-    const trunkTopY=firstGwY-20; // Start trunk above first gateway
-    
-    // Path from NET bottom: down, then right to trunk X
-    const netDownPath=`M${iX},${netBottomY} L${iX},${trunkTopY} L${trunkX},${trunkTopY}`;
-    lzStructG.append('path')
-      .attr('class','route-trunk animated')
-      .attr('d',netDownPath)
-      .attr('stroke','var(--igw-color)');
-    
-    // Vertical trunk from top down to last gateway level
-    const trunkPath=`M${trunkX},${trunkTopY} L${trunkX},${lastGwY}`;
-    lzStructG.append('path')
-      .attr('class','route-trunk animated')
-      .attr('d',trunkPath)
-      .attr('stroke','var(--igw-color)');
-    
-    // Horizontal branches to each gateway
-    igwNatGws.forEach((gw,i)=>{
-      const col=gw.type==='IGW'?'var(--igw-color)':'var(--nat-color)';
-      const branchY=firstGwY+i*55;
-      const branchPath=`M${trunkX},${branchY} L${hubGx-GR},${branchY}`;
-      const pBranch=lzStructG.append('path')
-        .attr('class','route-trunk animated')
-        .attr('d',branchPath)
-        .attr('stroke',col);
-      // Still track for highlight system
-      lzAllPaths.push({p:pBranch,vids:[hubVpc.VpcId],gwId:gw.id});
-      lzVpcRoutes.get(hubVpc.VpcId).push({d:branchPath,stroke:col});
-    });
-    // Add NET-to-trunk paths to hub VPC routes so they light up on highlight
-    lzVpcRoutes.get(hubVpc.VpcId).push({d:netDownPath,stroke:'var(--igw-color)'});
-    lzVpcRoutes.get(hubVpc.VpcId).push({d:trunkPath,stroke:'var(--igw-color)'});
-  }
   
   // Draw gateways for spoke VPCs (on right side of each spoke)
   spokeLayouts.forEach(spoke=>{
-    const spokeGws=pvGws[spoke.vpc.VpcId]||[];
+    const spokeGws=ownedGateways(spoke.vpc.VpcId);
     if(!spokeGws.length)return;
     
-    let sgY=spoke.y+30;
     const sgX=spoke.x+spoke.w+80; // Center in gap (was 25)
     
     spokeGws.forEach((gw,i)=>{
-      const gG=ndL.append('g').attr('class','lz-gw-node').attr('data-vpc',spoke.vpc.VpcId).attr('data-gwtype',gw.type).style('cursor','pointer');
+      const sgY=spoke.y+spokeLane.first+i*spokeLane.pitch;
+      const gG=ndL.append('g').attr('class','lz-gw-node').attr('data-map-action','open-gateway').attr('data-vpc',spoke.vpc.VpcId).attr('data-gwtype',gw.type).attr('data-gwid',gw.id).style('cursor','pointer');
       const col=gw.type==='IGW'?'var(--igw-color)':gw.type==='NAT'?'var(--nat-color)':gw.type==='VGW'?'var(--vgw-color)':'var(--text-muted)';
       const fillCol=gw.type==='IGW'?'rgba(16,185,129,.25)':gw.type==='NAT'?'rgba(251,146,60,.25)':gw.type==='VGW'?'rgba(239,68,68,.25)':'rgba(100,100,100,.25)';
       
       // Gateway circle - increased size and visibility
-      gG.append('circle').attr('cx',sgX).attr('cy',sgY).attr('r',16)
+      gG.append('circle').attr('cx',sgX).attr('cy',sgY).attr('r',spokeLane.radius)
         .attr('fill',fillCol).attr('stroke',col).attr('stroke-width',2);
-      gG.append('text').attr('x',sgX).attr('y',sgY+4).attr('text-anchor','middle')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(8px * var(--txt-scale,1))').attr('font-weight','600').attr('fill',col).text(gw.type);
-      const sgNm=gwNames[gw.id]||'';
-      const skLblTxt=sgNm||sid(gw.id);
-      const skLblY=sgY+22;
-      const skTw=skLblTxt.length*7+18;
-      gG.append('rect').attr('x',sgX-skTw/2).attr('y',skLblY-10).attr('width',skTw).attr('height',18).attr('rx',4).attr('class','gw-label-bg').attr('fill','var(--overlay-bg)').attr('stroke','var(--hover-bg)').attr('stroke-width',.5);
-      gG.append('text').attr('x',sgX).attr('y',skLblY).attr('text-anchor','middle')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(11px * var(--txt-scale,1))').attr('fill',sgNm?'var(--text-primary)':'var(--text-muted)').text(skLblTxt);
+      MapLabels.gateway(gG, {x:sgX, y:sgY, radius:spokeLane.radius, type:gw.type, color:col,
+        name:gwNames[gw.id]!==gw.id?gwNames[gw.id]:'', id:sid(gw.id), width:140});
 
       // Connection line from spoke to gateway
-      const psg=lzRouteG.append('path')
+      const psg=lzRouteG.append('path').attr('data-vid',spoke.vpc.VpcId).attr('data-gid',gw.id)
         .attr('class','route-trunk animated')
-        .attr('d',`M${spoke.x+spoke.w},${sgY} L${sgX-16},${sgY}`)
+        .attr('d',`M${spoke.x+spoke.w},${sgY} L${sgX-spokeLane.radius},${sgY}`)
         .attr('stroke',col);
       lzAllPaths.push({p:psg,vids:[spoke.vpc.VpcId],gwId:gw.id});
       if(!lzVpcRoutes.has(spoke.vpc.VpcId))lzVpcRoutes.set(spoke.vpc.VpcId,[]);
-      lzVpcRoutes.get(spoke.vpc.VpcId).push({d:`M${spoke.x+spoke.w},${sgY} L${sgX-16},${sgY}`,stroke:col});
+      lzVpcRoutes.get(spoke.vpc.VpcId).push({d:`M${spoke.x+spoke.w},${sgY} L${sgX-spokeLane.radius},${sgY}`,stroke:col});
       
       // Gateway tooltip
       const gwName=gwNames[gw.id]||sid(gw.id);
       gG.on('mouseenter',function(){
-        if(!_lzLocked) lzHlVpc(spoke.vpc.VpcId);
+        if(!_lzLocked) highlightRoutes(spoke,gw.id);
         let h='<div class="tt-title">'+esc(gwName)+'</div>';
         h+='<div class="tt-sub">'+esc(gw.type)+' Gateway</div>';
         h+='<div class="tt-sec"><div class="tt-sh">Details</div>';
         h+='<div class="tt-r">ID: <span class="i">'+esc(gw.id)+'</span></div>';
         h+='<div class="tt-r">VPC: <span class="i">'+gn(spoke.vpc,spoke.vpc.VpcId)+'</span></div>';
         h+='</div>';
+        h+=MapGatewayRoutes.tooltip(MapGatewayRoutes.destinations(gatewayRoutes.get(gw.id)));
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){
         positionTooltip(event,tt);
       }).on('mouseleave',()=>{tt.style.display='none';lzClr()})
-      .on('click',function(event){
-        event.stopPropagation();
-        const vid=spoke.vpc.VpcId;
-        if(_lzLocked&&_lzKey===vid){lzForceClr();return}
-        lzForceClr();lzHlVpc(vid);_lzLocked=true;_lzKey=vid;lzShowLock(true);
-        _lastRlType=null;_navStack=[];
-        openGatewayPanel(gw.id,gw.type,{gwNames,igws,nats,vpns,vpces,peerings,rts,subnets,subRT,pubSubs,vpcs,tgwAttachments});
-      });
+      .on('click',event=>selectGateway(event,gw,spoke));
 
-      sgY+=50;
+      if(internetGateways.has(gw.id))internetPorts.push({vid:spoke.vpc.VpcId,id:gw.id,x:sgX+spokeLane.radius,y:sgY,left:false});
     });
   });
-  
-  // Draw spoke gateway to NET connections using a shared right-side trunk
-  // Collect all spoke IGW/NAT gateways with their positions
-  const spokeInetGws=[];
-  spokeLayouts.forEach(spoke=>{
-    const spokeGws=pvGws[spoke.vpc.VpcId]||[];
-    let sgY=spoke.y+30;
-    const sgX=spoke.x+spoke.w+80; // Match actual drawing position
-    spokeGws.forEach((gw,i)=>{
-      if(gw.type==='IGW'||gw.type==='NAT'){
-        spokeInetGws.push({gw,sgX,sgY,vid:spoke.vpc.VpcId,col:gw.type==='IGW'?'var(--igw-color)':'var(--nat-color)'});
-      }
-      sgY+=50;
-    });
-  });
-  
-  if(spokeInetGws.length&&igwGws.length){
-    // Route level above all VPCs - offset each gateway to avoid overlap
-    const allVpcTops=[hubLayout.y,...spokeLayouts.map(s=>s.y)];
-    const baseRouteLevel=Math.min(...allVpcTops)-40;
 
-    // Shared trunk approach: vertical trunk to right of NET, horizontal bus to NET circle
-    const spokeTrunkX=iX+42; // Right edge of NET circle (radius 32) + 10px gap for clearance
-
-    // Track gateway index per VPC for horizontal offset
-    const vpcGwIndex={};
-
-    // Draw per-gateway paths: gateway -> exit -> routeLevel -> trunk
-    spokeInetGws.forEach((g,i)=>{
-      const vpcIdx=vpcGwIndex[g.vid]=(vpcGwIndex[g.vid]||0)+1;
-      const routeLevel=baseRouteLevel-i*16;
-      const exitX=g.sgX+25+vpcIdx*20;
-      // Path stops at the shared trunk X — no more flagpole
-      const netPath=`M${g.sgX+16},${g.sgY} L${exitX},${g.sgY} L${exitX},${routeLevel} L${spokeTrunkX},${routeLevel}`;
-      const pb=lzStructG.append('path')
-        .attr('class','route-trunk animated')
-        .attr('d',netPath)
-        .attr('stroke',g.col);
-      lzAllPaths.push({p:pb,vids:[g.vid],gwId:g.gw.id});
-      if(!lzVpcRoutes.has(g.vid))lzVpcRoutes.set(g.vid,[]);
-      lzVpcRoutes.get(g.vid).push({d:netPath,stroke:g.col});
-    });
-
-    // Shared vertical trunk from top route level down to NET center Y
-    const topRouteLevel=baseRouteLevel-(spokeInetGws.length-1)*16;
-    const trunkVert=`M${spokeTrunkX},${topRouteLevel} L${spokeTrunkX},${iY}`;
-    lzStructG.append('path')
-      .attr('class','route-trunk animated')
-      .attr('d',trunkVert)
-      .attr('stroke','var(--igw-color)');
-
-    // Horizontal connector from trunk to NET circle right edge
-    const netConn=`M${spokeTrunkX},${iY} L${iX+32},${iY}`;
-    lzStructG.append('path')
-      .attr('class','route-trunk animated')
-      .attr('d',netConn)
-      .attr('stroke','var(--igw-color)');
-
-    // Add shared trunk + connector to lzVpcRoutes for each VPC with IGW/NAT
-    // so they light up during highlights. Trim trunk to each VPC's route level range.
-    const inetVids=new Set(spokeInetGws.map(g=>g.vid));
-    inetVids.forEach(vid=>{
-      // Find this VPC's route levels (its gateways' route levels)
-      const vpcGws=spokeInetGws.filter(g=>g.vid===vid);
-      const vpcRouteLevels=vpcGws.map((g,i)=>baseRouteLevel-spokeInetGws.indexOf(g)*16);
-      const vpcTopRL=Math.min(...vpcRouteLevels);
-      // Trunk from this VPC's top route level down to NET Y
-      const vpcTrunk=`M${spokeTrunkX},${vpcTopRL} L${spokeTrunkX},${iY}`;
-      if(!lzVpcRoutes.has(vid))lzVpcRoutes.set(vid,[]);
-      lzVpcRoutes.get(vid).push({d:vpcTrunk,stroke:'var(--igw-color)'});
-      lzVpcRoutes.get(vid).push({d:netConn,stroke:'var(--igw-color)'});
+  for(const [index,port] of internetPorts.entries()){
+    const laneY=Math.min(...vL.map(v=>v.y))-50-index*12;
+    const channel=port.x+(port.left?-1:1)*(22+index*4);
+    const d=port.left?'M'+port.x+','+port.y+' H'+channel+' V'+iY+' H'+(iX+32):
+      'M'+port.x+','+port.y+' H'+channel+' V'+laneY+' H'+(iX+42)+' V'+iY+' H'+(iX+32);
+    const p=lzStructG.append('path').attr('class','route-trunk animated').attr('d',d).attr('fill','none')
+      .attr('stroke','var(--igw-color)').attr('data-net-vert','1').attr('data-gid',port.id).attr('data-vid',port.vid);
+    lzAllPaths.push({p,vids:[port.vid],gwId:port.id});
+    lzVpcRoutes.get(port.vid).push({d,stroke:'var(--igw-color)'});
+  }
+  function highlightInternet(){
+    lzHlResetNodes();lzOlL.selectAll('*').remove();g.classed('hl-active',true);
+    ndL.selectAll('.internet-node').classed('lz-hl',true);
+    ndL.selectAll('.lz-gw-node').classed('lz-hl',function(){return internetGateways.has(this.dataset.gwid)});
+    lzStructG.selectAll('[data-net-vert]').each(function(){
+      lzOlL.append('path').attr('d',this.getAttribute('d')).attr('fill','none').attr('stroke','var(--igw-color)').attr('stroke-width',4);
     });
   }
-  
+
   // VPCE summary badges per VPC
   vL.forEach(vl=>{
     const vpcVpces=vpceByVpc[vl.vpc.VpcId]||[];
     if(!vpcVpces.length)return;
     const nw=70,nh=16;
-    const gx=vl.x+nw/2+8;
+    const gx=vl.x+VP+nw/2;
     const ny=vl.y+vl.h-nh-8;
-    const eG=ndL.append('g').attr('class','vpce-summary').style('cursor','pointer');
+    const eG=ndL.append('g').attr('class','vpce-summary').attr('data-map-action','open-endpoints').style('cursor','pointer');
     eG.append('rect').attr('x',gx-nw/2).attr('y',ny).attr('width',nw).attr('height',nh).attr('rx',3)
       .attr('fill','rgba(167,139,250,.2)').attr('stroke','var(--vpce-color)').attr('stroke-width',1);
     eG.append('text').attr('x',gx).attr('y',ny+12).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -5514,28 +5070,20 @@ function renderLandingZoneMap(ctx){
       h+='</div>';
       tt.innerHTML=h;tt.style.display='block';
     }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-    .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('Endpoints')});
+    .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'Endpoints',vpcId:vl.vpc.VpcId,resources:vpcVpces.map(getMappedEndpoint)})});
   });
 
   // Private zone VPC badges
   if(zones.length>0){
-    const privZonesByVpc={};
-    zones.forEach(z=>{
-      if(z.Config?.PrivateZone&&z.VPCs){
-        z.VPCs.forEach(v=>{
-          const vid=v.VPCId||v.VpcId;
-          if(vid)(privZonesByVpc[vid]=privZonesByVpc[vid]||[]).push(z);
-        });
-      }
-    });
+    const privZonesByVpc=getPrivateZonesByVpc(zones);
     vL.forEach(vl=>{
-      const pz=privZonesByVpc[vl.vpc.VpcId];
+      const pz=privZonesByVpc.get(vl.vpc.VpcId);
       if(!pz||!pz.length)return;
       if(!vl.w||vl.w<50||!vl.h||vl.h<50) return;
       const nw=70,nh=16;
       const gx=vl.x+vl.w-nw/2-8;
       const ny=vl.y+vl.h-nh-8;
-      const dG=ndL.append('g').attr('class','dns-summary').style('cursor','pointer');
+      const dG=ndL.append('g').attr('class','dns-summary').attr('data-map-action','open-zones').style('cursor','pointer');
       dG.append('rect').attr('x',gx-nw/2).attr('y',ny).attr('width',nw).attr('height',nh).attr('rx',3)
         .attr('fill','rgba(14,165,233,.15)').attr('stroke','#0ea5e9').attr('stroke-width',1);
       dG.append('text').attr('x',gx).attr('y',ny+12).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -5546,17 +5094,17 @@ function renderLandingZoneMap(ctx){
         h+='<div class="tt-sec"><div class="tt-sh">Zones</div>';
         pz.forEach(z=>{
           const zid=z.Id.replace('/hostedzone/','');
-          h+='<div class="tt-r"><span class="i">'+esc(z.Name)+'</span> '+esc(z.ResourceRecordSetCount)+' records ['+esc(zid)+']</div>';
+          h+='<div class="tt-r"><span class="i">'+esc(z.Name)+'</span> '+esc(z.ResourceRecordSetCount)+' reported record sets ['+esc(zid)+']</div>';
         });
         h+='</div>';
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('R53')});
+      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'R53',vpcId:vl.vpc.VpcId,resources:pz})});
     });
   }
 
   // DNS Zone section below VPCs
-  let lzSectionY=maxY+40;
+  let lzSectionY=Math.max(maxY,summaryLinks.bottom)+40;
   const lzAllVpcRight=Math.max(...vL.map(v=>v.x+v.w));
   if(zones.length>0){
     const dnsY=lzSectionY;
@@ -5608,7 +5156,7 @@ function renderLandingZoneMap(ctx){
     // Records expand/collapse toggle button
     const lzTogX=40+dnsBoxW-80;
     const lzTogY=dnsY+8;
-    const lzTogG=dnsG.append('g').style('cursor','pointer');
+    const lzTogG=dnsG.append('g').attr('data-map-action','toggle-records').style('cursor','pointer');
     lzTogG.append('rect').attr('x',lzTogX).attr('y',lzTogY).attr('width',70).attr('height',20).attr('rx',4)
       .attr('fill','rgba(14,165,233,.15)').attr('stroke','#0ea5e9').attr('stroke-width',0.8);
     lzTogG.append('text').attr('x',lzTogX+35).attr('y',lzTogY+14).attr('text-anchor','middle')
@@ -5629,7 +5177,7 @@ function renderLandingZoneMap(ctx){
       const zw=lay.w;
       const zh=lay.h;
 
-      const zG=dnsG.append('g').style('cursor','pointer');
+      const zG=dnsG.append('g').style('cursor','pointer').attr('data-map-action','open-records');
       zG.append('rect').attr('x',zx).attr('y',zy).attr('width',zw).attr('height',zh).attr('rx',4)
         .attr('fill',isPub?'rgba(16,185,129,.18)':'rgba(14,165,233,.18)')
         .attr('stroke',isPub?'#10b981':'#0ea5e9').attr('stroke-width',1.5);
@@ -5642,7 +5190,7 @@ function renderLandingZoneMap(ctx){
         .attr('fill','#fff').text(isPub?'P':'R');
 
       // Zone name (full in records-expanded, truncated in compact)
-      const recLabel=z.ResourceRecordSetCount+' records';
+      const recLabel=getZoneRecordLabel(z,(lzRecsByZone[zid]||[]).length);
       const maxNameLen=lzDnsRecExp?999:Math.max(12,Math.floor((zw-80)/6));
       const dispName=lzDnsRecExp?z.Name:(z.Name.length>maxNameLen?z.Name.substring(0,maxNameLen-2)+'..':z.Name);
       zG.append('text').attr('x',zx+24).attr('y',zy+15).attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -5661,7 +5209,7 @@ function renderLandingZoneMap(ctx){
         let my=zy+18;
         zG.append('text').attr('x',zx+24).attr('y',my+14).attr('font-family','Segoe UI,system-ui,sans-serif')
           .style('font-size','calc(8px * var(--txt-scale,1))').attr('fill','var(--text-muted)')
-          .text('Zone ID: '+zid+'  |  '+z.ResourceRecordSetCount+' records  |  '+(isPub?'Public':'Private'));
+          .text('Zone ID: '+zid+'  |  '+recLabel+'  |  '+(isPub?'Public':'Private'));
         my+=14;
         if(lay.assocVpcs){
           zG.append('text').attr('x',zx+24).attr('y',my+14).attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -5704,7 +5252,7 @@ function renderLandingZoneMap(ctx){
         h+='<div class="tt-sub">'+esc(z.Name)+'</div>';
         h+='<div class="tt-sec">';
         h+='<div class="tt-r"><span class="i">Zone ID</span> '+esc(zid)+'</div>';
-        h+='<div class="tt-r"><span class="i">Records</span> '+esc(z.ResourceRecordSetCount)+'</div>';
+        h+='<div class="tt-r"><span class="i">Records</span> '+esc(recLabel)+'</div>';
         if(!isPub&&z.VPCs){
           h+='<div class="tt-sh" style="margin-top:4px">Associated VPCs</div>';
           z.VPCs.forEach(v=>{
@@ -5716,7 +5264,7 @@ function renderLandingZoneMap(ctx){
         h+='</div>';
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('R53')});
+      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'DNS Records',zone:z,resources:lzRecsByZone[zid]||[]})});
     });
     lzSectionY=dnsY+dnsBoxH+30;
   }
@@ -5745,7 +5293,7 @@ function renderLandingZoneMap(ctx){
       const bx=50+col*(s3ColW+5);
       const by=s3Y+48+row*(s3RowH+4);
 
-      const bG=s3G.append('g').style('cursor','pointer');
+      const bG=s3G.append('g').style('cursor','pointer').attr('data-map-action','open-buckets');
       bG.append('rect').attr('x',bx).attr('y',by).attr('width',s3ColW-10).attr('height',s3RowH).attr('rx',3)
         .attr('fill','rgba(234,88,12,.1)').attr('stroke','#ea580c').attr('stroke-width',0.8);
       const maxChars=Math.floor((s3ColW-20)/6);
@@ -5761,7 +5309,7 @@ function renderLandingZoneMap(ctx){
         h+='</div>';
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('S3')});
+      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'S3',resources:[bk]})});
     });
     lzSectionY=s3Y+s3BoxH+30;
   }
@@ -5791,7 +5339,7 @@ function renderLandingZoneMap(ctx){
       const cy=cfY+48+row*(cfRowH+4);
       const aliases=(d.Aliases?.Items||[]);
 
-      const cG=cfG.append('g').style('cursor','pointer');
+      const cG=cfG.append('g').style('cursor','pointer').attr('data-map-action','open-distributions');
       cG.append('rect').attr('x',cx).attr('y',cy).attr('width',cfColW-10).attr('height',cfRowH).attr('rx',3)
         .attr('fill','rgba(139,92,246,.12)').attr('stroke','#8b5cf6').attr('stroke-width',0.8);
       cG.append('text').attr('x',cx+6).attr('y',cy+12).attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -5817,7 +5365,7 @@ function renderLandingZoneMap(ctx){
         h+='</div>';
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('CF')});
+      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'CF',resources:[d]})});
     });
     lzSectionY=cfY+cfBoxH+30;
   }
@@ -5838,12 +5386,13 @@ function renderLandingZoneMap(ctx){
   });
   
   // Stats bar
-  _rlCtx={vpcs,subnets,pubSubs,rts,sgs,nacls,enis,eniByInst,igws,nats,vpces,instances,albs,tgs,peerings,vpns,volumes,snapshots,s3bk,zones,wafAcls,wafByAlb,tgByAlb,cfByAlb:cfByAlb||{},rdsInstances,ecsServices,lambdaFns,ecacheClusters,redshiftClusters,cfDistributions,instBySub,albBySub,eniBySub,rdsBySub,ecsBySub,lambdaBySub,subRT,subNacl,sgByVpc,volByInst,snapByVol,ecacheByVpc,redshiftByVpc,tgwAttachments,recsByZone:lzRecsByZone,iamRoleResources,_multiAccount,_accounts,
+  _rlCtx={vpcs,subnets,pubSubs,gwSet,rts,sgs,nacls,enis,eniByInst,igws,nats,vpces,instances,albs,tgs,peerings,vpns,volumes,snapshots,s3bk,zones,wafAcls,wafByAlb,tgByAlb,cfByAlb:cfByAlb||{},rdsInstances,ecsServices,lambdaFns,ecacheClusters,redshiftClusters,cfDistributions,instBySub,albBySub,eniBySub,rdsBySub,ecsBySub,lambdaBySub,subRT,subNacl,sgByVpc,volByInst,snapByVol,ecacheByVpc,redshiftByVpc,tgwAttachments,recsByZone:lzRecsByZone,iamRoleResources,_multiAccount,_accounts,_regions,
     cloudtrailTrails,cwAlarms,logGroups,flowLogs,configRecorders,configRules,configConformance,securityHubStds,accessAnalyzers,kmsKeys,guarddutyDetectors,secrets,ssmParams,ecrRepos,asgs,apiGateways,snsTopics,sqsQueues,flowLogsByVpc,apiGwByVpce};
-  const _hg=_buildStatsBar([{l:'VPCs',v:vpcs.length},{l:'Subnets',v:subnets.length},{l:'Public',v:pubSubs.size},{l:'Private',v:subnets.length-pubSubs.size},{l:'Gateways',v:gwSet.size},{l:'RTs',v:rts.length},{l:'NACLs',v:nacls.length},{l:'SGs',v:sgs.length},{l:'EC2',v:instances.length},{l:'ENIs',v:enis.length},{l:'ALBs',v:albs.length},{l:'TGs',v:tgs.length},{l:'RDS',v:rdsInstances.length},{l:'ECS',v:ecsServices.length},{l:'Lambda',v:lambdaFns.length},{l:'Cache',v:ecacheClusters.length},{l:'Redshift',v:redshiftClusters.length},{l:'Peering',v:peerings.length},{l:'VPNs',v:vpns.length},{l:'Endpoints',v:vpces.length},{l:'Volumes',v:volumes.length},{l:'Snapshots',v:snapshots.length},{l:'S3',v:s3bk.length},{l:'R53',v:zones.length},{l:'WAF',v:wafAcls.length},{l:'CF',v:cfDistributions.length}]);
+  const _hg=_buildStatsBar(_rlCtx);
   // Compliance chip (landing zone)
   try{const findings=_runComplianceWithCache(_rlCtx);if(findings.length)addComplianceChip(_hg,findings);_addBUDRChip(_hg)}catch(ce){console.warn('Compliance check error:',ce)}
-  if(_iamData){const _ic=(_iamData.roles?.length||0)+(_iamData.users?.length||0);if(_ic>0){const ic=document.createElement('div');ic.className='compliance-chip clean';ic.style.cssText='border-color:rgba(96,165,250,.3);background:rgba(96,165,250,.12);color:#60a5fa';const ib=document.createElement('b');ib.textContent=_ic;ic.appendChild(ib);ic.appendChild(document.createTextNode(' IAM'));ic.addEventListener('click',()=>_runAfterInteractionPaint(()=>openResourceList('IAM')));_hg.appendChild(ic)}}
+  if(_iamData){const _ic=(_iamData.roles?.length||0)+(_iamData.users?.length||0);if(_ic>0){const ic=document.createElement('div');ic.className='compliance-chip info';const ib=document.createElement('b');ib.textContent=_ic;ic.appendChild(ib);ic.appendChild(document.createTextNode(' IAM'));ic.addEventListener('click',()=>_runAfterInteractionPaint(()=>openResourceList('IAM')));_hg.appendChild(ic)}}
+  addMapContextChips(_hg,_rlCtx);
   {const sb=document.getElementById('statsBar');if(sb.querySelectorAll('.stat-chip,.compliance-chip').length===0)sb.style.display='none'}
   _depGraph=null;
   try{_renderNoteBadges()}catch(ne){console.warn('Note badges failed:',ne)}
@@ -5852,7 +5401,7 @@ function renderLandingZoneMap(ctx){
   // Diff overlay (landing zone)
   try{if(_diffMode)setTimeout(_applyDiffOverlay,150)}catch(de){console.warn('Diff overlay failed:',de)}
   document.getElementById('legend').style.display='flex';
-  document.getElementById('legend').classList.add('collapsed');
+  document.getElementById('legend').open=false;
   document.getElementById('exportBar').style.display='flex';
   document.getElementById('bottomToolbar').style.display='flex';
   _autoExpandExportBar();
@@ -5860,7 +5409,7 @@ function renderLandingZoneMap(ctx){
 }
 
 // EXECUTIVE OVERVIEW
-function renderExecutiveOverview(ctx){
+function renderExecutiveOverview(ctx,camera){
   const {vpcs,subnets,instances,albs,peerings,vpns,s3bk,zones,rdsInstances,ecsServices,
     lambdaFns,ecacheClusters,redshiftClusters,cfDistributions,subByVpc,instBySub,albBySub,
     rdsBySub,ecsBySub,lambdaBySub,pvGws,shGws,vpceByVpc,tgwAttachments,
@@ -5870,7 +5419,6 @@ function renderExecutiveOverview(ctx){
   
   // Store context for stat chip clicks
   _rlCtx=ctx;
-  _sgById=new Map();(ctx.sgs||[]).forEach(function(sg){_sgById.set(sg.GroupId,sg)});
   
   const svg=d3.select('#mapSvg');
   const W=_getMain().clientWidth,H=_getMain().clientHeight;
@@ -5883,44 +5431,27 @@ function renderExecutiveOverview(ctx){
   
   const tt=document.getElementById('tooltip');
   
-  // Per-VPC resource stats
-  const vpcStats=vpcs.map(v=>{
-    const ss=subByVpc[v.VpcId]||[];
-    let ec2=0,alb=0,rds=0,ecs=0,fn=0,eniC=0,volC=0;
-    ss.forEach(s=>{
-      ec2+=(instBySub[s.SubnetId]||[]).length;
-      alb+=(albBySub[s.SubnetId]||[]).length;
-      rds+=(rdsBySub[s.SubnetId]||[]).length;
-      ecs+=(ecsBySub[s.SubnetId]||[]).length;
-      fn+=(lambdaBySub[s.SubnetId]||[]).length;
-      eniC+=(eniBySub[s.SubnetId]||[]).length;
-      (instBySub[s.SubnetId]||[]).forEach(i=>{volC+=(volByInst[i.InstanceId]||[]).length});
-    });
-    const sgC=(sgByVpc[v.VpcId]||[]).length;
-    const gws=(pvGws[v.VpcId]||[]);
-    const vpceCount=(vpceByVpc[v.VpcId]||[]).length;
-    const region=ss.find(s=>s.AvailabilityZone)?.AvailabilityZone?.replace(/[a-z]$/,'')||'';
-    return {vpc:v,subCount:ss.length,ec2,alb,rds,ecs,fn,eniC,volC,sgC,total:ec2+alb+rds+ecs+fn,gwCount:gws.length,vpceCount,region};
-  });
-  
+  ctx._postureSources=_capturePostureSources(ctx);
+  const vpcStats=buildExecutiveVpcStats(ctx);
+
   // Layout VPC cards in grid
-  const CARD_W=300,CARD_H=220,CARD_GAP=40,COLS=Math.max(2,Math.min(4,Math.ceil(Math.sqrt(vpcs.length))));
+  const CARD_GAP=40,COLS=Math.max(2,Math.min(4,Math.ceil(Math.sqrt(vpcs.length))));
   const startX=60;
   const _hdrStats=[
     {l:'VPCs',v:vpcs.length,t:'VPCs',c:'#7C3AED'},
     {l:'Subnets',v:subnets.length,t:'Subnets',c:'#06b6d4'},
     {l:'EC2',v:instances.length,t:'EC2',c:'#10b981'},
-    {l:'ALB',v:albs.length,t:'ALBs',c:'#38bdf8'},
+    {l:'LB',v:albs.length,t:'ALBs',c:'#38bdf8'},
     {l:'RDS',v:rdsInstances.length,t:'RDS',c:'#3b82f6'},
     {l:'ECS',v:ecsServices.length,t:'ECS',c:'#f97316'},
-    {l:'Lambda',v:lambdaFns.length,t:'Lambda',c:'#a855f7'},
+    {l:'VPC Lambda',v:lambdaFns.length,t:'Lambda',c:'#a855f7'},
     {l:'ENI',v:enis.length,t:'ENIs',c:'#64748b'},
     {l:'SG',v:sgs.length,t:'SGs',c:'#eab308'},
     {l:'VOL',v:volumes.length,t:'Volumes',c:'#f59e0b'},
     {l:'S3',v:s3bk.length,t:'S3',c:'#ea580c'},
     {l:'R53',v:zones.length,t:'R53',c:'#06b6d4'},
     {l:'CloudFront',v:cfDistributions.length,t:'CF',c:'#8b5cf6'},
-    {l:'TGW',v:shGws.filter(g2=>g2.type==='TGW').length,t:'Gateways',c:'#ec4899'},
+    {l:'TGW',v:shGws.filter(g2=>g2.type==='TGW').length,t:{type:'Gateways',gatewayType:'TGW'},c:'#ec4899'},
     {l:'VPN',v:vpns?.length||0,t:'VPNs',c:'#ef4444'},
     {l:'Peering',v:peerings.length,t:'Peering',c:'#fb923c'},
     {l:'Snapshots',v:snapshots.length,t:'Snapshots',c:'#94a3b8'},
@@ -5928,11 +5459,18 @@ function renderExecutiveOverview(ctx){
     {l:'ElastiCache',v:ecacheClusters.length,t:'Cache',c:'#ef4444'},
     {l:'Redshift',v:redshiftClusters.length,t:'Redshift',c:'#dc2626'}
   ].filter(s=>s.v>0);
-  const _hdrCols=8,_hdrCardW=58,_hdrCardH=38,_hdrGapX=6,_hdrGapY=6;
+  const _regions=new Set(vpcStats.map(vs=>vs.region).filter(Boolean));
+  const _regionLabel=_regions.size===1?[..._regions][0]:(_regions.size>1?'Multi-Region':'');
+  for(const tile of _hdrStats)tile.caption=tile.l+(mapCountCollection(tile.t)&&mapCollectionState(ctx,mapCountCollection(tile.t))!=='complete'?' loaded':'');
+  const layout=executiveLayout(vpcStats,_hdrStats,_regionLabel,gTxtScale), card=layout.card;
+  const CARD_W=card.width,CARD_H=card.height;
+  const _hdrCols=8,_hdrCardW=layout.tileWidth,_hdrCardH=layout.tileHeight,_hdrGapX=6,_hdrGapY=6;
   const _hdrRows=Math.ceil(_hdrStats.length/_hdrCols);
   const _hdrGridH=_hdrRows*(_hdrCardH+_hdrGapY);
-  const _hdrH=32+_hdrGridH+30+16;
-  const _hdrTotalW=Math.min(_hdrStats.length,_hdrCols)*(_hdrCardW+_hdrGapX)-_hdrGapX+24;
+  const mapHasGaps=getMapCollectionGaps(ctx).length>0;
+  const gapNote=mapHasGaps?Math.ceil(14*gTxtScale)+4:0;
+  const _hdrH=layout.titleHeight+gapNote+_hdrGridH+layout.findingsHeight+14;
+  const _hdrTotalW=layout.headerWidth;
   const startY=_hdrH+20;
   
   const vpcPositions=new Map();
@@ -5946,158 +5484,104 @@ function renderExecutiveOverview(ctx){
   // Draw connections first (behind cards)
   const connG=g.append('g').attr('class','exec-connections');
   
-  // Peering connections
-  peerings.forEach(p=>{
-    const aVpc=p.AccepterVpcInfo?.VpcId,rVpc=p.RequesterVpcInfo?.VpcId;
-    const pa=vpcPositions.get(aVpc),pr=vpcPositions.get(rVpc);
-    if(!pa||!pr)return;
-    const mx=(pa.cx+pr.cx)/2,my=(pa.cy+pr.cy)/2;
-    connG.append('path').attr('d',`M${pa.cx},${pa.cy} Q${mx},${my-30} ${pr.cx},${pr.cy}`)
-      .attr('fill','none').attr('stroke','var(--pcx-color)').attr('stroke-width',2)
-      .attr('stroke-dasharray','8 4').attr('opacity',.6);
-    connG.append('circle').attr('cx',mx).attr('cy',my-15).attr('r',10)
-      .attr('fill','var(--bg-card)').attr('stroke','var(--pcx-color)').attr('stroke-width',1);
-    connG.append('text').attr('x',mx).attr('y',my-11).attr('text-anchor','middle')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6px * var(--txt-scale,1))').attr('fill','var(--pcx-color)').text('PCX');
-  });
-  
-  // TGW connections (shared gateways connect to all VPCs that route through them)
-  const tgwVpcs=new Map();
-  shGws.filter(g2=>g2.type==='TGW').forEach(tgw=>{
-    const connected=[];
-    vpcs.forEach(v=>{
-      const ss=subByVpc[v.VpcId]||[];
-      const rts2=ctx.rts.filter(rt=>rt.VpcId===v.VpcId||(rt.Associations||[]).some(a=>ss.some(s=>s.SubnetId===a.SubnetId)));
-      const hasTgw=rts2.some(rt=>(rt.Routes||[]).some(r=>r.TransitGatewayId===tgw.id));
-      if(hasTgw)connected.push(v.VpcId);
-    });
-    if(connected.length>1) tgwVpcs.set(tgw.id,connected);
-  });
-  
-  // Draw TGW hub if present
-  tgwVpcs.forEach((vids,tgwId)=>{
-    let hubX=0,hubY=0,cnt=0;
-    vids.forEach(vid=>{const p=vpcPositions.get(vid);if(p){hubX+=p.cx;hubY+=p.cy;cnt++}});
-    if(!cnt)return;
-    hubX/=cnt;hubY/=cnt;
-    
-    // TGW node
-    connG.append('circle').attr('cx',hubX).attr('cy',hubY).attr('r',22)
-      .attr('fill','var(--bg-card)').attr('stroke','var(--tgw-color)').attr('stroke-width',2);
-    connG.append('text').attr('x',hubX).attr('y',hubY+3).attr('text-anchor','middle')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('font-weight','700')
-      .attr('fill','var(--tgw-color)').text('TGW');
-    
-    // Spokes to VPCs
-    vids.forEach(vid=>{
-      const p=vpcPositions.get(vid);if(!p)return;
-      connG.append('line').attr('x1',hubX).attr('y1',hubY).attr('x2',p.cx).attr('y2',p.cy)
-        .attr('stroke','var(--tgw-color)').attr('stroke-width',1.5).attr('stroke-dasharray','6 3').attr('opacity',.4);
-    });
-  });
-  
+  const summaryLayouts=vpcStats.map(vs=>({vpc:vs.vpc,...vpcPositions.get(vs.vpc.VpcId),w:CARD_W,h:CARD_H}));
+  drawMapSummaryLinks({layouts:summaryLayouts,topology:getMapTopology(ctx),lines:connG,nodes:connG,
+    onSelect:id=>{_lastRlType=null;_navStack=[];openGatewayPanel(id,'TGW',ctx)}});
+
   // Draw VPC cards
   const cardG=g.append('g').attr('class','exec-cards');
   
   vpcStats.forEach((vs,i)=>{
     const pos=vpcPositions.get(vs.vpc.VpcId);
     const cx=pos.x,cy=pos.y;
-    const cG=cardG.append('g').attr('class','exec-card').attr('data-vpc-id',vs.vpc.VpcId).style('cursor','pointer');
+    const cG=cardG.append('g').attr('class','exec-card').attr('data-map-action','open-vpcs').attr('data-vpc-id',vs.vpc.VpcId).style('cursor','pointer');
     
+    function showCount(event,type,resources){
+      event.stopPropagation();
+      openResourceList({type,vpcId:vs.vpc.VpcId,scope:vs.vpc,resources});
+    }
+
     // Card background
     cG.append('rect').attr('x',cx).attr('y',cy).attr('width',CARD_W).attr('height',CARD_H)
       .attr('rx',6).attr('fill','rgba(30,41,59,.85)').attr('stroke','var(--vpc-stroke)').attr('stroke-width',1.5);
     
     // Header bar
-    cG.append('rect').attr('x',cx).attr('y',cy).attr('width',CARD_W).attr('height',32)
+    cG.append('rect').attr('x',cx).attr('y',cy).attr('width',CARD_W).attr('height',card.header)
       .attr('rx',6).attr('fill','rgba(59,130,246,.12)');
-    cG.append('rect').attr('x',cx).attr('y',cy+26).attr('width',CARD_W).attr('height',6)
+    cG.append('rect').attr('x',cx).attr('y',cy+card.header-6).attr('width',CARD_W).attr('height',6)
       .attr('fill','rgba(59,130,246,.12)');
     
-    // VPC name
-    cG.append('text').attr('x',cx+12).attr('y',cy+20)
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(11px * var(--txt-scale,1))').attr('font-weight','700')
-      .attr('fill','var(--text-primary)').text(gn(vs.vpc,vs.vpc.VpcId));
-    
-    // Region tag
-    if(vs.region){
-      cG.append('text').attr('x',cx+CARD_W-10).attr('y',cy+20).attr('text-anchor','end')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','var(--text-muted)').text(vs.region);
-    }
+    drawExecutiveHeading(cG,cx,cy,card,card.names[i],vs.region);
     
     // CIDR
-    cG.append('text').attr('x',cx+12).attr('y',cy+48)
+    cG.append('text').attr('x',cx+12).attr('y',cy+card.header+card.metadata/2).attr('dominant-baseline','central')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(8px * var(--txt-scale,1))').attr('fill','var(--text-muted)')
       .text(vs.vpc.CidrBlock||'N/A');
     
     // Subnet count
-    cG.append('text').attr('x',cx+CARD_W-10).attr('y',cy+48).attr('text-anchor','end')
+    cG.append('text').attr('x',cx+CARD_W-10).attr('y',cy+card.header+card.metadata/2).attr('dominant-baseline','central').attr('data-map-action','vpc-subnets').attr('text-anchor','end')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(8px * var(--txt-scale,1))').attr('fill','var(--text-secondary)')
-      .text(vs.subCount+' subnet'+(vs.subCount!==1?'s':''));
+      .text(mapCollectionState(ctx,'subnets',vs.vpc)==='complete'?vs.subnets.length+' subnet'+(vs.subnets.length!==1?'s':''):vs.subnets.length?vs.subnets.length+' subnets loaded':'Subnets unknown')
+      .on('click',event=>showCount(event,'Subnets',vs.subnets));
     
     // Resource bars
-    const barY=cy+62;
-    const resTypes=[
-      {label:'EC2',count:vs.ec2,col:'#10b981',rlType:'EC2'},
-      {label:'ALB',count:vs.alb,col:'#38bdf8',rlType:'ALBs'},
-      {label:'RDS',count:vs.rds,col:'#3b82f6',rlType:'RDS'},
-      {label:'ECS',count:vs.ecs,col:'#f97316',rlType:'ECS'},
-      {label:'Lambda',count:vs.fn,col:'#a855f7',rlType:'Lambda'},
-      {label:'ENI',count:vs.eniC,col:'#64748b',rlType:'ENIs'},
-      {label:'VOL',count:vs.volC,col:'#f59e0b',rlType:'Volumes'},
-      {label:'SG',count:vs.sgC,col:'#eab308',rlType:'SGs'}
-    ].filter(r=>r.count>0);
-    
-    const maxCount=Math.max(1,...resTypes.map(r=>r.count));
-    const barMaxW=CARD_W-80;
-    
+    const barY=cy+card.header+card.metadata+4;
+    const resTypes=vs.bars.filter(bar=>bar.resources.length);
+    const maxCount=Math.max(1,...resTypes.map(bar=>bar.resources.length));
+    const barMaxW=CARD_W-card.barLabelWidth-card.valueWidth-12;
+
     resTypes.forEach((rt,ri)=>{
-      const by=barY+ri*16;
-      const barG=cG.append('g').style('cursor','pointer');
-      barG.append('rect').attr('x',cx).attr('y',by-1).attr('width',CARD_W).attr('height',15)
+      const by=barY+ri*card.row;
+      const barG=cG.append('g').style('cursor','pointer').attr('data-map-action','vpc-'+rt.type.toLowerCase());
+      barG.append('rect').attr('x',cx).attr('y',by).attr('width',CARD_W).attr('height',card.row-1)
         .attr('fill','transparent');
-      barG.append('text').attr('x',cx+12).attr('y',by+9)
+      barG.append('text').attr('x',cx+12).attr('y',by+card.row/2).attr('dominant-baseline','central')
         .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6.5px * var(--txt-scale,1))').attr('fill',rt.col).text(rt.label);
-      barG.append('rect').attr('x',cx+52).attr('y',by+1).attr('width',barMaxW).attr('height',9)
+      barG.append('rect').attr('x',cx+card.barLabelWidth).attr('y',by+card.row/2-4.5).attr('width',barMaxW).attr('height',9)
         .attr('rx',2).attr('fill','rgba(255,255,255,.03)');
-      const bw=Math.max(4,(rt.count/maxCount)*barMaxW);
-      barG.append('rect').attr('x',cx+52).attr('y',by+1).attr('width',bw).attr('height',9)
+      const bw=Math.max(4,(rt.resources.length/maxCount)*barMaxW);
+      barG.append('rect').attr('x',cx+card.barLabelWidth).attr('y',by+card.row/2-4.5).attr('width',bw).attr('height',9)
         .attr('rx',2).attr('fill',rt.col).attr('fill-opacity',.3);
-      barG.append('text').attr('x',cx+54+bw).attr('y',by+9)
+      barG.append('text').attr('x',cx+CARD_W-12).attr('text-anchor','end').attr('y',by+card.row/2).attr('dominant-baseline','central')
         .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6.5px * var(--txt-scale,1))').attr('font-weight','600')
-        .attr('fill',rt.col).text(rt.count);
-      barG.on('click',function(event){event.stopPropagation();openResourceList(rt.rlType)});
+        .attr('fill',rt.col).text(rt.resources.length);
+      barG.on('click',event=>showCount(event,rt.type,rt.resources));
       barG.on('mouseenter',function(){d3.select(this).selectAll('rect').filter(function(d,i){return i===2}).attr('fill-opacity',.6)})
         .on('mouseleave',function(){d3.select(this).selectAll('rect').filter(function(d,i){return i===2}).attr('fill-opacity',.3)});
     });
     
     // Gateway summary at bottom
-    const gwY=cy+CARD_H-18;
+    const gwY=cy+CARD_H-card.footer/2-3;
     let gwX=cx+12;
-    if(vs.gwCount){
-      const gwG2=cG.append('g').style('cursor','pointer');
-      gwG2.append('text').attr('x',gwX).attr('y',gwY)
+    if(vs.gateways.length){
+      const gwG2=cG.append('g').style('cursor','pointer').attr('data-map-action','vpc-gateways');
+      gwG2.append('text').attr('x',gwX).attr('y',gwY).attr('dominant-baseline','central')
         .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6.5px * var(--txt-scale,1))').attr('fill','var(--text-muted)')
-        .text(vs.gwCount+' gateway'+(vs.gwCount!==1?'s':''));
-      gwG2.on('click',function(event){event.stopPropagation();openResourceList('Gateways')});
-      gwX+=vs.gwCount.toString().length*6+50;
+        .text(vs.gateways.length+' gateway'+(vs.gateways.length!==1?'s':''));
+      gwG2.append('title').text('Gateways for this VPC. Shared transit and peering targets and VPC endpoints are counted separately.');
+      gwG2.on('click',event=>showCount(event,'Gateways',vs.gateways));
+      gwX+=layout.measure(vs.gateways.length+' gateway'+(vs.gateways.length!==1?'s':''),6.5)+12;
     }
-    if(vs.vpceCount){
-      const vpceG2=cG.append('g').style('cursor','pointer');
-      vpceG2.append('text').attr('x',gwX).attr('y',gwY)
+    if(vs.endpoints.length){
+      const vpceG2=cG.append('g').style('cursor','pointer').attr('data-map-action','vpc-endpoints');
+      vpceG2.append('text').attr('x',gwX).attr('y',gwY).attr('dominant-baseline','central')
         .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6.5px * var(--txt-scale,1))').attr('fill','var(--text-muted)')
-        .text(vs.vpceCount+' endpoint'+(vs.vpceCount!==1?'s':''));
-      vpceG2.on('click',function(event){event.stopPropagation();openResourceList('Endpoints')});
+        .text(vs.endpoints.length+' endpoint'+(vs.endpoints.length!==1?'s':''));
+      vpceG2.on('click',event=>showCount(event,'Endpoints',vs.endpoints));
     }
     
     // Total resources badge
     if(vs.total>0){
-      const tw=vs.total.toString().length*6+30;
-      cG.append('rect').attr('x',cx+CARD_W-tw-8).attr('y',gwY-10).attr('width',tw).attr('height',14)
+      const badge=cG.append('g').attr('data-map-action','vpc-total').on('click',event=>{
+        event.stopPropagation();
+        openResourceList({type:'VPC Resources',vpcId:vs.vpc.VpcId,groups:resTypes});
+      });
+      const tw=layout.measure(vs.total+' listed',7,700)+12, th=Math.ceil(10*gTxtScale)+6;
+      badge.append('rect').attr('x',cx+CARD_W-tw-8).attr('y',gwY-th/2).attr('width',tw).attr('height',th)
         .attr('rx',3).attr('fill','rgba(99,102,241,.15)').attr('stroke','rgba(99,102,241,.4)').attr('stroke-width',.5);
-      cG.append('text').attr('x',cx+CARD_W-tw/2-8).attr('y',gwY+1).attr('text-anchor','middle')
+      badge.append('text').attr('x',cx+CARD_W-tw/2-8).attr('y',gwY).attr('dominant-baseline','central').attr('text-anchor','middle')
         .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('font-weight','700')
-        .attr('fill','#818cf8').text(vs.total+' total');
+        .attr('fill','#818cf8').text(vs.total+' listed');
     }
     
     // Tooltip on hover
@@ -6107,47 +5591,51 @@ function renderExecutiveOverview(ctx){
       h+='<div class="tt-sec"><div class="tt-sh">Overview</div>';
       h+='<div class="tt-r">CIDR: <span class="i">'+esc(vs.vpc.CidrBlock)+'</span></div>';
       h+='<div class="tt-r">Region: <span class="i">'+esc(vs.region||'Unknown')+'</span></div>';
-      h+='<div class="tt-r">Subnets: <span class="i">'+vs.subCount+'</span></div>';
-      h+='<div class="tt-r">Total Resources: <span class="i">'+vs.total+'</span></div>';
+      h+='<div class="tt-r">Subnets: <span class="i">'+vs.subnets.length+'</span></div>';
+      h+='<div class="tt-r">Resources in listed categories: <span class="i">'+vs.total+'</span></div>';
       h+='</div>';
       tt.innerHTML=h;tt.style.display='block';
     }).on('mousemove',function(event){
       positionTooltip(event,tt);
     }).on('mouseleave',()=>{tt.style.display='none'})
-    .on('click',function(){openResourceList('VPCs')});
+    .on('click',function(event){event.stopPropagation();openResourceList({type:'VPCs',resources:[vs.vpc]})});
   });
   
   const hdrG=g.append('g');
   const _hdrX=startX-12,_hdrY=8;
   hdrG.append('rect').attr('x',_hdrX).attr('y',_hdrY).attr('width',_hdrTotalW).attr('height',_hdrH)
     .attr('rx',8).attr('fill','rgba(17,24,39,.85)').attr('stroke','var(--border)');
-  hdrG.append('text').attr('x',startX).attr('y',_hdrY+22)
+  hdrG.append('text').attr('x',startX).attr('y',_hdrY+layout.titleHeight/2).attr('dominant-baseline','central')
     .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(14px * var(--txt-scale,1))').attr('font-weight','700')
     .attr('fill','var(--text-primary)').text('Executive Overview');
-  const _regions=new Set(vpcStats.map(vs=>vs.region).filter(Boolean));
-  const _regionLabel=_regions.size===1?[..._regions][0]:(_regions.size>1?'Multi-Region':'');
+  if(mapHasGaps)hdrG.append('text').attr('class','map-collection-gap').attr('x',startX)
+    .attr('y',_hdrY+layout.titleHeight+gapNote/2).attr('dominant-baseline','central').attr('font-size',10*gTxtScale)
+    .attr('fill','var(--text-secondary)').text('Incomplete collection');
   if(_regionLabel){
-    hdrG.append('text').attr('x',_hdrX+_hdrTotalW-12).attr('y',_hdrY+22).attr('text-anchor','end')
+    hdrG.append('text').attr('x',_hdrX+_hdrTotalW-12).attr('y',_hdrY+layout.titleHeight/2).attr('dominant-baseline','central').attr('text-anchor','end')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))')
       .attr('fill','var(--text-muted)').text(_regionLabel);
   }
-  const _gridY=_hdrY+32;
+  const _gridY=_hdrY+layout.titleHeight+gapNote;
   _hdrStats.forEach((s,i)=>{
     const col=i%_hdrCols,row=Math.floor(i/_hdrCols);
     const cx=startX+col*(_hdrCardW+_hdrGapX);
     const cy=_gridY+row*(_hdrCardH+_hdrGapY);
-    const mcG=hdrG.append('g').style('cursor','pointer');
+    const mcG=hdrG.append('g').style('cursor','pointer').attr('data-map-action','header-'+(typeof s.t==='string'?s.t.toLowerCase():'tgw'));
     mcG.append('rect').attr('x',cx).attr('y',cy).attr('width',_hdrCardW).attr('height',_hdrCardH)
       .attr('rx',4).attr('fill','rgba(255,255,255,.03)').attr('class','hdr-stat-bg');
     mcG.append('rect').attr('x',cx).attr('y',cy+4).attr('width',3).attr('height',_hdrCardH-8)
       .attr('fill',s.c).attr('rx',1);
-    mcG.append('text').attr('x',cx+10).attr('y',cy+16)
+    mcG.append('text').attr('x',cx+10).attr('y',cy+4+layout.valueHeight/2).attr('dominant-baseline','central')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(12px * var(--txt-scale,1))').attr('font-weight','700')
       .attr('fill',s.c).text(s.v);
-    mcG.append('text').attr('x',cx+10).attr('y',cy+28)
+    mcG.append('text').attr('x',cx+10).attr('y',cy+6+layout.valueHeight+layout.labelHeight/2).attr('dominant-baseline','central')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))')
-      .attr('fill','var(--text-muted)').text(s.l);
-    mcG.on('click',function(){openResourceList(s.t)});
+      .attr('fill','var(--text-muted)').text(s.caption);
+    mcG.on('click', function(event) {
+      event.stopPropagation();
+      openResourceList(s.t);
+    });
     mcG.on('mouseenter',function(){d3.select(this).select('.hdr-stat-bg').attr('fill','rgba(255,255,255,.08)')})
       .on('mouseleave',function(){d3.select(this).select('.hdr-stat-bg').attr('fill','rgba(255,255,255,.03)')});
   });
@@ -6156,14 +5644,14 @@ function renderExecutiveOverview(ctx){
   try{_compFindings=_runComplianceWithCache(_rlCtx)||[]}catch(e){console.warn('Compliance checks failed:',e)}
   const _compN=_compFindings.length;
   const _compColor=_compN===0?'#22c55e':_compN<=20?'#eab308':_compN<=50?'#f97316':'#ef4444';
-  const _compG=hdrG.append('g').style('cursor','pointer');
-  _compG.append('rect').attr('x',startX).attr('y',_compY).attr('width',_hdrTotalW-24).attr('height',22)
+  const _compG=hdrG.append('g').style('cursor','pointer').attr('data-map-action','findings');
+  _compG.append('rect').attr('x',startX).attr('y',_compY).attr('width',_hdrTotalW-24).attr('height',layout.findingsHeight)
     .attr('rx',4).attr('fill','rgba(255,255,255,.03)').attr('class','comp-bar-bg');
-  _compG.append('circle').attr('cx',startX+12).attr('cy',_compY+11).attr('r',4).attr('fill',_compColor);
-  _compG.append('text').attr('x',startX+22).attr('y',_compY+15)
+  _compG.append('circle').attr('cx',startX+12).attr('cy',_compY+layout.findingsHeight/2).attr('r',4).attr('fill',_compColor);
+  _compG.append('text').attr('x',startX+22).attr('y',_compY+layout.findingsHeight/2).attr('dominant-baseline','central')
     .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(9px * var(--txt-scale,1))')
-    .attr('fill',_compColor).text(_compN===0?'No findings':_compN+' finding'+(_compN===1?'':'s'));
-  _compG.on('click',function(){renderCompliancePanel(_compFindings)});
+    .attr('fill',_compColor).text(_compN===0?'No confirmed findings':_compN+' finding'+(_compN===1?'':'s'));
+  _compG.on('click',function(event){event.stopPropagation();openMapCompliance(_compFindings)});
   _compG.on('mouseenter',function(){d3.select(this).select('.comp-bar-bg').attr('fill','rgba(255,255,255,.08)')})
     .on('mouseleave',function(){d3.select(this).select('.comp-bar-bg').attr('fill','rgba(255,255,255,.03)')});
   
@@ -6173,61 +5661,106 @@ function renderExecutiveOverview(ctx){
   // Show legend but auto-collapse it
   const leg=document.getElementById('legend');
   leg.style.display='flex';
-  leg.classList.add('collapsed');
+  leg.open=false;
   document.getElementById('exportBar').style.display='flex';
   document.getElementById('bottomToolbar').style.display='flex';
   _autoExpandExportBar();
-  _fitMapWhenReady();
+  if(camera){MapLabels.layout(svg.node());_setZoomState(svg,g,camera,true)}else _fitMapWhenReady();
 }
 
 var _renderMapTimer=null;
-var _prebuiltCtx=null;
+var _mapRenderRevision=0;
+var _onScopeRendered=null;
 var _parseCache={};
-function _quickHash(s){return s.length+':'+s.slice(0,64)+':'+s.slice(-64)}
 function _cachedParse(id){
   const el=document.getElementById(id);
   const val=el?el.value:'';
   if(!val||!val.trim()){delete _parseCache[id];return null}
-  const hash=_quickHash(val);
-  if(_parseCache[id]&&_parseCache[id].hash===hash)return _parseCache[id].parsed;
+  if (_parseCache[id] && _parseCache[id].source === val) return _parseCache[id].parsed;
   const parsed=safeParse(val);
-  _parseCache[id]={hash:hash,parsed:parsed};
+  _parseCache[id]={source:val,parsed:parsed};
   return parsed;
 }
+function _showAmbiguousMapIdentities(ctx) {
+  if (!ctx || !hasOverlappingNetworkIds(ctx)) return;
+  const root = d3.select('#mapSvg .map-root');
+  if (root.empty()) return;
+  root.selectAll('*').remove();
+  const layer = root.append('g').attr('class','nodes-layer').attr('fill','var(--text-primary,currentColor)');
+  layer.append('text').attr('class','map-ambiguity-note').attr('y',20)
+    .text('Relationships withheld: network IDs overlap across accounts or regions.');
+  layer.append('text').attr('class','map-ambiguity-note').attr('y',45)
+    .text('Open one inventory separately to view its topology. VPC identities from this inventory:');
+  (ctx.vpcs || []).forEach((vpc, i) => {
+    const row = layer.append('g').attr('class','vpc-group').attr('data-vpc-id',vpc.VpcId);
+    const name = (vpc.Tags || []).find(tag => tag.Key === 'Name')?.Value;
+    const owner = vpc._accountId || vpc.OwnerId || 'Owner unknown';
+    row.append('text').attr('y',85 + i * 26).text([owner, vpc._region, vpc.VpcId, name].filter(Boolean).join(' · '));
+  });
+  const box = root.node().getBBox();
+  _setMapContentBounds({x:box.x - 20, y:box.y - 20, width:box.width + 40, height:box.height + 40});
+  _fitMapWhenReady();
+}
+
 function invalidateParseCache(){_parseCache={}}
+function discardActiveMap(){
+  discardViewedSnapshot();
+  if(_multiViewMode)exitMultiView(false);
+  else resetScopedMapSelection();
+  if(_renderMapTimer)clearTimeout(_renderMapTimer);
+  _renderMapTimer=null;
+  ++_mapRenderRevision;
+  _rlCtx=null;_mergedCtx=null;
+  _cancelMapZoomAnimation();
+  document.getElementById('loadingOverlay').style.display='none';
+  _setMapMoving(false);
+  _setMapRendering(false);
+}
 function renderMap(cb){
+  if(_collectorEditPending&&_multiViewMode&&!_designMode){_remergeAndRender(cb);return}
   _importedReportData=null;
   if(_renderMapTimer){clearTimeout(_renderMapTimer);_renderMapTimer=null}
   _cancelMapZoomAnimation();
   _setMapMoving(true);
   _setMapRendering(true);
-  // In merge mode, always use the prebuilt merged context (avoid textarea re-parse divergence)
-  if(_multiViewMode&&_mergedCtx&&!_prebuiltCtx&&!_designMode)_prebuiltCtx=_mergedCtx;
+  const revision=++_mapRenderRevision;
+  const scopeRevision=_mergeRevision;
+  const isCurrent=()=>revision===_mapRenderRevision && scopeRevision===_mergeRevision;
+  const sourceContext=_multiViewMode && !_designMode ? _mergedCtx : null;
   const overlay=document.getElementById('loadingOverlay');
   overlay.style.display='flex';
   _renderMapTimer=setTimeout(()=>{
     _renderMapTimer=null;
     requestAnimationFrame(()=>{setTimeout(async()=>{
+      if(!isCurrent())return;
       try{
-        await _renderMapInner();
+        await _renderMapInner(sourceContext,isCurrent);
+        if(isCurrent())_showAmbiguousMapIdentities(_rlCtx);
       }finally{
-        overlay.style.display='none';
-        _setMapMoving(false);
-        _setMapRendering(false);
-        if(typeof cb==='function')cb();
+        if(isCurrent()){
+          overlay.style.display='none';
+          _setMapMoving(false);
+          _setMapRendering(false);
+          const finishScope=_onScopeRendered;
+          _onScopeRendered=null;
+          if(finishScope)finishScope();
+          if(typeof cb==='function')cb();
+        }
       }
     },0)});
   },50);
 }
 function _yieldMain(){return new Promise(function(r){setTimeout(r,0)})}
-async function _renderMapInner(){
+async function _renderMapInner(sourceContext,isCurrent){
+  _invalidateInventoryData();
+  document.getElementById('hlLockInd').style.display='none';
   try{
   const _t0=performance.now();
   const svg=d3.select('#mapSvg');svg.selectAll('*').remove();svg.style('display','block');
   document.getElementById('emptyState').style.display='none';
   document.getElementById('landingDash').style.display='none';
 
-  // PERF: If a prebuilt context exists (from merge), use it directly — skip all parsing
+  // PERF: If a prebuilt context exists (from merge), use it directly / skip all parsing
   let vpcs,subnets,rts,sgs,nacls,enis,igws,nats,vpces,instances,albs,tgs,peerings,vpns;
   let volumes,snapshots,s3bk,zones,wafAcls,rdsInstances,ecsServices,lambdaFns;
   let ecacheClusters,redshiftClusters,tgwAttachments,cfDistributions;
@@ -6237,8 +5770,8 @@ async function _renderMapInner(){
   let recsByZoneMap={};
   const userAccount=(document.getElementById('accountLabel')||{}).value||'';
   let _pbMaps=null; // prebuilt index maps (skip rebuild when available)
-  if(_prebuiltCtx){
-    const pc=_prebuiltCtx;_prebuiltCtx=null;
+  if(sourceContext){
+    const pc=sourceContext;
     vpcs=pc.vpcs||[];subnets=pc.subnets||[];rts=pc.rts||[];sgs=pc.sgs||[];
     nacls=pc.nacls||[];enis=pc.enis||[];igws=pc.igws||[];nats=pc.nats||[];
     vpces=pc.vpces||[];instances=pc.instances||[];albs=pc.albs||[];tgs=pc.tgs||[];
@@ -6261,7 +5794,7 @@ async function _renderMapInner(){
       ecacheByVpc:pc.ecacheByVpc||{},redshiftByVpc:pc.redshiftByVpc||{},
       wafByAlb:pc.wafByAlb||{},tgByAlb:pc.tgByAlb||{},cfByAlb:pc.cfByAlb||{}};
   }else{
-  // parse all 18 inputs (cached — skips JSON.parse if textarea unchanged)
+  // parse all 18 inputs (cached / skips JSON.parse if textarea unchanged)
   vpcs=ext(_cachedParse('in_vpcs'),['Vpcs']);
   subnets=ext(_cachedParse('in_subnets'),['Subnets']);
   rts=ext(_cachedParse('in_rts'),['RouteTables']);
@@ -6269,6 +5802,7 @@ async function _renderMapInner(){
   nacls=ext(_cachedParse('in_nacls'),['NetworkAcls']);
   enis=ext(_cachedParse('in_enis'),['NetworkInterfaces']);
   await _yieldMain(); // yield after first batch of parses
+  if(!isCurrent())return;
   igws=ext(_cachedParse('in_igws'),['InternetGateways']);
   nats=ext(_cachedParse('in_nats'),['NatGateways']);
   vpces=ext(_cachedParse('in_vpces'),['VpcEndpoints']);
@@ -6291,10 +5825,11 @@ async function _renderMapInner(){
   volumes=ext(_cachedParse('in_vols'),['Volumes']);
   snapshots=ext(_cachedParse('in_snaps'),['Snapshots']);
   await _yieldMain(); // yield after second batch of parses
+  if(!isCurrent())return;
   let s3raw=_cachedParse('in_s3');s3bk=s3raw?ext(s3raw,['Buckets']):[];
   zones=ext(_cachedParse('in_r53'),['HostedZones']);
   const allRecSets=ext(_cachedParse('in_r53records'),['ResourceRecordSets','RecordSets']);
-  allRecSets.forEach(r=>{if(r.HostedZoneId)(recsByZoneMap[r.HostedZoneId]=recsByZoneMap[r.HostedZoneId]||[]).push(r)});
+  recsByZoneMap=indexZoneRecordSets(allRecSets);
   wafAcls=ext(_cachedParse('in_waf'),['WebACLs']);
   rdsInstances=ext(_cachedParse('in_rds'),['DBInstances']);
   ecsServices=ext(_cachedParse('in_ecs'),['services','Services']);
@@ -6308,16 +5843,17 @@ async function _renderMapInner(){
   // Parse IAM data
   const iamRaw=_cachedParse('in_iam');
   if(iamRaw&&!_iamData)_iamData=parseIAMData(iamRaw);
-  // Governance (defensive — parse failures must not abort the entire render)
+  // Governance (defensive / parse failures must not abort the entire render)
   try{
   cloudtrailTrails=ext(_cachedParse('in_cloudtrail'),['trailList']);
-  cwAlarms=ext(_cachedParse('in_cwalarms'),['MetricAlarms']);
+  cwAlarms=ext(_cachedParse('in_cwalarms'),['MetricAlarms','CompositeAlarms']);
   logGroups=ext(_cachedParse('in_loggroups'),['logGroups']);
   flowLogs=ext(_cachedParse('in_flowlogs'),['FlowLogs']);
   configRecorders=ext(_cachedParse('in_configrecorders'),['ConfigurationRecorders']);
   configRules=ext(_cachedParse('in_configrules'),['ConfigRules']);
   configConformance=ext(_cachedParse('in_configconformance'),['ConformancePackDetails']);
   await _yieldMain(); // yield after governance batch of parses
+  if(!isCurrent())return;
   securityHubStds=ext(_cachedParse('in_securityhub'),['StandardsSubscriptions']);
   accessAnalyzers=ext(_cachedParse('in_accessanalyzer'),['analyzers']);
   const kmsRaw=_cachedParse('in_kmskeys');
@@ -6342,7 +5878,8 @@ async function _renderMapInner(){
     guarddutyDetectors=guarddutyDetectors||[];secrets=secrets||[];ssmParams=ssmParams||[];
     ecrRepos=ecrRepos||[];asgs=asgs||[];apiGateways=apiGateways||[];snsTopics=snsTopics||[];sqsQueues=sqsQueues||[];
   }
-  function tagResource(r){if(!r)return r;r._accountId=detectAccountId(r)||userAccount||'default';r._region=detectRegion(r)||'unknown';return r}
+  const resolveAccount=getFlatAccountResolver(vpcs,subnets,userAccount);
+  function tagResource(r){if(!r)return r;r._accountId=resolveAccount(r);r._region=detectRegion(r)||'unknown';return r}
   [vpcs,subnets,igws,nats,sgs,instances,albs,rdsInstances,ecsServices,lambdaFns,peerings].forEach(arr=>arr.forEach(tagResource));
   } // end else (textarea parse path)
   // Cross-reference maps for governance data
@@ -6354,11 +5891,10 @@ async function _renderMapInner(){
   const _t1=performance.now();
   const _regions=new Set();vpcs.forEach(v=>{if(v._region&&v._region!=='unknown')_regions.add(v._region)});
   const _multiRegion=_regions.size>1;
-  // Deduplicate: if same VpcId from same account, keep last pasted
-  const seenVpcs=new Map();const vpcDupes=[];
-  vpcs.forEach(v=>{const key=v._accountId+':'+v.VpcId;if(seenVpcs.has(key))vpcDupes.push(v.VpcId);seenVpcs.set(key,v)});
-  if(vpcDupes.length)console.warn('Duplicate VPCs detected (kept latest):',vpcDupes);
-  vpcs=[...seenVpcs.values()];
+  const inventory={vpcs,subnets,rts,nacls,sgs,enis,instances,igws,nats,vpces,vpns,volumes,snapshots,rdsInstances,redshiftClusters,ecacheClusters,lambdaFns,albs,tgs,ecsServices,s3bk,zones,wafAcls,cfDistributions,peerings};
+  const unique=uniqueMapInventory(inventory);
+  if(Object.keys(unique).some(key=>unique[key]!==inventory[key]))_pbMaps=null;
+  ({vpcs,subnets,rts,nacls,sgs,enis,instances,igws,nats,vpces,vpns,volumes,snapshots,rdsInstances,redshiftClusters,ecacheClusters,lambdaFns,albs,tgs,ecsServices,s3bk,zones,wafAcls,cfDistributions,peerings}=unique);
   // Collect unique accounts for rendering
   const _accounts=new Set();vpcs.forEach(v=>{if(v._accountId&&v._accountId!=='default')_accounts.add(v._accountId)});
   // Replace 'default' fallback with the primary detected account ID
@@ -6366,15 +5902,24 @@ async function _renderMapInner(){
   const _multiAccount=_accounts.size>1;
 
   if(!vpcs.length&&!subnets.length){
+    const stats=document.getElementById('statsBar');
+    stats.replaceChildren();
+    stats.style.display='none';
+    if(_multiViewMode && _mergedCtx){
+      _buildStatsBar(_mergedCtx);
+      const hasStats=stats.querySelector('.stat-chip,.map-collection-gap');
+      stats.style.display=hasStats?'flex':'none';
+      if(hasStats)document.getElementById('bottomToolbar').style.display='flex';
+    }
     if(_designMode){
       // Show design-aware empty state
       document.getElementById('landingDash').style.display='none';
       document.getElementById('emptyState').style.display='flex';
       document.getElementById('emptyTitle').textContent='Design Mode';
-      document.getElementById('emptyDesc').textContent='No infrastructure loaded — create your first VPC to start designing';
+      document.getElementById('emptyDesc').textContent='Create a VPC to start designing your network.';
       const eBtn=document.getElementById('emptyDesignBtn');
       eBtn.style.display='inline-block';
-      eBtn.onclick=function(){showDesignForm('add_vpc',{})};
+      eBtn.onclick=function(event){event.stopPropagation();showDesignForm('add_vpc',{})};
       svg.style('display','none');return;
     }
     document.getElementById('emptyTitle').textContent='No data loaded';
@@ -6385,7 +5930,9 @@ async function _renderMapInner(){
 
   // lookups
   const subByVpc={};subnets.forEach(s=>(subByVpc[s.VpcId]=subByVpc[s.VpcId]||[]).push(s));
-  const pubSubs=new Set(),subRT={},gwSet=new Map();
+  const topology=getMapTopology({vpcs,subnets,rts,igws,nats,peerings,tgwAttachments});
+  const subRT=topology.subRT, pubSubs=new Set();
+  const gwSet=buildGatewayIndex({rts,igws,nats,vpces,tgwAttachments});
 
   // gateway name enrichment from dedicated JSON
   gwNames={};
@@ -6396,39 +5943,10 @@ async function _renderMapInner(){
   peerings.forEach(g=>{gwNames[g.VpcPeeringConnectionId]=gn(g,g.VpcPeeringConnectionId)});
   tgwAttachments.forEach(g=>{if(g.TransitGatewayId&&!gwNames[g.TransitGatewayId]) gwNames[g.TransitGatewayId]=gn(g,g.TransitGatewayId)});
 
-  // Build Main route table fallback per VPC
-  const mainRT={};
-  rts.forEach(rt=>{
-    if((rt.Associations||[]).some(a=>a.Main)) mainRT[rt.VpcId]=rt;
-  });
-
-  // discover gateways from route tables
-  rts.forEach(rt=>{
-    const hasIgw=(rt.Routes||[]).some(r=>r.GatewayId&&r.GatewayId.startsWith('igw-')&&r.State!=='blackhole');
-    (rt.Associations||[]).forEach(a=>{if(a.SubnetId){subRT[a.SubnetId]=rt;if(hasIgw)pubSubs.add(a.SubnetId)}});
-    (rt.Routes||[]).forEach(r=>{
-      if(r.GatewayId&&r.GatewayId!=='local')gwSet.set(r.GatewayId,{type:clsGw(r.GatewayId),id:r.GatewayId,vpcId:rt.VpcId});
-      if(r.NatGatewayId)gwSet.set(r.NatGatewayId,{type:'NAT',id:r.NatGatewayId,vpcId:rt.VpcId});
-      if(r.TransitGatewayId)gwSet.set(r.TransitGatewayId,{type:'TGW',id:r.TransitGatewayId,vpcId:'shared'});
-      if(r.VpcPeeringConnectionId)gwSet.set(r.VpcPeeringConnectionId,{type:'PCX',id:r.VpcPeeringConnectionId,vpcId:'shared'});
-    });
-  });
-
-  // also pull gateways from dedicated JSON even if not in route tables
-  igws.forEach(g=>{if(!gwSet.has(g.InternetGatewayId)){const v=(g.Attachments||[])[0];gwSet.set(g.InternetGatewayId,{type:'IGW',id:g.InternetGatewayId,vpcId:v?v.VpcId:'unk'})}});
-  nats.forEach(g=>{if(!gwSet.has(g.NatGatewayId))gwSet.set(g.NatGatewayId,{type:'NAT',id:g.NatGatewayId,vpcId:g.VpcId||'unk'})});
-  vpces.forEach(g=>{if(!gwSet.has(g.VpcEndpointId)){const t=g.VpcEndpointType==='Gateway'?'VPCE':'VPCE';gwSet.set(g.VpcEndpointId,{type:'VPCE',id:g.VpcEndpointId,vpcId:g.VpcId||'unk'})}});
-
-  // Assign Main route table to subnets without explicit associations
-  subnets.forEach(s=>{
-    if(!subRT[s.SubnetId]&&mainRT[s.VpcId]){
-      subRT[s.SubnetId]=mainRT[s.VpcId];
-      const hasIgw=(mainRT[s.VpcId].Routes||[]).some(r=>r.GatewayId&&r.GatewayId.startsWith('igw-')&&r.State!=='blackhole');
-      if(hasIgw)pubSubs.add(s.SubnetId);
-    }
-  });
+  for(const s of subnets)if(getSubnetVisibility({subRT},s)==='Public')pubSubs.add(s.SubnetId);
 
   const subNacl={};nacls.forEach(n=>(n.Associations||[]).forEach(a=>{if(a.SubnetId)subNacl[a.SubnetId]=n}));
+  _sgById=new Map(sgs.map(sg=>[sg.GroupId,sg]));
   const sgByVpc=_pbMaps?_pbMaps.sgByVpc:(()=>{const m={};sgs.forEach(sg=>(m[sg.VpcId]=m[sg.VpcId]||[]).push(sg));return m})();
   // IAM role -> resource cross-references
   const iamRoleResources={};
@@ -6443,7 +5961,7 @@ async function _renderMapInner(){
   const albBySub=_pbMaps?_pbMaps.albBySub:(()=>{const m={};albs.forEach(lb=>{(lb.AvailabilityZones||[]).forEach(az=>{if(az.SubnetId)(m[az.SubnetId]=m[az.SubnetId]||[]).push(lb)})});return m})();
   const volByInst=_pbMaps?_pbMaps.volByInst:(()=>{const m={};volumes.forEach(v=>{(v.Attachments||[]).forEach(a=>{if(a.InstanceId)(m[a.InstanceId]=m[a.InstanceId]||[]).push(v)})});return m})();
 
-  // volumes by subnet (always rebuild — needs eniByInst which is built above)
+  // volumes by subnet (always rebuild / needs eniByInst which is built above)
   const knownInstIds=new Set(instances.map(i=>i.InstanceId));
   const instSubFromEni={};enis.forEach(e=>{if(e.SubnetId&&e.Attachment&&e.Attachment.InstanceId)instSubFromEni[e.Attachment.InstanceId]=e.SubnetId});
   const volBySub={};volumes.forEach(v=>{
@@ -6459,11 +5977,11 @@ async function _renderMapInner(){
   const tgByAlb=_pbMaps?_pbMaps.tgByAlb:(()=>{const m={};tgs.forEach(tg=>{(tg.LoadBalancerArns||[]).forEach(arn=>{(m[arn]=m[arn]||[]).push(tg)})});return m})();
   const wafByAlb=_pbMaps?_pbMaps.wafByAlb:(()=>{const m={};wafAcls.forEach(acl=>{(acl.ResourceArns||[]).forEach(arn=>{(m[arn]=m[arn]||[]).push(acl)})});return m})();
   const rdsBySub=_pbMaps?_pbMaps.rdsBySub:(()=>{const m={};rdsInstances.forEach(db=>{const sg=db.DBSubnetGroup;if(!sg)return;(sg.Subnets||[]).forEach(s=>{if(s.SubnetIdentifier)(m[s.SubnetIdentifier]=m[s.SubnetIdentifier]||[]).push(db)})});return m})();
-  const ecsBySub=_pbMaps?_pbMaps.ecsBySub:(()=>{const m={};ecsServices.forEach(svc=>{const nc=svc.networkConfiguration?.awsvpcConfiguration;if(!nc)return;(nc.subnets||[]).forEach(sid=>{(m[sid]=m[sid]||[]).push(svc)})});return m})();
+  const ecsBySub=_pbMaps?_pbMaps.ecsBySub:(()=>{const m={};ecsServices.forEach(svc=>{getEcsSubnetIds(svc).forEach(sid=>{(m[sid]=m[sid]||[]).push(svc)})});return m})();
   const lambdaBySub=_pbMaps?_pbMaps.lambdaBySub:(()=>{const m={};lambdaFns.forEach(fn=>{(fn.VpcConfig?.SubnetIds||[]).forEach(sid=>{(m[sid]=m[sid]||[]).push(fn)})});return m})();
   const ecacheByVpc=_pbMaps?_pbMaps.ecacheByVpc:(()=>{const m={};ecacheClusters.forEach(c=>{if(c.VpcId)(m[c.VpcId]=m[c.VpcId]||[]).push(c)});return m})();
   const redshiftByVpc=_pbMaps?_pbMaps.redshiftByVpc:(()=>{const m={};redshiftClusters.forEach(c=>{if(c.VpcId)(m[c.VpcId]=m[c.VpcId]||[]).push(c)});return m})();
-  const cfByAlb=_pbMaps?_pbMaps.cfByAlb:(()=>{const m={};cfDistributions.forEach(d=>{(d.Origins?.Items||[]).forEach(o=>{const matchAlb=albs.find(a=>a.DNSName&&o.DomainName&&o.DomainName.includes(a.DNSName));if(matchAlb)(m[matchAlb.LoadBalancerArn]=m[matchAlb.LoadBalancerArn]||[]).push(d)})});return m})();
+  const cfByAlb=distributionsByLoadBalancer(cfDistributions,albs);
 
   console.log('[PERF] index build: '+(performance.now()-_t1).toFixed(1)+'ms');
   const _t2=performance.now();
@@ -6477,15 +5995,16 @@ async function _renderMapInner(){
 
   // Check layout mode
   const layoutMode=document.getElementById('layoutMode')?.value||'grid';
+  syncMapLayoutControls(layoutMode);
   
   if(layoutMode==='landingzone'){
     // LANDING ZONE HUB-SPOKE LAYOUT
     renderLandingZoneMap({
       vpcs,subnets,rts,sgs,nacls,enis,igws,nats,vpces,instances,albs,tgs,peerings,vpns,volumes,snapshots,s3bk,zones,
-      subByVpc,pubSubs,subRT,gwSet,subNacl,sgByVpc,instBySub,eniBySub,eniByInst,albBySub,volByInst,volBySub,pvGws,shGws,vpceByVpc,vpceIds,gwNames,
+      subByVpc,pubSubs,subRT,gwSet,recsByZone:recsByZoneMap,subNacl,sgByVpc,instBySub,eniBySub,eniByInst,albBySub,volByInst,volBySub,pvGws,shGws,vpceByVpc,vpceIds,gwNames,
       snapByVol,tgByAlb,wafAcls,wafByAlb,
       rdsInstances,ecsServices,lambdaFns,ecacheClusters,redshiftClusters,tgwAttachments,cfDistributions,
-      rdsBySub,ecsBySub,lambdaBySub,ecacheByVpc,redshiftByVpc,cfByAlb,_multiAccount,_accounts,iamRoleResources,
+      rdsBySub,ecsBySub,lambdaBySub,ecacheByVpc,redshiftByVpc,cfByAlb,_multiAccount,_accounts,_regions,iamRoleResources,
       cloudtrailTrails,cwAlarms,logGroups,flowLogs,configRecorders,configRules,configConformance,securityHubStds,accessAnalyzers,kmsKeys,guarddutyDetectors,secrets,ssmParams,ecrRepos,asgs,apiGateways,snsTopics,sqsQueues,flowLogsByVpc,apiGwByVpce
     });
     return;
@@ -6494,7 +6013,7 @@ async function _renderMapInner(){
   if(layoutMode==='executive'){
     renderExecutiveOverview({
       vpcs,subnets,rts,sgs,nacls,enis,igws,nats,vpces,instances,albs,tgs,peerings,vpns,volumes,snapshots,s3bk,zones,
-      subByVpc,pubSubs,subRT,gwSet,subNacl,sgByVpc,instBySub,eniBySub,albBySub,volByInst,pvGws,shGws,vpceByVpc,vpceIds,gwNames,
+      subByVpc,pubSubs,subRT,gwSet,recsByZone:recsByZoneMap,subNacl,sgByVpc,instBySub,eniBySub,albBySub,volByInst,pvGws,shGws,vpceByVpc,vpceIds,gwNames,
       snapByVol,tgByAlb,wafAcls,wafByAlb,
       rdsInstances,ecsServices,lambdaFns,ecacheClusters,redshiftClusters,tgwAttachments,cfDistributions,
       rdsBySub,ecsBySub,lambdaBySub,ecacheByVpc,redshiftByVpc,cfByAlb,
@@ -6550,7 +6069,7 @@ async function _renderMapInner(){
   const getVpcRegion=(v)=>{
     const ss=subByVpc[v.VpcId]||[];
     const az=ss.find(s=>s.AvailabilityZone)?.AvailabilityZone||'';
-    return az.replace(/[a-z]$/,'')||'unknown';
+    return (v._region && v._region!=='unknown' ? v._region : az.replace(/[a-z]$/,'')) || 'unknown';
   };
   const knownVpcs=vpcs.filter(v=>getVpcRegion(v)!=='unknown');
   const unknownVpcs=vpcs.filter(v=>getVpcRegion(v)==='unknown');
@@ -6682,23 +6201,44 @@ async function _renderMapInner(){
     unknownVL.forEach(v=>{v.x+=offX2;v.subs.forEach(s=>s.x+=offX2)});
   }
 
-  // Pre-pass: determine which subnets connect to each per-VPC gateway
-  // This lets us position gateways near their connected subnets instead of at VPC bottom
-  // Uses subRT (which includes Main route table fallback) for complete coverage
-  const gwSubnetYs=new Map(); // gwId -> [subnet Y midpoints]
-  const preAllS=vL.flatMap(v=>v.subs).filter(sl=>sl.sub);
-  preAllS.forEach(sl=>{
-    const rt=subRT[sl.sub.SubnetId];if(!rt)return;
-    (rt.Routes||[]).forEach(r=>{
-      if(r.GatewayId==='local')return;
-      const tid=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId;
-      if(!tid||vpceIds.has(tid))return;
-      if(!gwSubnetYs.has(tid))gwSubnetYs.set(tid,[]);
-      gwSubnetYs.get(tid).push(sl.y+sl.h/2);
+  // Preserve separate active peering IDs even if they share a VPC pair.
+  const peeringMap = new Map();
+  peerings
+    .filter(pcx=>topology.peerings.includes(pcx))
+    .forEach(pcx => {
+      const rv = pcx.RequesterVpcInfo?.VpcId, av = pcx.AccepterVpcInfo?.VpcId;
+      const v1 = vL.find(v => v.vpc.VpcId === rv), v2 = vL.find(v => v.vpc.VpcId === av);
+      if (!v1 || !v2) return;
+      const leftVpc = v1.x < v2.x ? v1 : v2;
+      const rightVpc = v1.x < v2.x ? v2 : v1;
+      const key = pcx.VpcPeeringConnectionId;
+      if (!peeringMap.has(key)) {
+        const span = rightVpc.x - (leftVpc.x + leftVpc.w);
+        peeringMap.set(key, { pcx, leftVpc, rightVpc, span });
+      }
     });
-  });
+  const uniquePeerings = [...peeringMap.values()].sort((a, b) => a.span - b.span);
 
-  // per-VPC gateways positioned near connected subnet centroid
+  // shared gateways below KNOWN VPCs only (not disconnected)
+  const knownVpcBot=knownVL.length>0?Math.max(...knownVL.map(v=>v.y+v.h)):80;
+  const lE=knownVL[0]?.x||0,rE=knownVL.length?knownVL[knownVL.length-1].x+knownVL[knownVL.length-1].w:W;
+  const sharedLaneGap=20;
+  const sCX=(lE+rE)/2,sY=knownVpcBot+80+Math.max(0,shGws.length-1)*sharedLaneGap;
+  const ssX=sCX-((shGws.length-1)*80)/2;
+  // Track the lowest Y used by routing elements (gateways, bus lanes, peering)
+  let routingBottomY=shGws.length>0?(sY+GR+20):(knownVpcBot+20);
+
+  // Disconnected VPCs will be repositioned after all routing is computed
+
+  // Finish positioning the lower row before computing gateway ports and routes.
+  const laneSpacing=28;
+  if(unknownVL.length){
+    const offsetY=routingBottomY+60-unknownVL[0].y;
+    unknownVL.forEach(v=>{v.y+=offsetY;v.subs.forEach(sub=>{sub.y+=offsetY})});
+    routingBottomY=Math.max(routingBottomY,...unknownVL.map(v=>v.y+v.h+20));
+  }
+
+  // Place per-VPC gateways on actual route junctions where the lane has room.
   const gwP=new Map();
   const gwOrder={IGW:0,NAT:1,VGW:2,EIGW:3,LGW:4};
   vL.forEach(vl=>{
@@ -6707,57 +6247,15 @@ async function _renderMapInner(){
     const gx=vl.gwSide==='left'?(vl.x-gwOff):(vl.x+vl.w+gwOff);
     const minGap=GR*2+40; // minimum vertical gap between gateway circles (room for label + line clearance)
 
-    // Compute ideal Y for each gateway at centroid of its connected subnets
-    const gwYs=gs.map(gw=>{
-      const subYs=gwSubnetYs.get(gw.id);
-      if(subYs&&subYs.length>0){
-        const avgY=subYs.reduce((a,b)=>a+b,0)/subYs.length;
-        let gy=avgY;
-        gy=Math.min(gy, vl.y+vl.h-GR-10);
-        gy=Math.max(gy, vl.y+GR+20);
-        return {gw,gy};
-      }
-      return {gw,gy:vl.y+vl.h-GR-10}; // fallback: near bottom
-    });
-
-    // Resolve overlaps: push later gateways down if too close
-    for(let i=1;i<gwYs.length;i++){
-      if(gwYs[i].gy-gwYs[i-1].gy<minGap){
-        gwYs[i].gy=gwYs[i-1].gy+minGap;
-      }
-    }
-    // Final clamp: distribute evenly within VPC bounds if gateways overflow
-    const totalNeeded=(gwYs.length-1)*minGap;
-    const vpcAvailable=vl.h-GR-10-(GR+20);
-    if(totalNeeded>vpcAvailable&&gwYs.length>1){
-      // Not enough room — distribute evenly within available space
-      const evenGap=vpcAvailable/(gwYs.length-1);
-      gwYs.forEach((g,i)=>{g.gy=vl.y+GR+20+i*evenGap});
-    }else{
-      gwYs.forEach(g=>{
-        g.gy=Math.min(g.gy, vl.y+vl.h-GR-10);
-        g.gy=Math.max(g.gy, vl.y+GR+20);
-      });
-    }
-
+    const gwYs=positionVpcGateways(vl,gs,subRT,GR,minGap);
     gwYs.forEach(({gw,gy})=>gwP.set(gw.id,{x:gx,y:gy,gw}));
   });
 
-  // shared gateways below KNOWN VPCs only (not disconnected)
-  const knownVpcBot=knownVL.length>0?Math.max(...knownVL.map(v=>v.y+v.h)):80;
-  const lE=knownVL[0]?.x||0,rE=knownVL.length?knownVL[knownVL.length-1].x+knownVL[knownVL.length-1].w:W;
-  const sCX=(lE+rE)/2,sY=knownVpcBot+80;
-  const ssX=sCX-((shGws.length-1)*80)/2;
   shGws.forEach((gw,i)=>{gwP.set(gw.id,{x:ssX+i*80,y:sY,gw})});
   
-  // Track the lowest Y used by routing elements (gateways, bus lanes, peering)
-  let routingBottomY=shGws.length>0?(sY+GR+20):(knownVpcBot+20);
-
-  // Disconnected VPCs will be repositioned after all routing is computed
-
   // internet node positioned far left, anchoring the NET bus bar
   // Only IGWs connect to NET bus bar; NATs have their own subnet route lines
-  const iGwList=[...gwP.values()].filter(p=>p.gw.type==='IGW');
+  const iGwList=[...gwP.values()].filter(p=>topology.internet.includes(p.gw.id));
   const allVpcRight=Math.max(...vL.map(v=>v.gwSide==='left'?(v.x+v.w):(v.x+v.w+v.chanW)));
   const allVpcLeft=Math.min(...vL.map(v=>v.x));
   const allVpcTop=Math.min(...vL.map(v=>v.y));
@@ -6769,18 +6267,15 @@ async function _renderMapInner(){
   const allS=vL.flatMap(v=>v.subs).filter(sl=>sl.sub);
 
   // trunk groups -- iterate subnets using subRT (includes Main route table fallback)
+  const gatewayRoutes=MapGatewayRoutes.buildIndex(topology);
   const tG={};
-  allS.forEach(sl=>{
-    const rt=subRT[sl.sub.SubnetId];if(!rt)return;
-    const ov=vL.find(v=>v.subs.includes(sl));if(!ov)return;
-    (rt.Routes||[]).forEach(r=>{
-      if(r.GatewayId==='local')return;
-      const tid=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId;
-      if(!tid||!gwP.has(tid)||vpceIds.has(tid))return;
-      const k=tid+'|'+ov.vpc.VpcId;
-      (tG[k]=tG[k]||[]).push({sl,sid:sl.sub.SubnetId,dst:r.DestinationCidrBlock||r.DestinationPrefixListId||'?',gid:tid,vid:ov.vpc.VpcId});
-    });
-  });
+  const subLayoutById=new Map(allS.map(sl=>[sl.sub.SubnetId,sl]));
+  for(const [sid,gid] of topology.routes){
+    const sl=subLayoutById.get(sid);
+    if(!sl||!gwP.has(gid)||vpceIds.has(gid))continue;
+    const vid=sl.sub.VpcId;
+    (tG[gid+'|'+vid]||=[]).push({sl,sid,gid,vid});
+  }
 
   // SVG
   const g=svg.append('g').attr('class','map-root');
@@ -6795,12 +6290,13 @@ async function _renderMapInner(){
   const structG=lnL.append('g').attr('class','struct-group'); // structural route lines at full opacity
   const allLb=[];
   const olL=g.append('g').attr('class','highlight-overlay');
+  const gatewayTurns=new Map(); // VPC channel and gateway port for each route group
   const labelL=g.append('g').attr('class','label-layer'); // Labels on top of everything
 
   // Highlight lock state for click-to-toggle
   let _hlLocked=false, _hlKey=null, _hlType=null;
   const lockInd=document.getElementById('hlLockInd');
-  function showLockInd(v){lockInd.style.display=v?'block':'none'}
+  function showLockInd(v){lockInd.style.display=v?'inline-flex':'none'}
   function setGwHl(gid){
     ndL.selectAll('.gw-node').classed('gw-hl',false);
     if(gid) ndL.selectAll('.gw-node').each(function(){
@@ -6827,6 +6323,34 @@ async function _renderMapInner(){
     return op;
   }
 
+  function highlightInternetConnection(gid){
+    const drop=Array.from(structG.node().querySelectorAll('[data-net-vert]')).find(el=>el.dataset.gid===gid);
+    const bus=structG.node().querySelector('[data-net-line]');
+    if(!drop || !bus)return;
+    clonePathToOl(drop);
+    const start=bus.getPointAtLength(0),end=drop.getPointAtLength(0);
+    clonePathToOl(bus).attr('d','M'+start.x+','+start.y+' H'+end.x);
+    ndL.selectAll('.internet-node').style('opacity','1');
+  }
+  function showRouteLabel(label, visible, subnetId) {
+    label.g.classed('visible',visible);
+    if(!visible) return false;
+    const routes=MapGatewayRoutes.destinations(gatewayRoutes.get(label.gid),subnetId);
+    const caption=MapGatewayRoutes.caption(routes,label.type);
+    if(!caption) {
+      label.g.classed('visible',false);
+      return false;
+    }
+    const text=label.g.select('text').text(caption).attr('dominant-baseline','central');
+    const bounds=text.node().getBBox();
+    label.lw=Math.ceil(bounds.width)+12;
+    label.height=Math.ceil(bounds.height)+4;
+    const x=label.anchor==='end'?label.homeX-label.lw:label.homeX;
+    label.g.select('rect').attr('x',x).attr('y',label.homeY-label.height/2)
+      .attr('width',label.lw).attr('height',label.height);
+    text.attr('x',x+label.lw/2).attr('y',label.homeY);
+    return true;
+  }
   function hlGw(gid){
     olL.selectAll('*').remove();
     routeG.style('opacity','0.03');structG.style('opacity','0.03');
@@ -6842,69 +6366,11 @@ async function _renderMapInner(){
     });
     gwVids.forEach(vid=>ndL.selectAll('.vpc-group[data-vpc-id="'+vid+'"]').each(function(){d3.select(this).select('rect').style('stroke-width','3px').style('filter','drop-shadow(0 0 8px rgba(99,180,255,.7))');}));
 
-    // Clone ALL structural paths for this gateway into overlay
-    let hasNet=false;
-    const sNode=structG.node();
-    sNode.querySelectorAll('[data-gid="'+gid+'"]').forEach(el=>{
-      if(el.hasAttribute('data-net-vert')) hasNet=true;
-      clonePathToOl(el);
-    });
-    // Also clone paths with just data-gid (no data-vid) — e.g. bus-bar-to-gateway verticals
-    // (already included above since querySelectorAll matches all with data-gid)
-
-    if(hasNet){
-      // Clone NET-vert segments: same X column (above this gateway) + intermediate X columns
-      const gp=gwP.get(gid);
-      if(gp){
-        const gwX=gp.x;
-        const gwBotY=gp.y-GR-4;
-        sNode.querySelectorAll('[data-net-vert]').forEach(el=>{
-          if(el.getAttribute('data-gid')===gid) return; // already cloned above
-          const dm=el.getAttribute('d').match(/^M([\d.]+),([-\d.]+)\s*L\1,([-\d.]+)$/);
-          if(dm){
-            const segX=parseFloat(dm[1]);
-            const segBot=Math.max(parseFloat(dm[2]),parseFloat(dm[3]));
-            if(Math.abs(segX-gwX)<2){
-              // Same X column: only segments above this gateway
-              if(segBot<=gwBotY+2) clonePathToOl(el);
-            }
-          }
-        });
-      }
-      const netLine=sNode.querySelector('[data-net-line]');
-      if(netLine&&gp){
-        // Trim NET horizontal line from Internet node to this gateway's X only
-        const nlD=netLine.getAttribute('d');
-        const nlM=nlD.match(/^M([-\d.]+),([-\d.]+)\s*L([-\d.]+),([-\d.]+)$/);
-        if(nlM){
-          const nlX1=parseFloat(nlM[1]),nlY=parseFloat(nlM[2]),nlX2=parseFloat(nlM[3]);
-          const trimX=Math.min(Math.max(nlX1,nlX2),gp.x);
-          const trimD=`M${Math.min(nlX1,nlX2)},${nlY} L${trimX},${nlY}`;
-          const s=d3.select(netLine);
-          olL.append('path').attr('d',trimD)
-            .style('stroke',s.attr('stroke')).style('fill','none')
-            .style('stroke-width','4px').style('opacity','1')
-            .style('stroke-dasharray','8 5').style('pointer-events','none');
-        }else{
-          clonePathToOl(netLine);
-        }
-      }else if(netLine){
-        clonePathToOl(netLine);
-      }
-      ndL.selectAll('.internet-node').style('opacity','1');
-      // Highlight IGW gateways in the same X column (shared trunk) as this gateway
-      if(gp){
-        const gwX=gp.x;
-        ndL.selectAll('.gw-node').each(function(){
-          const c=d3.select(this).select('circle');
-          const t=d3.select(this).select('text');
-          if(!c.node()||!t.node()) return;
-          const cx=parseFloat(c.attr('cx'));
-          if(t.text()==='IGW'&&Math.abs(cx-gwX)<2) d3.select(this).classed('gw-hl',true);
-        });
-      }
+    for(const edge of structG.node().querySelectorAll('[data-gid]')){
+      if(edge.dataset.gid===gid && !edge.hasAttribute('data-net-vert'))clonePathToOl(edge);
     }
-    allLb.forEach(l=>l.g.classed('visible',l.gid===gid));
+    highlightInternetConnection(gid);
+    allLb.forEach(l=>showRouteLabel(l,l.gid===gid));
   }
   
   function hlSub(sid){
@@ -6935,111 +6401,27 @@ async function _renderMapInner(){
     mg.forEach(gid=>{
       ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true);
 
-      // Find the subnet's route-line Y for this gateway
-      const subRouteEl=sNode.querySelector('[data-gid="'+gid+'"][data-sid="'+sid+'"].route-line');
-      let subY=subMidY;
-      if(subRouteEl){
-        const rm=subRouteEl.getAttribute('d').match(/M[\d.]+,([\d.]+)/);
-        if(rm) subY=parseFloat(rm[1]);
-      }
-
-      // Find the gateway Y (L-bend endpoint or connector point)
       const gp=gwP.get(gid);
-      const gwY=gp?gp.y:subY;
+      const branch=sNode.querySelector('path.route-line[data-gid="'+gid+'"][data-sid="'+sid+'"]');
+      const turn=gatewayTurns.get(gid+'|'+subVid);
+      if(!branch||!turn)return;
+      const startY=subnetRouteY(subLayout,isShared(gp.gw.type));
+      const {trunkX,turnY,portX,portY}=turn;
+      let path=branch.getAttribute('d');
+      if (startY !== turnY) path += ` V${turnY}`;
+      if (trunkX !== portX) path += ` H${portX}`;
+      if (turnY !== portY) path += ` V${portY}`;
+      clonePathToOl(branch).attr('d',path);
 
-      // 1. Clone this subnet's route-lines + junctions for this gateway
-      sNode.querySelectorAll('[data-gid="'+gid+'"][data-sid="'+sid+'"]').forEach(el=>clonePathToOl(el));
-
-      // 2. Clone trunk/L-bend/junction paths — but TRIM vertical trunks to subnet↔gateway range
-      // First, find the L-bend/connector Y to use as trim target
-      let bendY=gwY;
-      sNode.querySelectorAll('[data-gid="'+gid+'"][data-vid="'+subVid+'"]:not([data-sid]):not([data-net-vert])').forEach(el=>{
-        if(el.style.strokeDasharray==='none'&&!el.classList.contains('route-junction')){
-          // This is the L-bend or L-connector — extract its Y
-          const bm=el.getAttribute('d').match(/^M[\d.]+,([\d.]+)/);
-          if(bm) bendY=parseFloat(bm[1]);
-        }
-      });
-      sNode.querySelectorAll('[data-gid="'+gid+'"][data-vid="'+subVid+'"]:not([data-sid]):not([data-net-vert])').forEach(el=>{
-        const s=d3.select(el);
-        const d=el.getAttribute('d');
-        const isDashed=el.style.strokeDasharray!=='none'&&!el.classList.contains('route-junction');
-        // Detect vertical trunk: M{x},{y1} L{x},{y2} (same X)
-        const vm=isDashed&&d.match(/^M([\d.]+),([\d.]+)\s*L\1,([\d.]+)$/);
-        if(vm){
-          // Trim vertical trunk to span only from subY to the L-bend/connector Y
-          const tx=parseFloat(vm[1]);
-          const trimTop=Math.min(subY,bendY);
-          const trimBot=Math.max(subY,bendY);
-          const trimD=`M${tx},${trimTop} L${tx},${trimBot}`;
-          olL.append('path').attr('d',trimD)
-            .style('stroke',s.attr('stroke')).style('fill','none')
-            .style('stroke-width','4px').style('opacity','1')
-            .style('stroke-dasharray','8 5').style('pointer-events','none');
-        }else{
-          clonePathToOl(el);
-        }
-      });
-
-      // 3. Clone shared gateway paths with no vid (bus-bar-to-gateway verticals)
-      sNode.querySelectorAll('[data-gid="'+gid+'"]:not([data-vid]):not([data-net-vert]):not([data-net-line])').forEach(el=>clonePathToOl(el));
-
-      // 4. For IGW: show full path from gateway up to internet node
-      // NET verticals are segmented per-gateway, so collect ALL segments
-      // at this gateway's X from iY down to the gateway's Y,
-      // PLUS intermediate NET-vert segments at other X columns between NET node and this gateway
-      if(gp&&gp.gw.type==='IGW'){
-        const gwX=gp.x;
-        const gwBotY=gp.y-GR-4; // top of gateway circle
-        sNode.querySelectorAll('[data-net-vert]').forEach(el=>{
-          const dm=el.getAttribute('d').match(/^M([\d.]+),([-\d.]+)\s*L\1,([-\d.]+)$/);
-          if(dm){
-            const segX=parseFloat(dm[1]);
-            const segTop=Math.min(parseFloat(dm[2]),parseFloat(dm[3]));
-            const segBot=Math.max(parseFloat(dm[2]),parseFloat(dm[3]));
-            if(Math.abs(segX-gwX)<2){
-              // Same X column: only segments above or touching the gateway
-              if(segTop<=gwBotY+2 && segBot<=gwBotY+2) clonePathToOl(el);
-            }
-          }
-        });
-        const netLine=sNode.querySelector('[data-net-line]');
-        if(netLine){
-          // Trim NET horizontal line to only extend from Internet node to this gateway's X
-          const nlD=netLine.getAttribute('d');
-          const nlM=nlD.match(/^M([-\d.]+),([-\d.]+)\s*L([-\d.]+),([-\d.]+)$/);
-          if(nlM){
-            const nlX1=parseFloat(nlM[1]),nlY=parseFloat(nlM[2]),nlX2=parseFloat(nlM[3]);
-            const trimX=Math.min(Math.max(nlX1,nlX2),gwX);
-            const trimD=`M${Math.min(nlX1,nlX2)},${nlY} L${trimX},${nlY}`;
-            const s=d3.select(netLine);
-            olL.append('path').attr('d',trimD)
-              .style('stroke',s.attr('stroke')).style('fill','none')
-              .style('stroke-width','4px').style('opacity','1')
-              .style('stroke-dasharray','8 5').style('pointer-events','none');
-          }else{
-            clonePathToOl(netLine);
-          }
-        }
-        ndL.selectAll('.internet-node').style('opacity','1');
-        // Highlight IGW gateways in the same X column (shared trunk) as this gateway
-        ndL.selectAll('.gw-node').each(function(){
-          const c=d3.select(this).select('circle');
-          const t=d3.select(this).select('text');
-          if(!c.node()||!t.node()) return;
-          const cx=parseFloat(c.attr('cx'));
-          if(t.text()==='IGW'&&Math.abs(cx-gwX)<2) d3.select(this).classed('gw-hl',true);
-        });
-      }
+      if(gp?.gw.type==='IGW')highlightInternetConnection(gid);
     });
-    
+
     // Position labels based on gateway type
     let labelOffset=0;
     const visibleLabels=[];
     if(subVpc){
       allLb.forEach(l=>{
-        const show=mg.has(l.gid)&&(l.shared||l.vid===subVid);
-        l.g.classed('visible',show);
+        const show=showRouteLabel(l,mg.has(l.gid)&&(l.shared||l.vid===subVid),sid);
         if(show&&subMidY!=null){
           const ly=subMidY+labelOffset;
           let labelX;
@@ -7057,10 +6439,11 @@ async function _renderMapInner(){
               labelX=gp?gp.x+GR+50:subVpc.x+subVpc.w+100;
             }
           }
-          l.g.select('rect').attr('x',labelX-l.lw/2).attr('y',ly-8);
-          l.g.select('text').attr('x',labelX).attr('y',ly+3);
-          visibleLabels.push({g:l.g,lw:l.lw,x:labelX-l.lw/2,y:ly-8,h:16});
-          labelOffset+=22;
+          const height=l.height||16, top=ly-height/2;
+          l.g.select('rect').attr('x',labelX-l.lw/2).attr('y',top);
+          l.g.select('text').attr('x',labelX).attr('y',l.type==='NAT'?ly:ly+3);
+          visibleLabels.push({g:l.g,lw:l.lw,x:labelX-l.lw/2,y:top,h:height});
+          labelOffset+=height+6;
         }
       });
       
@@ -7115,6 +6498,7 @@ async function _renderMapInner(){
     ndL.selectAll('.vpc-group').each(function(){d3.select(this).select('rect').style('stroke-width',null).style('filter',null);});
   }
   function forceClr(){
+    selectMapCard(null);
     _hlLocked=false;_hlKey=null;_hlType=null;showLockInd(false);
     olL.selectAll('*').remove();routeG.style('opacity',null);structG.style('opacity',null);allLb.forEach(l=>l.g.classed('visible',false));g.classed('hl-active',false);
     ndL.selectAll('.gw-node').classed('gw-hl',false);
@@ -7155,12 +6539,13 @@ async function _renderMapInner(){
       .on('mouseenter.hl',function(){if(!_hlLocked)hlSub(sid)})
       .on('mouseleave.hl',function(){if(!_hlLocked)clr()})
       .on('click.hl',function(event){
+        if(mapCardPlacement(this))return;
         event.stopPropagation();
         var resEl=d3.select(this);
         var resId=resEl.attr('data-id');
         if(resId){
           forceClr();hlSub(sid);_hlLocked=true;_hlKey=sid;_hlType='sub';showLockInd(true);
-          _openResourceSpotlight(resId);
+          _openResourceSpotlight(resId,this);
           return;
         }
         if(_hlLocked&&_hlKey===sid&&_hlType==='sub'){forceClr();return}
@@ -7171,27 +6556,7 @@ async function _renderMapInner(){
   // peering lines - horizontal connections between VPC edges, stacked by span
   const peeringG=lnL.append('g').attr('class','peering-group');
   
-  // Deduplicate peerings by VPC pair (same peering may appear from each account)
-  const peeringMap = new Map();
-  peerings
-    .filter(pcx => !pcx.Status || pcx.Status.Code === 'active')
-    .forEach(pcx => {
-      const rv = pcx.RequesterVpcInfo?.VpcId, av = pcx.AccepterVpcInfo?.VpcId;
-      const v1 = vL.find(v => v.vpc.VpcId === rv), v2 = vL.find(v => v.vpc.VpcId === av);
-      if (!v1 || !v2) return;
-      const leftVpc = v1.x < v2.x ? v1 : v2;
-      const rightVpc = v1.x < v2.x ? v2 : v1;
-      const key = leftVpc.vpc.VpcId + '_' + rightVpc.vpc.VpcId;
-      if (!peeringMap.has(key)) {
-        const span = rightVpc.x - (leftVpc.x + leftVpc.w);
-        peeringMap.set(key, { pcx, leftVpc, rightVpc, span });
-      }
-    });
-  const uniquePeerings = [...peeringMap.values()].sort((a, b) => a.span - b.span);
-
   const globalMinY = Math.min(...vL.map(v => v.y));
-  const globalMaxBottom = Math.max(...vL.map(v => v.y + v.h));
-  const laneSpacing = 28;
   const stubLen = 15;
   function _peeringVpcText(info){
     if(!info||!info.VpcId)return 'N/A';
@@ -7218,7 +6583,7 @@ async function _renderMapInner(){
   }
   function _addPeeringHitarea(d,refs,pcx){
     const id=pcx.VpcPeeringConnectionId||'PCX';
-    lnL.append('path').attr('class','peering-hitarea').attr('d',d)
+    lnL.append('path').attr('class','peering-hitarea').attr('data-map-action','open-peering').attr('d',d)
       .on('mouseenter',function(event){if(_hlLocked)return;const ttEl=document.getElementById('tooltip');_setPeeringHover(refs,pcx,true);ttEl.innerHTML=_peeringTooltipHtml(pcx);ttEl.style.display='block';positionTooltip(event,ttEl)})
       .on('mousemove',function(event){positionTooltip(event,document.getElementById('tooltip'))})
       .on('mouseleave',function(){if(_hlLocked&&_hlKey===id&&_hlType==='pcx')return;_setPeeringHover(refs,pcx,false);document.getElementById('tooltip').style.display='none'})
@@ -7231,10 +6596,10 @@ async function _renderMapInner(){
   }
   const peerStagger = 20;
 
-  // Per-VPC exit counters for above (inner) and below (outer) stubs
-  const vpcAboveExit = {}, vpcBelowExit = {};
+  // Stagger different peering exits on the same VPC boundary.
+  const vpcAboveExit = {};
 
-  // Each unique peering draws TWO arcs: forward (above) + inverse (below)
+  // Draw one labelled connector per active peering.
   uniquePeerings.forEach((p, i) => {
     const { pcx, leftVpc, rightVpc } = p;
     const pn = gn(pcx, pcx.VpcPeeringConnectionId);
@@ -7248,14 +6613,16 @@ async function _renderMapInner(){
     const fwdD = `M${fwdLeftX},${leftVpc.y} L${fwdLeftX},${fwdY} L${fwdRightX},${fwdY} L${fwdRightX},${rightVpc.y}`;
 
     const fwdLine=peeringG.append('path')
-      .attr('class', 'peering-line')
+      .attr('data-source-vpc',pcx.RequesterVpcInfo.VpcId).attr('data-target-vpc',pcx.AccepterVpcInfo.VpcId)
+      .attr('data-pcx-id',pcx.VpcPeeringConnectionId).attr('class', 'peering-line')
       .attr('d', fwdD)
       .attr('stroke', 'var(--pcx-color)');
 
     // Forward label
     const fwdMidX = (fwdLeftX + fwdRightX) / 2;
     const pw = pn.length * 5.5 + 20;
-    const fwdLg = lnL.append('g').attr('class', 'peering-label-g');
+    const fwdLg = lnL.append('g').attr('class','peering-label-g').attr('data-source-vpc',pcx.RequesterVpcInfo.VpcId)
+      .attr('data-target-vpc',pcx.AccepterVpcInfo.VpcId).attr('data-pcx-id',pcx.VpcPeeringConnectionId);
     fwdLg.append('rect')
       .attr('x', fwdMidX - pw / 2).attr('y', fwdY - 9)
       .attr('width', pw).attr('height', 18).attr('rx', 3)
@@ -7265,33 +6632,7 @@ async function _renderMapInner(){
       .attr('text-anchor', 'middle').attr('font-family', 'Segoe UI,system-ui,sans-serif')
       .style('font-size', 'calc(9px * var(--txt-scale,1))').attr('fill', '#fb923c').text(pn);
 
-    // --- Inverse arc: BELOW VPCs, outer edge stubs (facing away) ---
-    const bL = vpcBelowExit[leftVpc.vpc.VpcId] = (vpcBelowExit[leftVpc.vpc.VpcId] || 0) + 1;
-    const bR = vpcBelowExit[rightVpc.vpc.VpcId] = (vpcBelowExit[rightVpc.vpc.VpcId] || 0) + 1;
-    const invLeftX = leftVpc.x + stubLen + (bL - 1) * peerStagger;
-    const invRightX = rightVpc.x + rightVpc.w - stubLen - (bR - 1) * peerStagger;
-    const invY = globalMaxBottom + 40 + i * laneSpacing;
-    const invD = `M${invLeftX},${leftVpc.y + leftVpc.h} L${invLeftX},${invY} L${invRightX},${invY} L${invRightX},${rightVpc.y + rightVpc.h}`;
-
-    const invLine=peeringG.append('path')
-      .attr('class', 'peering-line')
-      .attr('d', invD)
-      .attr('stroke', 'var(--pcx-color)');
-
-    // Inverse label
-    const invMidX = (invLeftX + invRightX) / 2;
-    const invLg = lnL.append('g').attr('class', 'peering-label-g');
-    invLg.append('rect')
-      .attr('x', invMidX - pw / 2).attr('y', invY - 9)
-      .attr('width', pw).attr('height', 18).attr('rx', 3)
-      .attr('class','note-label-bg').attr('fill', 'var(--panel-bg)').attr('stroke', '#fb923c').attr('stroke-width', .5);
-    invLg.append('text')
-      .attr('x', invMidX).attr('y', invY + 4)
-      .attr('text-anchor', 'middle').attr('font-family', 'Segoe UI,system-ui,sans-serif')
-      .style('font-size', 'calc(9px * var(--txt-scale,1))').attr('fill', '#fb923c').text(pn);
-    const refs=[{line:fwdLine,label:fwdLg},{line:invLine,label:invLg}];
-    _addPeeringHitarea(fwdD,refs,pcx);
-    _addPeeringHitarea(invD,refs,pcx);
+    _addPeeringHitarea(fwdD,[{line:fwdLine,label:fwdLg}],pcx);
   });
 
   // VPN marker
@@ -7299,9 +6640,8 @@ async function _renderMapInner(){
     if(vpn.State!=='available')return;
     const vgwId=vpn.VpnGatewayId;if(!vgwId||!gwP.has(vgwId))return;
     const pos=gwP.get(vgwId);
-    const vpnLbl='VPN: '+gn(vpn,'VPN');const vpnLblY=pos.y-GR-12;const vpnTw=vpnLbl.length*5.2+14;
-    ndL.append('rect').attr('x',pos.x-vpnTw/2).attr('y',vpnLblY-9).attr('width',vpnTw).attr('height',14).attr('rx',4).attr('class','gw-label-bg').attr('fill','var(--overlay-bg)').attr('stroke','rgba(249,115,22,.3)').attr('stroke-width',.5);
-    ndL.append('text').attr('x',pos.x).attr('y',vpnLblY).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','#f97316').text(vpnLbl);
+    MapLabels.caption(ndL, {x:pos.x, y:pos.y-GR-14, value:'VPN: '+gn(vpn,'VPN'),
+      width:220, className:'vpn-map-label', stroke:'rgba(249,115,22,.4)'});
   });
 
   // route trunks
@@ -7411,6 +6751,9 @@ async function _renderMapInner(){
       seenSubs.add(c.sid);return true;
     });
 
+    const straight = !sh && uniqueConns.length === 1 && gp.y === subnetRouteY(uniqueConns[0].sl);
+    if (straight) tx = gp.x + (gwLeft ? GR : -GR);
+
     // Collect all per-VPC gateway positions for this VPC to avoid crossing them
     const vpcGwPositions=[];
     gwP.forEach((pos,id)=>{
@@ -7422,7 +6765,7 @@ async function _renderMapInner(){
 
     uniqueConns.forEach(c=>{
       // Exit from top of subnet if going UP, bottom if going DOWN
-      const sy=goingUp?(c.sl.y+6):(c.sl.y+c.sl.h-6);
+      const sy=subnetRouteY(c.sl,sh);
 
       // Check if horizontal line would cross any gateway circle (not our own)
       let d;
@@ -7449,10 +6792,12 @@ async function _renderMapInner(){
       // Egress always flows subnet -> IGW -> internet. The path d is drawn subnet->trunk for
       // both gwLeft and gwRight, so no reversal: reversing on gwLeft made the last VPC render
       // IGW -> subnet while other VPCs rendered subnet -> IGW.
-      // Solid filled square at trunk junction to cover dash-pattern gaps
-      const jd=`M${tx-3},${sy-3} L${tx+3},${sy-3} L${tx+3},${sy+3} L${tx-3},${sy+3} Z`;
-      structG.append('path').attr('class','route-junction route-structural').attr('d',jd).attr('stroke',col).attr('fill',col).attr('stroke-width',1).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vid).attr('data-sid',c.sid);
-      lnL.append('path').attr('class','route-hitarea').attr('d',d)
+      if (!straight) {
+        // Solid filled square at trunk junction to cover dash-pattern gaps
+        const jd=`M${tx-3},${sy-3} L${tx+3},${sy-3} L${tx+3},${sy+3} L${tx-3},${sy+3} Z`;
+        structG.append('path').attr('class','route-junction route-structural').attr('d',jd).attr('stroke',col).attr('fill',col).attr('stroke-width',1).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vid).attr('data-sid',c.sid);
+      }
+      lnL.append('path').attr('class','route-hitarea').attr('d',d).attr('data-map-action','select-subnet-route').attr('data-route-source',c.sid)
         .on('mouseenter',()=>{if(!_hlLocked)hlSub(c.sid)}).on('mouseleave',clr)
         .on('click',function(event){event.stopPropagation();
           if(_hlLocked&&_hlKey===c.sid&&_hlType==='sub'){forceClr();return}
@@ -7467,34 +6812,37 @@ async function _renderMapInner(){
 
     if(!sh){
       // Per-VPC gateway: trunk spans ALL connected subnets AND gateway, then L-connector
-      const gwEdgeX=gwLeft?(gp.x+GR+4):(gp.x-GR-4);
+      const gwEdgeX=gp.x+(gwLeft?GR:-GR);
+      gatewayTurns.set(key,{trunkX:tx,turnY:gp.y,portX:gwEdgeX,portY:gp.y});
+      if (!straight) {
 
-      // Compute actual min/max Y across ALL connected subnets (not just first/last)
-      const allSubYs=uniqueConns.map(c=>goingUp?(c.sl.y+6):(c.sl.y+c.sl.h-6));
-      // Trunk must cover ALL subnet Ys AND the gateway Y
-      const vertTop=Math.min(...allSubYs,gp.y);
-      const vertBot=Math.max(...allSubYs,gp.y);
+        // Compute actual min/max Y across ALL connected subnets (not just first/last)
+        const allSubYs=uniqueConns.map(c=>subnetRouteY(c.sl,sh));
+        // Trunk must cover ALL subnet Ys AND the gateway Y
+        const vertTop=Math.min(...allSubYs,gp.y);
+        const vertBot=Math.max(...allSubYs,gp.y);
 
-      // Vertical trunk covering full range + L-bend to gateway
-      const fullPath=`M${tx},${vertTop} L${tx},${vertBot}`;
-      const lbendPath=`M${tx},${gp.y} L${gwEdgeX},${gp.y}`;
-      const combinedPath=`M${tx},${vertTop} L${tx},${vertBot} M${tx},${gp.y} L${gwEdgeX},${gp.y}`;
-      // Dashed vertical trunk spanning all subnets
-      structG.append('path').attr('class','route-trunk route-structural').attr('d',fullPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid).attr('data-vert','1');
-      // Solid L-bend connector from trunk to gateway
-      const lb=structG.append('path').attr('class','route-trunk route-structural').attr('d',lbendPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid);
-      // L-bend is drawn trunk->gateway edge for both sides, so the normal animation already
-      // flows toward the gateway (egress); do not reverse on gwLeft.
-      // Solid patch at L-bend corner
-      const bendPatch=`M${tx-3},${gp.y-3} L${tx+3},${gp.y-3} L${tx+3},${gp.y+3} L${tx-3},${gp.y+3} Z`;
-      structG.append('path').attr('class','route-junction route-structural').attr('d',bendPatch).attr('stroke',col).attr('fill',col).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vid);
-      lnL.append('path').attr('class','route-hitarea').attr('d',combinedPath)
-        .on('mouseenter',()=>{if(!_hlLocked){hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true)}}).on('mouseleave',()=>{clr()})
-        .on('click',function(event){event.stopPropagation();
-          if(_hlLocked&&_hlKey===gid&&_hlType==='gw'){forceClr();return}
-          forceClr();hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true);
-          _hlLocked=true;_hlKey=gid;_hlType='gw';showLockInd(true);
-        });
+        // Vertical trunk covering full range + L-bend to gateway
+        const fullPath=`M${tx},${vertTop} L${tx},${vertBot}`;
+        const lbendPath=`M${tx},${gp.y} L${gwEdgeX},${gp.y}`;
+        const combinedPath=`M${tx},${vertTop} L${tx},${vertBot} M${tx},${gp.y} L${gwEdgeX},${gp.y}`;
+        // Dashed vertical trunk spanning all subnets
+        structG.append('path').attr('class','route-trunk route-structural').attr('d',fullPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid).attr('data-vert','1');
+        // Solid L-bend connector from trunk to gateway
+        const lb=structG.append('path').attr('class','route-trunk route-structural').attr('d',lbendPath).attr('stroke',col).attr('data-gid',gid).attr('data-vid',vid);
+        // L-bend is drawn trunk->gateway edge for both sides, so the normal animation already
+        // flows toward the gateway (egress); do not reverse on gwLeft.
+        // Solid patch at L-bend corner
+        const bendPatch=`M${tx-3},${gp.y-3} L${tx+3},${gp.y-3} L${tx+3},${gp.y+3} L${tx-3},${gp.y+3} Z`;
+        structG.append('path').attr('class','route-junction route-structural').attr('d',bendPatch).attr('stroke',col).attr('fill',col).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vid);
+        lnL.append('path').attr('class','route-hitarea').attr('d',combinedPath).attr('data-map-action','select-gateway-route').attr('data-route-target',gid)
+          .on('mouseenter',()=>{if(!_hlLocked){hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true)}}).on('mouseleave',()=>{clr()})
+          .on('click',function(event){event.stopPropagation();
+            if(_hlLocked&&_hlKey===gid&&_hlType==='gw'){forceClr();return}
+            forceClr();hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true);
+            _hlLocked=true;_hlKey=gid;_hlType='gw';showLockInd(true);
+          });
+      }
 
       // Route label between gateway and VPC (on the trunk-line side)
       ly=gp.y;
@@ -7513,14 +6861,15 @@ async function _renderMapInner(){
     let skip=false;
     if(sh){if(lsg.has(gid))skip=true;else lsg.add(gid)}
     if(!skip){
-      const lt=uniqueConns[0].dst+' > '+gi.type,lw=lt.length*5.4+16;
-      const lg=labelL.append('g').attr('class','route-label-g');
+      const lt=MapGatewayRoutes.caption(MapGatewayRoutes.destinations(gatewayRoutes.get(gid)),gi.type);
+      const lw=lt.length*5.4+16;
+      const lg=labelL.append('g').attr('class','route-label-g').attr('data-gid',gid);
       const anchor=(!sh&&gwLeft)?'start':'end';
       const rx=anchor==='end'?(lx-lw):lx;
       const textX=rx+lw/2;
       lg.append('rect').attr('x',rx).attr('y',ly-8).attr('width',lw).attr('height',16).attr('rx',3).attr('class','route-label-bg').attr('fill','var(--panel-bg)').attr('stroke',colH).attr('stroke-width',.5);
       lg.append('text').attr('x',textX).attr('y',ly+3).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(8px * var(--txt-scale,1))').attr('font-weight','500').attr('fill',colH).text(lt);
-      allLb.push({gid,vid,shared:sh,lx:textX,lw,g:lg});
+      allLb.push({gid,vid,shared:sh,type:gi.type,homeX:lx,homeY:ly,anchor,lw,g:lg});
     }
   });
 
@@ -7530,18 +6879,24 @@ async function _renderMapInner(){
     const {vpcs:vpcConns,col,gp}=info;
     if(!vpcConns.length)return;
 
-    // Bus bar Y: offset each shared gateway's bus bar to avoid overlap
-    const allVpcBotForBus=Math.max(...vpcConns.map(v=>v.ov.y+v.ov.h));
-    const busY=allVpcBotForBus+30+(_sharedBusIdx*20);
+    // Take the single turn into a clear side port. When other gateway circles
+    // share this row, approach from a separate horizontal lane above them.
+    const sideEntry=shGws.length===1&&vpcConns.every(vc=>Math.abs(vc.tx-gp.x)>=GR);
+    const busY=sideEntry?gp.y:knownVpcBot+30+_sharedBusIdx*sharedLaneGap;
+    const portY=sideEntry?gp.y:gp.y-GR;
+    const portX=trunkX=>sideEntry?gp.x+Math.sign(trunkX-gp.x)*GR:gp.x;
     _sharedBusIdx++;
 
-    // Each VPC trunk: dashed trunk spanning subnets + solid connector to bus bar
+    // Connect the subnet trunk to the shared gateway bus.
     vpcConns.forEach(vc=>{
       const uniqueC=vc.conns.sort((a,b)=>a.sl.y-b.sl.y);
       const vpcId=vc.ov.vpc.VpcId;
       const allSubYs=uniqueC.map(c=>c.sl.y+c.sl.h-6);
       const trunkTop=Math.min(...allSubYs);
       const trunkBot=Math.max(...allSubYs);
+      const nearY=busY<trunkTop?trunkTop:trunkBot;
+      const farY=nearY===trunkTop?trunkBot:trunkTop;
+      gatewayTurns.set(gid+'|'+vpcId,{trunkX:vc.tx,turnY:busY,portX:portX(vc.tx),portY});
 
       // Dashed trunk spanning only connected subnet range
       if(trunkTop!==trunkBot){
@@ -7550,15 +6905,11 @@ async function _renderMapInner(){
       }
 
       // Vertical drop from trunk bottom to bus Y (horizontal drawn once after loop)
-      const connPath=`M${vc.tx},${trunkBot} L${vc.tx},${busY}`;
-      structG.append('path').attr('class','route-trunk route-structural').attr('d',connPath).attr('stroke',col).style('stroke-dasharray','none').style('opacity',0.45).attr('data-gid',gid).attr('data-vid',vpcId);
-      // Solid patch at trunk-to-connector junction
-      const tgwJunc=`M${vc.tx-3},${trunkBot-3} L${vc.tx+3},${trunkBot-3} L${vc.tx+3},${trunkBot+3} L${vc.tx-3},${trunkBot+3} Z`;
-      structG.append('path').attr('class','route-junction route-structural').attr('d',tgwJunc).attr('stroke',col).attr('fill',col).style('stroke-dasharray','none').attr('data-gid',gid).attr('data-vid',vpcId);
-
-      // Hitarea covers trunk path
-      const fullPath=`M${vc.tx},${trunkTop} L${vc.tx},${busY}`;
-      lnL.append('path').attr('class','route-hitarea').attr('d',fullPath)
+      const connPath=`M${vc.tx},${nearY} L${vc.tx},${busY}`;
+      structG.append('path').attr('class','route-trunk route-structural').attr('d',connPath).attr('stroke',col).style('opacity',0.45).attr('data-gid',gid).attr('data-vid',vpcId);
+      // Make the same branch clickable on either leg of the route.
+      const fullPath=`M${vc.tx},${farY} V${busY} H${portX(vc.tx)}`;
+      lnL.append('path').attr('class','route-hitarea').attr('d',fullPath).attr('data-map-action','select-gateway-route').attr('data-route-target',gid)
         .on('mouseenter',()=>{if(!_hlLocked){hlGw(gid);ndL.selectAll('.gw-node[data-gwid="'+gid+'"]').classed('gw-hl',true)}}).on('mouseleave',()=>{clr()})
         .on('click',function(event){event.stopPropagation();
           if(_hlLocked&&_hlKey===gid&&_hlType==='gw'){forceClr();return}
@@ -7567,47 +6918,32 @@ async function _renderMapInner(){
         });
     });
 
-    // Direct spoke lines from each VPC trunk to gateway (no bus bar, no long horizontals)
-    var gwX=gp.x,gwTopY=gp.y-GR-4;
-    vpcConns.forEach(vc=>{
-      var d=`M${vc.tx},${busY} L${gwX},${gwTopY}`;
-      structG.append('path').attr('class','route-trunk route-structural')
-        .attr('d',d).attr('stroke',col).style('opacity',0.35)
-        .attr('data-gid',gid).attr('data-vid',vc.ov.vpc.VpcId);
-      // Junction dot at trunk origin
-      structG.append('circle').attr('cx',vc.tx).attr('cy',busY).attr('r',3)
-        .attr('fill',col).attr('stroke','none').style('opacity',0.6)
-        .attr('class','route-junction route-structural').attr('data-gid',gid);
-    });
+    // The horizontal is shared. Draw each side once so overlapping paths
+    // cannot leave duplicate dashes or forks when the gateway is selected.
+    const trunks=vpcConns.map(vc=>vc.tx);
+    const left=Math.min(...trunks),right=Math.max(...trunks);
+    const addSegment=d=>structG.append('path').attr('class','route-trunk route-structural')
+      .attr('d',d).attr('stroke',col).style('opacity',0.45).attr('data-gid',gid);
+    if(left<gp.x&&left!==portX(left))addSegment(`M${left},${busY} L${portX(left)},${busY}`);
+    if(right>gp.x&&right!==portX(right))addSegment(`M${right},${busY} L${portX(right)},${busY}`);
+    if(busY!==portY)addSegment(`M${gp.x},${busY} L${gp.x},${portY}`);
   });
 
-  // (Per-VPC verticals to gateway drawn inline above)
-
-  // Update routingBottomY to account for inverse peering arcs and bus bars
-  if(uniquePeerings.length>0){
-    const lowestInvY=globalMaxBottom+40+(uniquePeerings.length-1)*laneSpacing+18;
-    routingBottomY=Math.max(routingBottomY,lowestInvY);
-  }
-  if(_sharedBusIdx>0){
-    const lowestBusY=Math.max(...vL.map(v=>v.y+v.h))+30+(_sharedBusIdx-1)*20+10;
-    routingBottomY=Math.max(routingBottomY,lowestBusY);
+  // An available attachment is meaningful even when no subnet uses the TGW.
+  for(const [vid,gid] of topology.attachments){
+    if(tG[gid+'|'+vid])continue;
+    const box=vL.find(v=>v.vpc.VpcId===vid),target=gwP.get(gid);
+    if(!box || !target)continue;
+    const startX=box.x+box.w, startY=box.y+box.h*.6, laneX=startX+10;
+    const d='M'+startX+','+startY+' H'+laneX+' V'+(target.y-GR-12)+' H'+target.x+' V'+(target.y-GR);
+    structG.append('path').attr('class','route-trunk route-structural gateway-attachment').attr('d',d)
+      .attr('data-gid',gid).attr('data-vid',vid).attr('stroke','var(--tgw-color)').append('title').text('Available VPC attachment to '+gid);
   }
 
   // Find edges for routing
   const allVpcBottomEdge=Math.max(...vL.map(v=>v.y+v.h));
 
   // IGW/NAT to Internet lines are now drawn with the NET node for proper animation
-
-  // Reposition disconnected VPCs below all routing (gateways, bus lanes, peering)
-  if(unknownVL.length>0){
-    const newUnkY=routingBottomY+60;
-    const oldUnkY=unknownVL[0].y;
-    const dy=newUnkY-oldUnkY;
-    if(dy!==0){
-      unknownVL.forEach(v=>{v.y+=dy;v.subs.forEach(s=>{s.y+=dy})});
-    }
-    routingBottomY=Math.max(...unknownVL.map(v=>v.y+v.h))+20;
-  }
 
   // Region labels above VPC groups - process known VPCs (row 1) separately from unknown (row 2)
   const vpcRegionMap={};
@@ -7635,7 +6971,7 @@ async function _renderMapInner(){
   
   // Add unknown VPCs as separate group if any
   if(unknownVL.length>0){
-    regionGroups.push({region:'DISCONNECTED',vpcs:unknownVL});
+    regionGroups.push({region:'Region unknown',vpcs:unknownVL});
   }
   
   regionGroups.forEach(rg=>{
@@ -7645,30 +6981,23 @@ async function _renderMapInner(){
     const rx=first.x-10;
     const rw=lastRight-first.x+20;
     const rh=Math.max(...rg.vpcs.map(v=>v.h))+50;
-    const isDisconnected=rg.region==='DISCONNECTED';
-    const mr=_multiRegion&&!isDisconnected;
-    ndL.append('rect').attr('class','region-boundary').attr('x',rx).attr('y',ry).attr('width',rw).attr('height',rh)
-      .attr('fill',isDisconnected?'rgba(239,68,68,.06)':mr?'rgba(59,130,246,.08)':'rgba(59,130,246,.06)')
-      .attr('stroke',isDisconnected?'rgba(239,68,68,.3)':mr?'rgba(59,130,246,.25)':'rgba(59,130,246,.15)')
+    const unknownRegion=rg.region==='Region unknown';
+    const mr=_multiRegion&&!unknownRegion;
+    ndL.append('rect').attr('class','region-boundary').attr('pointer-events','none').attr('x',rx).attr('y',ry).attr('width',rw).attr('height',rh)
+      .attr('fill',unknownRegion?'rgba(100,116,139,.06)':mr?'rgba(59,130,246,.08)':'rgba(59,130,246,.06)')
+      .attr('stroke',unknownRegion?'rgba(100,116,139,.3)':mr?'rgba(59,130,246,.25)':'rgba(59,130,246,.15)')
       .attr('stroke-width',mr?1.5:1)
-      .attr('stroke-dasharray',isDisconnected?'4 2':'none')
+      .attr('stroke-dasharray',unknownRegion?'4 2':'none')
       .attr('rx',12);
     if(mr){
       // Pill badge label centered at top
       const labelText=rg.region+' ('+rg.vpcs.length+' VPC'+(rg.vpcs.length>1?'s':'')+')';
-      const pillW=labelText.length*6.5+16;
-      const pillX=rx+rw/2-pillW/2;
-      const pillY=ry-16;
-      ndL.append('rect').attr('x',pillX).attr('y',pillY).attr('width',pillW).attr('height',18)
-        .attr('rx',9).attr('fill','rgba(59,130,246,.12)').attr('stroke','rgba(59,130,246,.3)').attr('stroke-width',1);
-      ndL.append('text').attr('x',pillX+pillW/2).attr('y',pillY+12.5)
-        .attr('text-anchor','middle').attr('fill','#60a5fa')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(9px * var(--txt-scale,1))')
-        .attr('font-weight','600').text(labelText);
+      MapLabels.caption(ndL, {x:rx+rw/2, y:ry-9, value:labelText, width:rw-12,
+        className:'region-map-label', fill:'var(--bg-secondary)', stroke:'var(--accent-blue)', radius:8});
     }else{
       ndL.append('text').attr('class','region-label')
         .attr('x',rx+10).attr('y',ry-6)
-        .attr('fill',isDisconnected?'var(--accent-red)':'var(--text-muted)')
+        .attr('fill',unknownRegion?'var(--text-muted)':'var(--text-secondary)')
         .text(rg.region);
     }
   });
@@ -7679,26 +7008,19 @@ async function _renderMapInner(){
     const vG=ndL.append('g').attr('class','vpc-group').attr('data-vpc-id',vl.vpc.VpcId);
     vG.append('rect').attr('x',vl.x).attr('y',vl.y).attr('width',vl.w).attr('height',vl.h).attr('fill','rgba(59,130,246,.03)').attr('stroke','var(--vpc-stroke)').attr('stroke-width',1.5);
     const _vpcName=gn(vl.vpc,vl.vpc.VpcId);
-    vG.append('text').attr('class','vpc-label').attr('x',vl.x+14).attr('y',vl.y+16)
-      .attr('textLength',Math.min(_vpcName.length*8,vl.w*0.7)).attr('lengthAdjust','spacing').text(_vpcName);
     const regionTag=vpcRegionMap[vl.vpc.VpcId]||'';
     const acctTag=_multiAccount&&vl.vpc._accountId&&vl.vpc._accountId!=='default'?(' ['+vl.vpc._accountId+']'):'';
-    vG.append('text').attr('class','vpc-cidr').attr('x',vl.x+14).attr('y',vl.y+34).text(vl.vpc.CidrBlock+(regionTag?' | '+regionTag:'')+(acctTag?acctTag:''));
+    MapLabels.vpcHeader(vG,vl,_vpcName,vl.vpc.CidrBlock+(regionTag?' | '+regionTag:'')+acctTag,VP);
     // Account color stripe for multi-account
     if(_multiAccount&&vl.vpc._accountId!=='default'){
       const acCol=vl.vpc._ctxColor||getAccountColor(vl.vpc._accountId);
       if(acCol){
-        vG.append('rect').attr('x',vl.x).attr('y',vl.y).attr('width',8).attr('height',vl.h).attr('fill',acCol).attr('rx',2).attr('opacity',.7);
-        const acLbl=vl.vpc._accountLabel||vl.vpc._accountId;
-        const maxChars=Math.floor(vl.h/7);
-        vG.append('text').attr('x',vl.x+5).attr('y',vl.y+vl.h-6).attr('transform','rotate(-90,'+((vl.x+5))+','+((vl.y+vl.h-6))+')')
-          .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','#fff').attr('font-weight','600').attr('letter-spacing','.5px')
-          .text(acLbl.length>maxChars?acLbl.slice(0,maxChars-1)+'…':acLbl);
+        MapLabels.accountStripe(vG,vl,acCol,vl.vpc._accountLabel||vl.vpc._accountId);
       }
     }
     // show indicator for VPCs with no subnets
     if(vl.subs.length===0){
-      vG.append('text').attr('x',vl.x+vl.w/2).attr('y',vl.y+vl.h/2+10).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('fill','var(--text-muted)').text('No subnets');
+      vG.append('text').attr('x',vl.x+vl.w/2).attr('y',vl.y+vl.h/2+10).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('fill','var(--text-muted)').text('No subnets loaded');
     }
   });
 
@@ -7710,15 +7032,16 @@ async function _renderMapInner(){
       ndL.append('line').attr('x1',sl.x+38).attr('y1',sl.y+AZ_HDR-5).attr('x2',sl.x+sl.w).attr('y2',sl.y+AZ_HDR-5).attr('stroke','var(--border)').attr('stroke-width',.5).attr('opacity',.4);
     });
     vl.subs.filter(sl=>sl.sub).forEach(sl=>{
-    const sG=ndL.append('g').attr('class','subnet-node').attr('data-subnet-id',sl.sub.SubnetId);
-    const col=sl.pub?'var(--subnet-public)':'var(--subnet-private)';
+    const sG=ndL.append('g').attr('class','subnet-node').attr('data-map-action','open-subnet').attr('data-subnet-id',sl.sub.SubnetId);
+    const visibility=getSubnetVisibility({subRT},sl.sub);
+    const col=visibility==='Unknown'?'var(--text-muted)':sl.pub?'var(--subnet-public)':'var(--subnet-private)';
     sG.append('rect').attr('x',sl.x).attr('y',sl.y).attr('width',sl.w).attr('height',sl.h).attr('fill',sl.pub?'rgba(6,182,212,.15)':'rgba(139,92,246,.15)').attr('stroke',col).attr('stroke-width',1.2);
     const cid='c-'+sl.sub.SubnetId.replace(/[^a-zA-Z0-9]/g,'');
     sG.append('clipPath').attr('id',cid).append('rect').attr('x',sl.x+6).attr('y',sl.y).attr('width',sl.w-12).attr('height',sl.h);
     const tG2=sG.append('g').attr('clip-path',`url(#${cid})`);
     tG2.append('text').attr('class','subnet-label').attr('x',sl.x+8).attr('y',sl.y+16).text(gn(sl.sub,sl.sub.SubnetId));
     tG2.append('text').attr('class','subnet-cidr').attr('x',sl.x+8).attr('y',sl.y+32).text(sl.sub.CidrBlock+(sl.sub.AvailabilityZone?'  '+sl.sub.AvailabilityZone.slice(-2):''));
-    sG.append('text').attr('x',sl.x+sl.w-8).attr('y',sl.y+14).attr('text-anchor','end').attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('font-weight','600').attr('fill',col).text(sl.pub?'PUBLIC':'PRIVATE');
+    sG.append('text').attr('x',sl.x+sl.w-8).attr('y',sl.y+14).attr('text-anchor','end').attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('font-weight','600').attr('fill',col).text(visibility.toUpperCase());
 
     // resource icons inside subnet (tree-based with nesting)
     const tree=subTrees[sl.sub.SubnetId]||[];
@@ -7753,6 +7076,7 @@ async function _renderMapInner(){
         }).on('mouseleave',function(){
           tt.style.display='none';
         });
+        _bindMapResourceCard(rG,res,sl.sub,()=>{forceClr();hlSub(sl.sub.SubnetId);_hlLocked=true;_hlKey=sl.sub.SubnetId;_hlType='sub';showLockInd(true)});
         // outer box
         rG.append('rect').attr('x',rx).attr('y',ry).attr('width',iconW).attr('height',iconH)
           .attr('rx',3).attr('fill',res.bg).attr('stroke',res.col).attr('stroke-width',.7);
@@ -7802,7 +7126,7 @@ async function _renderMapInner(){
     } else {
       // empty subnet indicator
       sG.append('text').attr('x',sl.x+sl.w/2).attr('y',sl.y+sl.h/2+4).attr('text-anchor','middle')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','var(--text-muted)').attr('opacity',.4).text('No resources');
+        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','var(--text-muted)').attr('opacity',.4).text('No resources mapped');
     }
 
     // click to open detail panel, hover for highlight only
@@ -7825,24 +7149,17 @@ async function _renderMapInner(){
   // gateway circles -- skip VPCEs (they get summary boxes instead)
   gwP.forEach((pos,id)=>{
     if(vpceIds.has(id))return;
-    const gw=pos.gw,gG=ndL.append('g').attr('class','gw-node').attr('data-gwid',id),col=gcv(gw.type);
+    const gw=pos.gw,gG=ndL.append('g').attr('class','gw-node').attr('data-map-action','open-gateway').attr('data-gwid',id),col=gcv(gw.type);
     gG.append('circle').attr('cx',pos.x).attr('cy',pos.y).attr('r',GR).attr('fill','var(--bg-primary)').attr('stroke',col).attr('stroke-width',2);
-    gG.append('text').attr('class','gw-label').attr('x',pos.x).attr('y',pos.y+1).attr('text-anchor','middle').attr('dominant-baseline','middle').attr('fill',col).text(gw.type);
-    const nm=gwNames[gw.id];
-    const lblY=pos.y+GR+14;
-    const lblTxt=nm&&nm!==gw.id?nm:sid(gw.id);
-    const lblClass=nm&&nm!==gw.id?'gw-name':'gw-id';
-    const tw=lblTxt.length*7+18;
-    gG.append('rect').attr('x',pos.x-tw/2).attr('y',lblY-10).attr('width',tw).attr('height',18).attr('rx',4).attr('class','gw-label-bg').attr('fill','var(--overlay-bg)').attr('stroke','var(--hover-bg)').attr('stroke-width',.5);
-    gG.append('text').attr('class',lblClass).attr('x',pos.x).attr('y',lblY).attr('text-anchor','middle').text(lblTxt);
+    MapLabels.gateway(gG, {x:pos.x, y:pos.y, radius:GR, type:gw.type, color:col,
+      name:gwNames[id]!==id?gwNames[id]:'', id:sid(id), width:isShared(gw.type)?66:220});
+    const nm=gwNames[id];
     gG.on('mouseenter',function(){
-      if(_hlLocked) return;
-      hlGw(id);
-      ndL.selectAll('.gw-node').classed('gw-hl',false);
-      gG.classed('gw-hl',true);
+      if(!_hlLocked) hlGw(id);
       let h=`<div class="tt-title">${nm||gw.id}</div><div class="tt-sub">${gw.type} | ${gw.id}</div>`;
       const natInfo=nats.find(n=>n.NatGatewayId===gw.id);
       if(natInfo){h+=`<div class="tt-sec"><div class="tt-sh">NAT Gateway</div><div class="tt-r">Subnet: <span class="i">${natInfo.SubnetId||'N/A'}</span></div><div class="tt-r">State: ${natInfo.State||'N/A'}</div></div>`}
+      h+=MapGatewayRoutes.tooltip(MapGatewayRoutes.destinations(gatewayRoutes.get(id)));
       tt.innerHTML=h;tt.style.display='block';
     }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none';clr()})
     .on('click',function(event){
@@ -7876,51 +7193,29 @@ async function _renderMapInner(){
     // Text below circle
     iG.append('text').attr('x',iX).attr('y',iY+50).attr('text-anchor','middle')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(11px * var(--txt-scale,1))').attr('font-weight','500').attr('fill','var(--text-secondary)').text('Internet');
-    iG.append('text').attr('x',iX).attr('y',iY+64).attr('text-anchor','middle')
+    iG.append('text').attr('data-internet-count','').attr('x',iX).attr('y',iY+64).attr('text-anchor','middle')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(9px * var(--txt-scale,1))').attr('fill','var(--igw-color)').text(iGwList.length+' Gateway'+(iGwList.length>1?'s':''));
     
     // Draw NET connections: L-shaped paths from bus-bar to each IGW.
     // Each IGW gets its own L-bend: horizontal from NET node at bus-bar Y,
-    // then vertical down to IGW. No continuous bus bar — eliminates dead ends.
-    const connectedIgwIds=new Set(Object.keys(tG).map(k=>k.split('|')[0]));
-    const connectedIgwList=iGwList.filter(p=>connectedIgwIds.has(p.gw.id));
-    // Group by X to handle stacked gateways at same position
-    const netXGroups=new Map();
-    connectedIgwList.forEach(pos=>{
-      const gx=pos.x;
-      if(!netXGroups.has(gx)) netXGroups.set(gx,[]);
-      netXGroups.get(gx).push(pos);
-    });
-    // Collect X positions that reach bus-bar Y, sorted left to right
-    const netXPositions=[];
-    netXGroups.forEach((group,gx)=>{
-      group.sort((a,b)=>(a.y-GR-4)-(b.y-GR-4));
-      let reachesBus=false;
-      for(let i=0;i<group.length;i++){
-        const topY=i===0?iY:(group[i-1].y-GR-4);
-        const botY=group[i].y-GR-4;
-        const col='var(--igw-color)';
-        if(Math.abs(botY-topY)>2){
-          structG.append('path')
-            .attr('class','route-trunk route-structural')
-            .attr('d',`M${gx},${topY} L${gx},${botY}`)
-            .attr('stroke',col).attr('stroke-width',3)
-            .attr('data-gid',group[i].gw.id).attr('data-net-vert','1');
-          if(topY===iY) reachesBus=true;
-        }
-      }
-      if(reachesBus) netXPositions.push(gx);
-    });
-    netXPositions.sort((a,b)=>a-b);
-    // Draw one horizontal bus from NET node to rightmost IGW column
-    if(netXPositions.length>0){
-      const rightmostNetX=netXPositions[netXPositions.length-1];
-      structG.append('path')
-        .attr('class','route-trunk route-structural')
-        .attr('d',`M${iX+38},${iY} L${rightmostNetX},${iY}`)
-        .attr('stroke','var(--igw-color)').attr('stroke-width',3)
-        .attr('data-net-line','1');
+    // then vertical down to IGW. No continuous bus bar / eliminates dead ends.
+    const columns=new Map(),drops=[];
+    for(const gateway of iGwList){
+      const key=Math.round(gateway.x);
+      if(!columns.has(key))columns.set(key,[]);
+      columns.get(key).push(gateway);
     }
+    for(const column of columns.values())column.sort((a,b)=>a.y-b.y).forEach((gateway,i)=>{
+      const x=gateway.x+(i ? GR+12+i*8 : 0), y=gateway.y;
+      // A lower gateway in the same column uses its own drop outside the upper node.
+      const d=i?'M'+x+','+iY+' V'+y+' H'+(gateway.x+GR):'M'+x+','+iY+' V'+(y-GR);
+      structG.append('path').attr('class','route-trunk route-structural').attr('d',d).attr('stroke','var(--igw-color)')
+        .attr('stroke-width',3).attr('data-gid',gateway.gw.id).attr('data-vid',gateway.gw.vpcId).attr('data-net-vert','1');
+      drops.push(x);
+    });
+    structG.append('path').attr('class','route-trunk route-structural')
+      .attr('d','M'+(iX+36)+','+iY+' L'+Math.max(...drops)+','+iY).attr('stroke','var(--igw-color)')
+      .attr('stroke-width',3).attr('data-net-line','1');
   }
 
   // VPCE summary nodes - positioned at bottom-left of VPC
@@ -7929,9 +7224,9 @@ async function _renderMapInner(){
     if(!vpcVpces.length)return;
     const nw=70,nh=16;
     // Position at bottom-left inside VPC
-    const gx=vl.x+nw/2+8;
+    const gx=vl.x+VP+nw/2;
     const ny=vl.y+vl.h-nh-8;
-    const eG=ndL.append('g').attr('class','vpce-summary').style('cursor','pointer');
+    const eG=ndL.append('g').attr('class','vpce-summary').attr('data-map-action','open-endpoints').style('cursor','pointer');
     eG.append('rect').attr('x',gx-nw/2).attr('y',ny).attr('width',nw).attr('height',nh).attr('rx',3)
       .attr('fill','rgba(167,139,250,.2)').attr('stroke','var(--vpce-color)').attr('stroke-width',1);
     eG.append('text').attr('x',gx).attr('y',ny+12).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -7950,23 +7245,15 @@ async function _renderMapInner(){
       h+='</div>';
       tt.innerHTML=h;tt.style.display='block';
     }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-    .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('Endpoints')});
+    .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'Endpoints',vpcId:vl.vpc.VpcId,resources:vpcVpces.map(getMappedEndpoint)})});
   });
 
   // Private zone VPC badges - positioned at bottom-right of VPC
   let dnsBoxH=0;
   if(zones.length>0){
-    const privZonesByVpc={};
-    zones.forEach(z=>{
-      if(z.Config?.PrivateZone&&z.VPCs){
-        z.VPCs.forEach(v=>{
-          const vid=v.VPCId||v.VpcId;
-          if(vid)(privZonesByVpc[vid]=privZonesByVpc[vid]||[]).push(z);
-        });
-      }
-    });
+    const privZonesByVpc=getPrivateZonesByVpc(zones);
     vL.forEach(vl=>{
-      const pz=privZonesByVpc[vl.vpc.VpcId];
+      const pz=privZonesByVpc.get(vl.vpc.VpcId);
       if(!pz||!pz.length)return;
       // Skip VPCs without valid layout - must have reasonable size and position
       if(!vl.w||vl.w<50||!vl.h||vl.h<50) return;
@@ -7980,7 +7267,7 @@ async function _renderMapInner(){
       // Position badge at bottom-right of VPC (inside the VPC box)
       const gx=vl.x+vl.w-nw/2-8;
       const ny=vl.y+vl.h-nh-8;
-      const dG=ndL.append('g').attr('class','dns-summary').style('cursor','pointer');
+      const dG=ndL.append('g').attr('class','dns-summary').attr('data-map-action','open-zones').style('cursor','pointer');
       dG.append('rect').attr('x',gx-nw/2).attr('y',ny).attr('width',nw).attr('height',nh).attr('rx',3)
         .attr('fill','rgba(14,165,233,.15)').attr('stroke','#0ea5e9').attr('stroke-width',1);
       dG.append('text').attr('x',gx).attr('y',ny+12).attr('text-anchor','middle').attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -7991,12 +7278,12 @@ async function _renderMapInner(){
         h+='<div class="tt-sec"><div class="tt-sh">Zones</div>';
         pz.forEach(z=>{
           const zid=z.Id.replace('/hostedzone/','');
-          h+='<div class="tt-r"><span class="i">'+esc(z.Name)+'</span> '+esc(z.ResourceRecordSetCount)+' records ['+esc(zid)+']</div>';
+          h+='<div class="tt-r"><span class="i">'+esc(z.Name)+'</span> '+esc(z.ResourceRecordSetCount)+' reported record sets ['+esc(zid)+']</div>';
         });
         h+='</div>';
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('R53')});
+      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'R53',vpcId:vl.vpc.VpcId,resources:pz})});
     });
 
     // DNS Zone section - positioned below all routing elements
@@ -8055,7 +7342,7 @@ async function _renderMapInner(){
     // Records expand/collapse toggle button
     const togX=60+dnsBoxW-80;
     const togY=dnsY+8;
-    const togG=dnsG.append('g').style('cursor','pointer');
+    const togG=dnsG.append('g').attr('data-map-action','toggle-records').style('cursor','pointer');
     togG.append('rect').attr('x',togX).attr('y',togY).attr('width',70).attr('height',20).attr('rx',4)
       .attr('fill','rgba(14,165,233,.15)').attr('stroke','#0ea5e9').attr('stroke-width',0.8);
     togG.append('text').attr('x',togX+35).attr('y',togY+14).attr('text-anchor','middle')
@@ -8078,7 +7365,7 @@ async function _renderMapInner(){
       const zw=lay.w;
       const zh=lay.h;
 
-      const zG=dnsG.append('g').style('cursor','pointer');
+      const zG=dnsG.append('g').style('cursor','pointer').attr('data-map-action','open-records');
       zG.append('rect').attr('x',zx).attr('y',zy).attr('width',zw).attr('height',zh).attr('rx',4)
         .attr('fill',isPub?'rgba(16,185,129,.18)':'rgba(14,165,233,.18)')
         .attr('stroke',isPub?'#10b981':'#0ea5e9').attr('stroke-width',1.5);
@@ -8091,7 +7378,7 @@ async function _renderMapInner(){
         .attr('fill','#fff').text(isPub?'P':'R');
 
       // Zone name (full in expanded, truncated in compact)
-      const recLabel=z.ResourceRecordSetCount+' records';
+      const recLabel=getZoneRecordLabel(z,(recsByZoneMap[zid]||[]).length);
       const maxNameLen=dnsRecExp?999:Math.max(12,Math.floor((zw-80)/6));
       const dispName=dnsRecExp?z.Name:(z.Name.length>maxNameLen?z.Name.substring(0,maxNameLen-2)+'..':z.Name);
       zG.append('text').attr('x',zx+24).attr('y',zy+15).attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -8111,7 +7398,7 @@ async function _renderMapInner(){
         // Metadata: Zone ID
         zG.append('text').attr('x',zx+24).attr('y',my+14).attr('font-family','Segoe UI,system-ui,sans-serif')
           .style('font-size','calc(8px * var(--txt-scale,1))').attr('fill','var(--text-muted)')
-          .text('Zone ID: '+zid+'  |  '+z.ResourceRecordSetCount+' records  |  '+(isPub?'Public':'Private'));
+          .text('Zone ID: '+zid+'  |  '+recLabel+'  |  '+(isPub?'Public':'Private'));
         my+=14;
         // Metadata: Associated VPCs (if private)
         if(lay.assocVpcs){
@@ -8157,7 +7444,7 @@ async function _renderMapInner(){
         h+='<div class="tt-sub">'+esc(z.Name)+'</div>';
         h+='<div class="tt-sec">';
         h+='<div class="tt-r"><span class="i">Zone ID</span> '+esc(zid)+'</div>';
-        h+='<div class="tt-r"><span class="i">Records</span> '+esc(z.ResourceRecordSetCount)+'</div>';
+        h+='<div class="tt-r"><span class="i">Records</span> '+esc(recLabel)+'</div>';
         h+='<div class="tt-r"><span class="i">Type</span> '+(isPub?'Public':'Private')+'</div>';
         if(!isPub&&z.VPCs&&z.VPCs.length>0){
           h+='<div class="tt-sh" style="margin-top:6px">Associated VPCs</div>';
@@ -8170,7 +7457,7 @@ async function _renderMapInner(){
         h+='</div>';
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('R53')});
+      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'DNS Records',zone:z,resources:recsByZoneMap[zid]||[]})});
     });
   }
 
@@ -8202,7 +7489,7 @@ async function _renderMapInner(){
       const bx=70+col*(s3ColW+5);
       const by=s3Y+48+row*(s3RowH+4);
       
-      const bG=s3G.append('g').style('cursor','pointer');
+      const bG=s3G.append('g').style('cursor','pointer').attr('data-map-action','open-buckets');
       bG.append('rect').attr('x',bx).attr('y',by).attr('width',s3ColW-10).attr('height',s3RowH).attr('rx',3)
         .attr('fill','rgba(234,88,12,.1)').attr('stroke','#ea580c').attr('stroke-width',0.8);
       
@@ -8219,7 +7506,7 @@ async function _renderMapInner(){
         h+='</div>';
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('S3')});
+      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'S3',resources:[bk]})});
     });
     sectionBottomY=s3Y+s3BoxH;
   }
@@ -8249,7 +7536,7 @@ async function _renderMapInner(){
       const cy=cfY+48+row*(cfRowH+4);
       const aliases=(d.Aliases?.Items||[]);
 
-      const cG=cfG.append('g').style('cursor','pointer');
+      const cG=cfG.append('g').style('cursor','pointer').attr('data-map-action','open-distributions');
       cG.append('rect').attr('x',cx).attr('y',cy).attr('width',cfColW-10).attr('height',cfRowH).attr('rx',3)
         .attr('fill','rgba(139,92,246,.12)').attr('stroke','#8b5cf6').attr('stroke-width',0.8);
       cG.append('text').attr('x',cx+6).attr('y',cy+12).attr('font-family','Segoe UI,system-ui,sans-serif')
@@ -8275,7 +7562,7 @@ async function _renderMapInner(){
         h+='</div>';
         tt.innerHTML=h;tt.style.display='block';
       }).on('mousemove',function(event){positionTooltip(event,tt)}).on('mouseleave',()=>{tt.style.display='none'})
-      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList('CF')});
+      .on('click',function(event){event.stopPropagation();tt.style.display='none';_lastRlType=null;_navStack=[];openResourceList({type:'CF',resources:[d]})});
     });
   }
 
@@ -8283,45 +7570,18 @@ async function _renderMapInner(){
   console.log('[PERF] SVG draw: '+(performance.now()-_t3).toFixed(1)+'ms');
   console.log('[PERF] TOTAL render: '+(performance.now()-_t0).toFixed(1)+'ms');
   _markHeavy();
-  _rlCtx={vpcs,subnets,pubSubs,rts,sgs,nacls,enis,igws,nats,vpces,instances,albs,tgs,peerings,vpns,volumes,snapshots,s3bk,zones,wafAcls,wafByAlb,tgByAlb,cfByAlb,rdsInstances,ecsServices,lambdaFns,ecacheClusters,redshiftClusters,cfDistributions,instBySub,albBySub,eniBySub,rdsBySub,ecsBySub,lambdaBySub,subRT,subNacl,sgByVpc,volByInst,snapByVol,ecacheByVpc,redshiftByVpc,tgwAttachments,recsByZone:recsByZoneMap,_multiAccount,_accounts,_regions,_multiRegion,iamRoleResources,
+  _rlCtx={vpcs,subnets,pubSubs,gwSet,rts,sgs,nacls,enis,igws,nats,vpces,instances,albs,tgs,peerings,vpns,volumes,snapshots,s3bk,zones,wafAcls,wafByAlb,tgByAlb,cfByAlb,rdsInstances,ecsServices,lambdaFns,ecacheClusters,redshiftClusters,cfDistributions,instBySub,albBySub,eniBySub,rdsBySub,ecsBySub,lambdaBySub,subRT,subNacl,sgByVpc,volByInst,snapByVol,ecacheByVpc,redshiftByVpc,tgwAttachments,recsByZone:recsByZoneMap,_multiAccount,_accounts,_regions,_multiRegion,iamRoleResources,
     cloudtrailTrails,cwAlarms,logGroups,flowLogs,configRecorders,configRules,configConformance,securityHubStds,accessAnalyzers,kmsKeys,guarddutyDetectors,secrets,ssmParams,ecrRepos,asgs,apiGateways,snsTopics,sqsQueues,flowLogsByVpc,apiGwByVpce};
-  const _hg=_buildStatsBar([{l:'VPCs',v:vpcs.length},{l:'Subnets',v:subnets.length},{l:'Public',v:pubSubs.size},{l:'Private',v:subnets.length-pubSubs.size},{l:'Gateways',v:gwSet.size},{l:'RTs',v:rts.length},{l:'NACLs',v:nacls.length},{l:'SGs',v:sgs.length},{l:'EC2',v:instances.length},{l:'ENIs',v:enis.length},{l:'ALBs',v:albs.length},{l:'TGs',v:tgs.length},{l:'RDS',v:rdsInstances.length},{l:'ECS',v:ecsServices.length},{l:'Lambda',v:lambdaFns.length},{l:'Cache',v:ecacheClusters.length},{l:'Redshift',v:redshiftClusters.length},{l:'Peering',v:peerings.length},{l:'VPNs',v:vpns.length},{l:'Endpoints',v:vpces.length},{l:'Volumes',v:volumes.length},{l:'Snapshots',v:snapshots.length},{l:'S3',v:s3bk.length},{l:'R53',v:zones.length},{l:'WAF',v:wafAcls.length},{l:'CF',v:cfDistributions.length}]);
+  const _hg=_buildStatsBar(_rlCtx);
   // Compliance chip (grid layout)
   try{const findings=_runComplianceWithCache(_rlCtx);if(findings.length)addComplianceChip(_hg,findings);_addBUDRChip(_hg)}catch(ce){console.warn('Compliance check error:',ce)}
-  if(_iamData){const _ic=(_iamData.roles?.length||0)+(_iamData.users?.length||0);if(_ic>0){const ic=document.createElement('div');ic.className='compliance-chip clean';ic.style.cssText='border-color:rgba(96,165,250,.3);background:rgba(96,165,250,.12);color:#60a5fa';const ib=document.createElement('b');ib.textContent=_ic;ic.appendChild(ib);ic.appendChild(document.createTextNode(' IAM'));ic.addEventListener('click',()=>_runAfterInteractionPaint(()=>openResourceList('IAM')));_hg.appendChild(ic)}}
+  if(_iamData){const _ic=(_iamData.roles?.length||0)+(_iamData.users?.length||0);if(_ic>0){const ic=document.createElement('div');ic.className='compliance-chip info';const ib=document.createElement('b');ib.textContent=_ic;ic.appendChild(ib);ic.appendChild(document.createTextNode(' IAM'));ic.addEventListener('click',()=>_runAfterInteractionPaint(()=>openResourceList('IAM')));_hg.appendChild(ic)}}
   {const sb=document.getElementById('statsBar');if(sb.querySelectorAll('.stat-chip,.compliance-chip').length===0)sb.style.display='none'}
   _depGraph=null;
   try{_renderNoteBadges()}catch(ne){console.warn('Note badges failed:',ne)}
   try{_renderComplianceBadges()}catch(cbe){console.warn('Compliance badge error:',cbe)}
   try{_scheduleAutoRenderSnapshot()}catch(se){console.warn('Auto-snapshot failed:',se)}
-  // Design validation chip (when in design mode)
-  if(_designMode&&_lastDesignValidation){
-    const sv=_lastDesignValidation;
-    const dvC=document.createElement('div');
-    dvC.className='compliance-chip '+(sv.errors.length?'critical':sv.warnings.length?'warn':'clean');
-    const db=document.createElement('b');db.textContent=sv.errors.length+sv.warnings.length;dvC.appendChild(db);dvC.appendChild(document.createTextNode(' Design'));
-    dvC.title=sv.errors.concat(sv.warnings).join('\n');
-    dvC.addEventListener('click',()=>{
-      const cl=document.getElementById('changeLog');
-      cl.style.display=cl.style.display==='block'?'none':'block';
-    });
-    _hg.appendChild(dvC);
-  }
-  // Multi-account chip
-  if(_multiAccount){
-    const acC=document.createElement('div');
-    acC.className='stat-chip';
-    acC.classList.add('accent-purple');
-    const ab=document.createElement('b');ab.textContent=_accounts.size;acC.appendChild(ab);acC.appendChild(document.createTextNode(' Accounts'));
-    _hg.appendChild(acC);
-  }
-  if(_multiRegion){
-    const rgC=document.createElement('div');
-    rgC.className='stat-chip';
-    rgC.classList.add('accent-blue');
-    const rb=document.createElement('b');rb.textContent=_regions.size;rgC.appendChild(rb);rgC.appendChild(document.createTextNode(' Regions'));
-    _hg.appendChild(rgC);
-  }
+  addMapContextChips(_hg,_rlCtx);
   // Diff overlay (grid layout)
   try{if(_diffMode)setTimeout(_applyDiffOverlay,150)}catch(de){console.warn('Diff overlay failed:',de)}
   {
@@ -8332,7 +7592,7 @@ async function _renderMapInner(){
     _setMapContentBounds({x:contentLeft,y:contentTop,width:contentRight-contentLeft,height:contentBottom-contentTop});
   }
   document.getElementById('legend').style.display='flex';
-  document.getElementById('legend').classList.add('collapsed');
+  document.getElementById('legend').open=false;
   document.getElementById('exportBar').style.display='flex';
   document.getElementById('bottomToolbar').style.display='flex';
   _autoExpandExportBar();
@@ -8349,62 +7609,149 @@ document.getElementById('renderBtn').addEventListener('click',function(){
 // #endregion TOPOLOGY RENDERER
 // #region PROJECT IO & SEARCH
 // === SAVE / LOAD PROJECT ===
-function saveProject(){
+function mergeWorkspaceInput(id,current,value){
+  if(current===undefined)return value;
+  const a=typeof current==='string'?safeParse(current):current;
+  const b=typeof value==='string'?safeParse(value):value;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object')return value;
+  if(Array.isArray(a)&&Array.isArray(b))return a.concat(b);
+  const merged={...a,...b};
+  for(const key of Object.keys(b)){
+    if(Array.isArray(a[key])&&Array.isArray(b[key]))merged[key]=a[key].concat(b[key]);
+  }
+  if(id==='in_cf'&&Array.isArray(a.DistributionList?.Items)&&Array.isArray(b.DistributionList?.Items)){
+    const Items=a.DistributionList.Items.concat(b.DistributionList.Items);
+    merged.DistributionList={...a.DistributionList,...b.DistributionList,Items,Quantity:Items.length};
+  }
+  return merged;
+}
+function getVisibleWorkspaceInputs(includeIam){
+  const inputs={};
+  for(const account of _loadedContexts.filter(c=>c.visible)){
+    for(const [id,value] of Object.entries(account.textareas||{})){
+      if(includeIam||id!=='in_iam')inputs[id]=mergeWorkspaceInput(id,inputs[id],value);
+    }
+  }
+  return inputs;
+}
+function getSavedWorkspaceInputs(){
+  const inputs = _multiViewMode && !_designMode ? getVisibleWorkspaceInputs(true) : null;
+  const saved={};
+  for(const field of document.querySelectorAll('.ji')){
+    const edited=field.dataset.editedMerge===String(_mergeRevision);
+    const baseline=_designMode&&_designBaseline?_designBaseline[field.id]:field.value;
+    const value=inputs&&!edited?inputs[field.id]:baseline;
+    if(value==null)continue;
+    if(typeof value!=='string'){saved[field.id]=value;continue}
+    const raw=value.trim();
+    if(!raw)continue;
+    // Preserve incomplete JSON so a saved project can resume manual editing.
+    try{saved[field.id]=JSON.parse(raw)}catch{saved[field.id]=raw}
+  }
+  return saved;
+}
+function getProjectAccountRecords(){
+  return _loadedContexts.map(c=>({id:c.accountId,label:c.accountLabel,region:c.region,
+    folderRegion:c.folderRegion,visible:c.visible,textareas:c.textareas,
+    collectorSnapshot:c.collectorSnapshot,collectionIssues:c.collectionIssues}));
+}
+function loadProjectAccountRecords(accounts){
+  for(const acct of accounts){
+    addAccountContext({...acct,accountId:acct.id,accountLabel:acct.label||acct.id},acct.label||acct.id);
+  }
+}
+function getWorkspaceProject(textareas=getSavedWorkspaceInputs()){
   const project={_format:'awsmap',_version:_loadedContexts.length?'2.0':'1.0',created:new Date().toISOString(),
     accountLabel:(document.getElementById('accountLabel')||{}).value||'',
     layout:(document.getElementById('layoutMode')||{}).value||'grid',
     hubVpcName:(document.getElementById('hubVpcName')||{}).value||'',
-    textareas:{},preferences:loadPrefs(),
+    textareas,collectionIssues:_multiViewMode?undefined:_flatCollectionIssues,preferences:loadPrefs(),
     designChanges:_designMode?_designChanges.filter(c=>!c._invalid).map(c=>({id:c.id,action:c.action,target:c.target,params:c.params,timestamp:c.timestamp})):[],
     designMode:_designMode,designRegion:typeof _designRegion!=='undefined'?_designRegion:'us-east-1',
     annotations:_annotations,
     classificationOverrides:_classificationOverrides,
     budrOverrides:Object.keys(_budrOverrides).length?_budrOverrides:undefined};
-  document.querySelectorAll('.ji').forEach(el=>{const v=(_designMode&&_designBaseline?(_designBaseline[el.id]||''):el.value).trim();if(v){try{project.textareas[el.id]=JSON.parse(v)}catch(e){project.textareas[el.id]=v}}});
   // v2.0: include loaded account contexts
   if(_loadedContexts.length){
-    project.accounts=_loadedContexts.map(c=>({id:c.accountId,label:c.accountLabel,region:c.region,visible:c.visible,textareas:c.textareas}));
+    project.accounts=getProjectAccountRecords();
     project.multiViewMode=_multiViewMode;
   }
+  return project;
+}
+function saveProject(){
+  const project=getWorkspaceProject();
   const name=(project.accountLabel||'aws-project').replace(/[^a-zA-Z0-9_-]/g,'_');
   const json=JSON.stringify(project,null,2);
   if(_isElectron){
-    window.electronAPI.saveFile(json,name+'.awsmap').then(p=>{if(p)_showToast('Saved: '+p.split('/').pop())}).catch(e=>console.error('Save failed:',e));
+    window.electronAPI.saveFile(json, name + '.awsmap')
+      .then(savedPath => _showToast(savedPath
+        ? 'Saved ' + savedPath.split(/[\\/]/).pop()
+        : 'Save cancelled'))
+      .catch(error => _showToast('Could not save project. ' + error.message, 6000));
     return;
   }
   const blob=new Blob([json],{type:'application/json'});
   downloadBlob(blob,name+'.awsmap');_showToast('Project saved: '+name+'.awsmap');
 }
-function _loadProjectData(project){
-  if(!project.textareas&&!project._format){_showToast('Invalid project file');return}
+function _isProjectRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function _isLoadableProject(project) {
+  if (!_isProjectRecord(project) || (project._format && project._format !== 'awsmap')) return false;
+  const inputs = project.textareas ?? project.json_data;
+  if (inputs !== undefined && !_isProjectRecord(inputs)) return false;
+  if (project.accounts !== undefined &&
+      (!Array.isArray(project.accounts) || !project.accounts.every(a => _isProjectRecord(a) && _isProjectRecord(a.textareas)))) return false;
+  return _isProjectRecord(inputs) || (project._version === '2.0' && project.accounts?.length > 0);
+}
+
+function discardViewedSnapshot(){
+  closeTimeline();
+  if(!_viewingHistory)return;
+  _viewingHistory=false;_currentSnapshot=null;
+  document.getElementById('historyBanner').style.display='none';
+  document.querySelectorAll('.ji').forEach(field=>{field.readOnly=false});
+}
+function _resetProjectWorkspace(project,preserveHistory=false){
+  discardViewedSnapshot();
   if(_designMode)exitDesignMode();
+  _resetReportSettings();
+  _collectorEditPending=false;_flatCollectionIssues=project.collectionIssues;
+  // A project file replaces the account set even when it contains only one account.
+  _loadedContexts=[];
+  if(_multiViewMode)exitMultiView(false);
+  else {resetScopedMapSelection();_renderAccountPanel()}
   // MEMORY: Reset state from previous load
   _importedReportData=null;
-  _iamData=null;_iamReviewData=[];_appRegistry=[];_parseCache={};_rlCtx=null;
+  _iamData=null;_iamReviewData=[];_appRegistry=[];_appAutoDiscovered=false;_parseCache={};_rlCtx=null;
+  _invalidateInventoryData();
   _complianceDataFP='';_complianceCachedFindings=null;
-  _snapshots=[];_saveSnapshots();
+  if(!preserveHistory){_snapshots=[];_saveSnapshots()}
   document.querySelectorAll('.ji').forEach(el=>{el.value='';el.className='ji'});
   const ta=project.textareas||project.json_data||{};
   Object.entries(ta).forEach(([id,val])=>{const el=document.getElementById(id);if(el){el.value=typeof val==='string'?val:JSON.stringify(val,null,2);try{JSON.parse(el.value);el.className='ji valid'}catch(ex){el.className='ji invalid'}}});
   _showSidebarEdit();
-  if(project.accountLabel){const al=document.getElementById('accountLabel');if(al)al.value=project.accountLabel}
+  document.getElementById('accountLabel').value=project.accountLabel || '';
   if(project.layout){const lm=document.getElementById('layoutMode');if(lm){lm.value=project.layout;lm.dispatchEvent(new Event('change'))}}
-  if(project.hubVpcName){const hv=document.getElementById('hubVpcName');if(hv)hv.value=project.hubVpcName}
+  document.getElementById('hubVpcName').value=project.hubVpcName || '';
   if(project.preferences){Object.entries(project.preferences).forEach(([k,v])=>savePrefs({[k]:v}))}
-  if(project.annotations){_annotations=project.annotations;_saveAnnotations()}
-  if(project.budrOverrides){_budrOverrides=project.budrOverrides}
+  _annotations=project.annotations || {}; _saveAnnotations();
+  _budrOverrides=project.budrOverrides || {};
   _classificationOverrides=Object.assign(Object.create(null),project.classificationOverrides||{});
   _classificationData=[];
+}
+function _loadProjectData(project,onReady,preserveHistory=false){
+  if(!_isLoadableProject(project)){_showToast('Invalid project file');return}
+  _resetProjectWorkspace(project,preserveHistory);
+  _sessionDirty=true;
   const finishLoad=()=>{_autoSaveSession();_renderNoteBadges();_renderComplianceBadges();
     if(project.designChanges&&project.designChanges.length){if(!_designMode)enterDesignMode();if(project.designRegion)_designRegion=project.designRegion;project.designChanges.forEach(ch=>{addDesignChange(ch,_buildRlCtxFromTextareas());applyDesignChanges()});if(_designDebounce){clearTimeout(_designDebounce);_designDebounce=null}_showToast('Loaded with '+project.designChanges.length+' design changes')}
     else{_showToast(project.multiViewMode?'Loaded '+_loadedContexts.length+' accounts in merge view':'Project loaded')}
+    if(onReady)onReady();
   };
   if(project._version==='2.0'&&project.accounts&&project.accounts.length){
-    _loadedContexts=[];
-    if(_multiViewMode)exitMultiView();
-    project.accounts.forEach(acct=>{
-      addAccountContext({textareas:acct.textareas,accountLabel:acct.label||acct.id,visible:acct.visible},acct.label||acct.id);
-    });
+    loadProjectAccountRecords(project.accounts);
     if(project.multiViewMode&&_loadedContexts.length){
       enterMultiView(finishLoad);
       return;
@@ -8449,44 +7796,69 @@ function _parseImportedReport(htmlString){
   if(jsonEl){
     try{
       var blob=JSON.parse(jsonEl.textContent);
-      if(blob._rptFormat==='awsmapper-report'){_applyImportedData(blob,'json');return}
+      if(blob._rptFormat==='awsmapper-report'){
+        if(blob.postureSnapshots==null)blob.postureSnapshots=legacyPostureSnapshots(doc,blob.contexts);
+        _applyImportedData(blob,'json');return;
+      }
     }catch(ex){console.warn('Embedded JSON parse failed, falling back to HTML parsing',ex)}
   }
   var parsed=_parseReportHTML(doc);
-  if(!parsed.findings.length&&!parsed.budrAssessments.length&&!parsed.inventoryData.length&&!parsed.iamReviewData.length&&!parsed.appRegistry.length){
+  parsed.postureSnapshots=legacyPostureSnapshots(doc,parsed.contexts);
+  if(!parsed.postureSnapshots&&!parsed.findings.length&&!parsed.budrAssessments.length&&!parsed.inventoryData.length&&!parsed.iamReviewData.length&&!parsed.appRegistry.length){
     _showToast('No report data found in this HTML file');return;
   }
   _applyImportedData(parsed,'html');
 }
+function _isValidReportData(data) {
+  const tables = ['findings','budrAssessments','budrFindings','inventoryData','iamReviewData','appRegistry','contexts'];
+  const hasValidTables = tables.every(key => data[key] == null ||
+    (Array.isArray(data[key]) && data[key].every(row => row && typeof row === 'object' && !Array.isArray(row))));
+  if (data.ruleResults!=null && !validRuleResults(data.ruleResults)) return false;
+  if (!hasValidTables || (data.postureSnapshots!=null && !validPostureSnapshots(data.postureSnapshots))) return false;
+  const hasValidDates = (data.iamReviewData || []).every(row => ['created','lastUsed'].every(key =>
+    row[key] == null || typeof row[key] === 'string' || Number.isFinite(row[key])));
+  return hasValidDates && (data.enabledModules == null ||
+    (Array.isArray(data.enabledModules) && data.enabledModules.every(id => typeof id === 'string')));
+}
+
 function _applyImportedData(data,source){
+  if (!_isValidReportData(data)) { _showToast('Invalid report data. The current project is still open.'); return; }
+  _resetReportSettings();
+  discardActiveMap();
+  _iamData=null; _classificationData=[]; _parseCache={}; _udashAcctFilter='all';
+  document.querySelectorAll('.ji').forEach(el => { el.value=''; el.className='ji'; });
+  d3.select('#mapSvg').selectAll('*').remove();
+  ['statsBar','legend','bottomToolbar','mergeBanner','exportBar'].forEach(id => { document.getElementById(id).style.display='none'; });
   _iamReviewData=[];_appRegistry=[];_loadedContexts=[];
   _complianceFindings=data.findings||[];
   window._complianceFindings=_complianceFindings;
   _budrAssessments=data.budrAssessments||[];
   _budrFindings=data.budrFindings||[];
   _inventoryData=data.inventoryData||[];
-  // IAM review data — from HTML parse or JSON blob
+  // IAM review data / from HTML parse or JSON blob
   if(data.iamReviewData&&data.iamReviewData.length){
     _iamReviewData=data.iamReviewData.map(function(r){
       // Restore Date objects from strings if needed
       var copy={};for(let k in r)copy[k]=r[k];
-      if(typeof copy.created==='string'&&copy.created&&copy.created!=='—')copy.created=new Date(copy.created);
-      else if(typeof copy.created==='string')copy.created=null;
-      if(typeof copy.lastUsed==='string'&&copy.lastUsed&&copy.lastUsed!=='Never'&&copy.lastUsed!=='—')copy.lastUsed=new Date(copy.lastUsed);
-      else if(typeof copy.lastUsed==='string')copy.lastUsed=null;
+      for (const key of ['created','lastUsed']) {
+        const value = copy[key];
+        const date = value == null || value === '' ? null : new Date(value);
+        copy[key] = date && Number.isFinite(date.getTime()) ? date : null;
+      }
       if(!Array.isArray(copy.findings))copy.findings=[];
       if(!Array.isArray(copy.crossAccounts))copy.crossAccounts=[];
       return copy;
     });
   }
-  // App registry — from HTML parse or JSON blob
+  // App registry / from HTML parse or JSON blob
   if(data.appRegistry&&data.appRegistry.length){
     _appRegistry=data.appRegistry;
   }
   _importedReportData={
     title:data.title||'Imported Report',author:data.author||'',date:data.date||'',
     source:source,enabledModules:data.enabledModules||null,
-    contexts:data.contexts||[],
+    contexts:data.contexts||[],postureSnapshots:data.postureSnapshots,ruleResults:data.ruleResults,
+    hasComplianceResults:!!data.findings?.length || (Array.isArray(data.findings) && !!data.enabledModules?.includes('compliance')),
     findingsCount:_complianceFindings.length,
     assessmentsCount:_budrAssessments.length,
     inventoryCount:_inventoryData.length,
@@ -8497,7 +7869,8 @@ function _applyImportedData(data,source){
   _rptState.author=_importedReportData.author;
   _rptState.date=_importedReportData.date;
   _RPT_MODULES.forEach(function(m){
-    if(m.id==='compliance') m.enabled=_complianceFindings.length>0;
+    if(m.id==='security-posture') m.enabled=!!data.postureSnapshots?.length;
+    else if(m.id==='compliance') m.enabled=_importedReportData.hasComplianceResults;
     else if(m.id==='budr') m.enabled=_budrAssessments.length>0;
     else if(m.id==='inventory') m.enabled=_inventoryData.length>0;
     else if(m.id==='action-plan') m.enabled=_complianceFindings.length>0;
@@ -8507,7 +7880,7 @@ function _applyImportedData(data,source){
     else if(m.id==='app-summary') m.enabled=_appRegistry.length>0;
     else m.enabled=false;
   });
-  if(_importedReportData.enabledModules) _rptState.order=_importedReportData.enabledModules;
+  _rptState.order=_importedReportData.enabledModules || _RPT_MODULES.map(m => m.id);
   // Build _loadedContexts from explicit contexts or auto-discover from data
   var ctxList=data.contexts||[];
   if(!ctxList.length){
@@ -8515,8 +7888,9 @@ function _applyImportedData(data,source){
     var acctSet={};
     _complianceFindings.forEach(function(f){if(f._accountId)acctSet[f._accountId]=1});
     _budrAssessments.forEach(function(a){if(a.account)acctSet[a.account]=1});
-    _inventoryData.forEach(function(r){if(r.account)acctSet[r.account]=1});
-    var acctKeys=Object.keys(acctSet).filter(function(a){return a&&a!=='—'&&a!=='N/A'});
+    _inventoryData.forEach(function(r){if(r._accountId||r.account)acctSet[r._accountId||r.account]=1});
+    _iamReviewData.forEach(function(r){if(r._accountId||r.account)acctSet[r._accountId||r.account]=1});
+    var acctKeys=Object.keys(acctSet).filter(function(a){return a&&a!=='Unknown'&&!_isLegacyBlank(a)&&a!=='N/A'});
     if(acctKeys.length) ctxList=acctKeys.map(function(id){return{accountId:id,accountLabel:id}});
   }
   if(ctxList.length){
@@ -8527,7 +7901,7 @@ function _applyImportedData(data,source){
     });
   }
   document.getElementById('landingDash').style.display='none';
-  openUnifiedDash('reports');
+  openUnifiedDash('reports',true);
   var parts=[];
   if(_complianceFindings.length) parts.push(_complianceFindings.length+' findings');
   if(_budrAssessments.length) parts.push(_budrAssessments.length+' assessments');
@@ -8536,7 +7910,7 @@ function _applyImportedData(data,source){
   if(_appRegistry.length) parts.push(_appRegistry.length+' applications');
   _showToast('Report imported: '+_importedReportData.title+
     (_importedReportData.date?' ('+_importedReportData.date+')':'')+
-    (parts.length?' \u2014 '+parts.join(', '):''));
+    (parts.length?', '+parts.join(', '):''));
 }
 function _reverseFwLabel(label){
   var map={};for(let k in _FW_LABELS){if(_FW_LABELS.hasOwnProperty(k))map[_FW_LABELS[k]]=k}
@@ -8554,6 +7928,9 @@ function _parseSignalText(text){
   });
   return sigs;
 }
+function _isLegacyBlank(value){
+  return typeof value==='string' && value.length===1 && value.charCodeAt(0)===8212;
+}
 function _parseReportHTML(doc){
   var result={title:'',author:'',date:'',findings:[],budrAssessments:[],budrFindings:[],inventoryData:[],iamReviewData:[],appRegistry:[]};
   // Metadata from header
@@ -8563,16 +7940,21 @@ function _parseReportHTML(doc){
     if(h1)result.title=h1.textContent.trim();
     var sub=header.querySelector('.subtitle');
     if(sub){
-      var parts=sub.textContent.split('\u2014');
-      if(parts.length>=2){result.author=parts[0].trim();result.date=parts[1].trim()}
-      else if(parts.length===1){
-        var v=parts[0].trim();
-        if(/^\d{4}/.test(v))result.date=v;else result.author=v;
+      const author=sub.querySelector('[data-rpt-author]'),date=sub.querySelector('[data-rpt-date]');
+      if(author || date){
+        result.author=author?.textContent || '';
+        result.date=date?.textContent || '';
+      }else{
+        const value=sub.textContent.trim();
+        const pair=value.match(/^(.*)\s+(?:\||\p{Dash_Punctuation})\s+(.+)$/u);
+        if(pair){result.author=pair[1].trim();result.date=pair[2].trim()}
+        else if(/^\d{4}/.test(value))result.date=value;
+        else result.author=value;
       }
     }
   }
   if(!result.title){var te=doc.querySelector('title');if(te)result.title=te.textContent.trim()}
-  // Compliance findings — flat table rows with data-sev + data-fw
+  // Compliance findings / flat table rows with data-sev + data-fw
   // New reports: 7 cols (Account, Severity, Framework, Control, Resource, Finding, Remediation)
   // Old reports: 6 cols (Severity, Framework, Control, Resource, Finding, Remediation)
   doc.querySelectorAll('tr[data-sev][data-fw]').forEach(function(tr){
@@ -8630,7 +8012,7 @@ function _parseReportHTML(doc){
     var key=JSON.stringify([resourceOverrideKey(f,f.resourceType||f.type,f.resource),f.framework,f.control,f.severity]);
     if(seen.has(key))return false;seen.add(key);return true;
   });
-  // BUDR assessments — rows with data-tier + data-strategy
+  // BUDR assessments / rows with data-tier + data-strategy
   // New reports: 8 cols (Account, Type, Name, Tier, Strategy, RTO, RPO, Signals)
   // Old reports: 7 cols (Type, Name, Tier, Strategy, RTO, RPO, Signals)
   doc.querySelectorAll('tr[data-tier][data-strategy]').forEach(function(tr){
@@ -8647,7 +8029,7 @@ function _parseReportHTML(doc){
       signals:_parseSignalText(tds[o+6].textContent.trim())
     });
   });
-  // Inventory — rows with id="res-*"
+  // Inventory / rows with id="res-*"
   // New reports have Account as first column; old reports start with Name
   doc.querySelectorAll('tr[id^="res-"]').forEach(function(tr){
     var tds=tr.querySelectorAll('td');
@@ -8657,7 +8039,7 @@ function _parseReportHTML(doc){
     if(wrap){var prev=wrap.previousElementSibling;
       while(prev){if(prev.tagName==='H3'){type=prev.textContent.replace(/\s*\(\d+\)\s*$/,'').trim();break}prev=prev.previousElementSibling}}
     var hasAcct=!!tr.dataset.account||tds.length>=5;
-    var id=tr.id.replace(/^res-/,'');
+    var id=tr.dataset.resourceId || tr.id.replace(/^res-/,'');
     var vals=[];for(let i=0;i<tds.length;i++)vals.push(tds[i].textContent.trim());
     result.inventoryData.push({
       id:id,type:type,name:hasAcct?vals[1]||'':vals[0]||'',
@@ -8669,9 +8051,9 @@ function _parseReportHTML(doc){
       compliancePass:0,complianceFail:0
     });
   });
-  // IAM Review — parse from section #s-iam-review
+  // IAM Review / parse from section #s-iam-review
   _parseReportIAM(doc,result);
-  // App Summary — parse from section #s-app-summary
+  // App Summary / parse from section #s-app-summary
   _parseReportAppSummary(doc,result);
   return result;
 }
@@ -8764,7 +8146,7 @@ function _parseReportAppSummary(doc,result){
     var name=tds[0].textContent.trim();
     var type=tds[1].textContent.trim();
     var tier=tds[2].textContent.trim().toLowerCase();
-    result.appRegistry.push({name:name,pattern:name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[\s_-]+/g,'[\\s_-]+'),type:type==='—'?'':type,tier:tier,auto:false});
+    result.appRegistry.push({name:name,pattern:name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[\s_-]+/g,'[\\s_-]+'),type:(type==='Unknown'||_isLegacyBlank(type))?'':type,tier:tier,auto:false});
   });
 }
 document.getElementById('importReportInput').addEventListener('change',function(){
@@ -8772,197 +8154,186 @@ document.getElementById('importReportInput').addEventListener('change',function(
 });
 
 // === Folder Import (shared by Electron + browser) ===
-function _isValidData(content){
-  var obj=null;
-  if(typeof content==='object'&&content!==null)obj=content;
-  else if(typeof content==='string'){try{obj=JSON.parse(content)}catch(e){return false}}
-  if(!obj)return false;
-  // Reject scan metadata/progress objects (numeric keys with label/status/bytes)
-  var keys=Object.keys(obj);
-  if(keys.length>2&&keys.every(function(k){return/^\d+$/.test(k)})){
-    var vals=Object.values(obj);
-    if(vals[0]&&typeof vals[0]==='object'&&'label' in vals[0]&&'status' in vals[0])return false;
-  }
-  return true;
-}
 function _mergeFolderPayload(a,b){
   if(Array.isArray(a)&&Array.isArray(b)){const seen=new Set();return a.concat(b).filter(item=>{const key=JSON.stringify(item);if(seen.has(key))return false;seen.add(key);return true})}
   if(a&&b&&typeof a==='object'&&typeof b==='object'&&!Array.isArray(a)&&!Array.isArray(b)){const result={...a};Object.entries(b).forEach(([key,value])=>{result[key]=_mergeFolderPayload(a[key],value)});return result}
   return b;
 }
-function _attachFolderGlobals(files,context){
-  if(!context)return;
-  Object.entries(files||{}).forEach(([fname,content])=>{
-    if(!_isValidData(content))return;
-    const inputId=matchFile(fname,typeof content==='object'?JSON.stringify(content):content);
-    if(inputId){const existing=context.textareas[inputId];context.textareas[inputId]=existing?_mergeFolderPayload(typeof existing==='string'?safeParse(existing):existing,typeof content==='string'?safeParse(content):content):content;}
-  });
-  context.rlCtx=_buildRlCtxFromData(context.textareas,context.accountLabel);
+const _folderSelectionHint='Choose the AWS export folder containing files such as vpcs.json, or its profile and region subfolders.';
+function _folderImportProblem(message){
+  const status=document.getElementById('uploadStatus');
+  status.style.display='block';
+  status.style.color='var(--accent-orange)';
+  status.textContent=message+' '+_folderSelectionHint;
+  _showToast(message,'warn');
+  return false;
 }
+function showFlatImportSummary(){
+  const status=document.getElementById('uploadStatus');
+  if(!_rlCtx || status.querySelector('#viewImportSummary'))return;
+  const button=document.createElement('button');
+  button.type='button';button.id='viewImportSummary';button.className='record-link';
+  button.textContent='View import summary';
+  button.addEventListener('click',()=>{
+    if(!_rlCtx)return;
+    const counts={vpcs:_rlCtx.vpcs.length,subnets:_rlCtx.subnets.length,ec2:_rlCtx.instances.length,
+      rds:_rlCtx.rdsInstances.length,lambda:_rlCtx.lambdaFns.length,albs:_rlCtx.albs.length};
+    _showSidebarSummary(counts,Array.from(_rlCtx._regions||[]));
+  });
+  status.append(' · ',button);
+}
+
+function canImportFailedSnapshot(scope){
+  const outcomes=Object.values(scope.issues);
+  if(!scope.snapshot || !scope.folderRegion || !outcomes.length || !outcomes.every(issue=>issue==='ERROR'))return false;
+  if(/^\d{12}$/.test(scope.accountId))return true;
+  if(!scope.accountId)return false;
+  return _loadedContexts.filter(current=>current.accountLabel===scope.accountLabel &&
+    (current.folderRegion||current.region)===scope.folderRegion).length===1;
+}
+
 function importFolder(result){
-  if(!result)return;
-  const firstImportedContext=_loadedContexts.length;
-  // Legacy format: plain object without _structure (old Electron handler)
-  if(!result._structure){
-    result={_structure:'flat',files:result};
+  if(!result)return false;
+  if(!result._structure)result={_structure:'flat',files:result};
+  const scopes=folderInventorySources(result,matchFile,_mergeFolderPayload);
+  const matched=scopes.reduce((sum,c)=>sum+Object.keys(c.textareas).length,0);
+  const failedScopes=scopes.filter(scope=>scope.snapshot && !Object.keys(scope.textareas).length);
+  if(failedScopes.some(scope=>!canImportFailedSnapshot(scope))){
+    return _folderImportProblem('A collection log is invalid or its AWS account and region are unclear. The open project was preserved. Check the log and use an account ID or a previously loaded, unique profile name above the region folder.');
   }
-  if(result._structure==='multi-region'&&result.regions){
-    const regionNames=Object.keys(result.regions).sort();
-    let loaded=0;
-    regionNames.forEach(regionName=>{
-      const regionFiles=result.regions[regionName];
-      const textareas={};
-      Object.entries(regionFiles).forEach(([fname,content])=>{
-        if(!_isValidData(content))return
-        const inputId=matchFile(fname,content);
-        if(inputId)textareas[inputId]=content;
-      });
-      if(Object.keys(textareas).length){
-        addAccountContext({textareas,accountLabel:regionName,_isRegion:true},regionName);
-        loaded++;
-      }
-    });
-    // Also load any flat (global) files alongside regions
-    const globalFiles=result.files||{};
-    _attachFolderGlobals(globalFiles,_loadedContexts[firstImportedContext]);
-    if(loaded>0){
-      _showSidebarEdit();
-      if(!_multiViewMode)enterMultiView();
-      else _remergeAndRender();
-      _showToast(loaded+' region'+(loaded>1?'s':'')+' imported'+(Object.keys(globalFiles).length?' + global files':''));
-    }else{
-      _showToast('No valid data found in region folders');
-    }
-  }else if(result._structure==='multi-profile'&&result.profiles){
-    const profileNames=Object.keys(result.profiles).sort();
-    let totalLoaded=0;
-    profileNames.forEach(profileName=>{
-      const profileContextStart=_loadedContexts.length;
-      const prof=result.profiles[profileName];
-      const profRegions=prof.regions||{};
-      const profFlat=prof.files||{};
-      const regionNames=Object.keys(profRegions).sort();
-      if(regionNames.length){
-        regionNames.forEach(regionName=>{
-          const regionFiles=profRegions[regionName];
-          const textareas={};
-          Object.entries(regionFiles).forEach(([fname,content])=>{
-            if(!_isValidData(content))return
-            const inputId=matchFile(fname,content);
-            if(inputId)textareas[inputId]=content;
-          });
-          if(Object.keys(textareas).length){
-            addAccountContext({textareas,accountLabel:profileName+' / '+regionName,_isRegion:true},profileName+' / '+regionName);
-            totalLoaded++;
-          }
-        });
-        _attachFolderGlobals(profFlat,_loadedContexts[profileContextStart]);
-      }else if(Object.keys(profFlat).length){
-        const textareas={};
-        Object.entries(profFlat).forEach(([fname,content])=>{
-          if(!_isValidData(content))return
-          const inputId=matchFile(fname,content);
-          if(inputId)textareas[inputId]=content;
-        });
-        if(Object.keys(textareas).length){
-          addAccountContext({textareas,accountLabel:profileName},profileName);
-          totalLoaded++;
-        }
-      }
-    });
-    const globalFiles=result.files||{};
-    _attachFolderGlobals(globalFiles,_loadedContexts[firstImportedContext]);
-    if(totalLoaded>0){
-      _showSidebarEdit();
-      if(!_multiViewMode)enterMultiView();
-      else _remergeAndRender();
-      _showToast(totalLoaded+' context'+(totalLoaded>1?'s':'')+' imported from '+profileNames.length+' profile'+(profileNames.length>1?'s':''));
-    }else{
-      _showToast('No valid data found in profile folders');
-    }
+  if(!matched && !failedScopes.length)return _folderImportProblem('No usable inventory was collected. The open project was preserved.');
+  const unavailable=scopes.reduce((sum,c)=>sum+Object.keys(c.issues).length,0);
+  const warning=document.getElementById('collectionWarning');
+  if(warning)warning.textContent=unavailable
+    ? 'Incomplete export. '+unavailable+' datasets unavailable. Check _export-log.json before reporting.' : '';
+  const message=matched+' datasets loaded'+(unavailable?' | '+unavailable+' unavailable':'');
+  const status=document.getElementById('uploadStatus');
+  status.style.display='block';status.textContent=message;
+  status.style.color=unavailable?'var(--accent-orange)':'var(--accent-green)';
+  if(result._structure==='flat'){
+    const scope=scopes[0];
+    _sessionDirty=true;
+    _loadProjectData({_format:'awsmap',textareas:scope.textareas,collectionIssues:scope.snapshot?scope.issues:undefined},showFlatImportSummary);
   }else{
-    // Flat structure — load into textareas directly
-    const files=result.files||result;
-    const entries=Object.entries(files);
-    let matched=0,skipped=[];
-    for(const [fname,content] of entries){
-      if(!_isValidData(content)){skipped.push(fname+' (invalid JSON)');continue}
-      const contentStr=typeof content==='string'?content:JSON.stringify(content,null,2);
-      const inputId=matchFile(fname,contentStr);
-      if(!inputId){skipped.push(fname);continue}
-      const el=document.getElementById(inputId);
-      if(el){el.value=contentStr;el.className='ji valid';matched++}
+    let loaded=0;
+    for(const scope of scopes){
+      if(!scope.snapshot && !Object.keys(scope.textareas).length)continue;
+      if(addAccountContext({...scope,collectorSnapshot:scope.snapshot||undefined,collectionIssues:scope.snapshot?scope.issues:undefined},
+        scope.accountLabel,{replaceSnapshot:scope.snapshot,fromFolder:true}))loaded++;
     }
+    if(!loaded)return _folderImportProblem('No supported inventory found in the region or profile folders.');
+    _importedReportData=null;
     _showSidebarEdit();
-    document.querySelectorAll('.sec-hdr.collapsed').forEach(h=>{
-      const body=h.nextElementSibling;
-      if(body&&body.querySelectorAll('.ji.valid').length)h.click();
-    });
-    const status=document.getElementById('uploadStatus');
-    status.style.display='block';
-    let msg=matched+' of '+entries.length+' files loaded';
-    if(skipped.length)msg+=' | Skipped: '+skipped.join(', ');
-    status.textContent=msg;
-    status.style.color=skipped.length?'var(--accent-orange)':'var(--accent-green)';
-    if(matched>0){_sessionDirty=true;renderMap(()=>_autoSaveSession())}
+    if(!_multiViewMode)enterMultiView();else _remergeAndRender();
+    _showToast(message);
   }
+  _collapseSidebar();
+  return true;
 }
 
 // === ELECTRON: Scan AWS + Menu Listeners ===
 if(_isElectron){
-  // Show scan button
-  document.getElementById('scanAwsBtn').style.display='flex';
+  const scanButton=document.getElementById('scanAwsBtn');
+  const scanDialog=document.getElementById('scanModal');
+  const scanForm=document.getElementById('scanForm');
+  const scanProgress=document.getElementById('scanProgress');
+  const scanProfile=document.getElementById('scanProfile');
+  const scanLog=document.getElementById('scanLog');
+  const scanStatus=document.getElementById('scanStatus');
+  const scanAbort=document.getElementById('scanAbort');
+  const scanEdit=document.getElementById('scanEdit');
+  const scanDone=document.getElementById('scanDone');
+  const access=window.AppModules.installScanGuide(window.electronAPI);
+  let isScanning=false;
 
-  // Scan AWS modal
-  document.getElementById('scanAwsBtn').addEventListener('click',()=>{
-    document.getElementById('scanModal').style.display='flex';
-    document.getElementById('scanForm').style.display='block';
-    document.getElementById('scanProgress').style.display='none';
-    document.getElementById('scanLog').textContent='';
-  });
-  function _openScanModal(){document.getElementById('scanAwsBtn').click()}
-  document.getElementById('scanCancel').addEventListener('click',()=>{document.getElementById('scanModal').style.display='none'});
-  document.getElementById('scanStart').addEventListener('click',()=>{
-    const profile=document.getElementById('scanProfile').value.trim()||undefined;
-    const region=document.getElementById('scanRegion').value.trim()||undefined;
-    document.getElementById('scanForm').style.display='none';
-    document.getElementById('scanProgress').style.display='block';
-    const log=document.getElementById('scanLog');
-    log.textContent='Starting scan...\n';
-    window.electronAPI.scanAWS({profile,region});
-  });
-  document.getElementById('scanAbort').addEventListener('click',()=>{
-    window.electronAPI.abortScan();
-    document.getElementById('scanLog').textContent+='\\n--- Scan aborted ---\\n';
-    setTimeout(()=>{document.getElementById('scanModal').style.display='none'},1000);
-  });
+  function showScanSettings(){
+    scanForm.hidden=false;
+    scanProgress.hidden=true;
+    scanLog.textContent='';
+    if(access) access.focus();
+    else scanProfile.focus();
+  }
 
-  // Scan event listeners
-  const _unsubs=[];
-  _unsubs.push(window.electronAPI.onScanProgress((text)=>{
-    const log=document.getElementById('scanLog');
-    log.textContent+=text;log.scrollTop=log.scrollHeight;
-  }));
-  _unsubs.push(window.electronAPI.onScanComplete(({code,outDir,files})=>{
-    const log=document.getElementById('scanLog');
-    log.textContent+='\\n--- Scan complete ---\\n';
-    if(files){
-      let matched=0;
-      Object.entries(files).forEach(([fname,content])=>{
-        const inputId=matchFile(fname,content);
-        if(inputId){const el=document.getElementById(inputId);if(el){el.value=content;el.className='ji valid';matched++}}
-      });
-      log.textContent+=matched+' files loaded into map.\\n';
-      setTimeout(()=>{document.getElementById('scanModal').style.display='none';renderMap(()=>_showToast('AWS scan complete: '+matched+' datasets loaded'))},1500);
-    } else {
-      log.textContent+='No output files found. Check export-aws-data.sh output.\\n';
+  function _openScanModal(){
+    if(scanDialog.open) return;
+    scanDialog.showModal();
+    showScanSettings();
+  }
+
+  function finishScan(status,detail){
+    if(!isScanning) return;
+    isScanning=false;
+    scanStatus.textContent=status;
+    scanLog.textContent+='\n'+detail+'\n';
+    scanLog.scrollTop=scanLog.scrollHeight;
+    scanAbort.hidden=true;
+    scanDone.hidden=false;
+    scanEdit.hidden=false;
+    scanEdit.focus();
+  }
+
+  const startScan = document.getElementById('landingScan');
+  startScan.hidden = false;
+  startScan.addEventListener('click', _openScanModal);
+  scanButton.style.display='flex';
+  scanButton.addEventListener('click',_openScanModal);
+  document.getElementById('scanCancel').addEventListener('click',()=>scanDialog.close());
+  scanDone.addEventListener('click',()=>scanDialog.close());
+  scanEdit.addEventListener('click',showScanSettings);
+  scanDialog.addEventListener('cancel',event=>{if(isScanning) event.preventDefault()});
+  scanDialog.addEventListener('keydown',event=>event.stopPropagation());
+  scanForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(isScanning) return;
+    if (access && !access.ready()) {
+      await access.verify();
+      return;
     }
+    const profile=scanProfile.hidden ? undefined : scanProfile.value.trim()||undefined;
+    access?.consume();
+    const region=document.getElementById('scanRegion').value.trim()||undefined;
+    isScanning=true;
+    scanForm.hidden=true;
+    scanProgress.hidden=false;
+    scanStatus.textContent='Scan in progress';
+    scanLog.textContent='Starting scan…\n';
+    scanAbort.hidden=false;
+    scanDone.hidden=true;
+    scanEdit.hidden=true;
+    scanAbort.focus();
+    window.electronAPI.scanAWS({profile,region}).catch(err=>finishScan('Scan failed',err.message));
+  });
+  scanAbort.addEventListener('click',()=>{
+    if(!isScanning) return;
+    window.electronAPI.abortScan();
+    finishScan('Scan stopped','The current map was preserved.');
+  });
+
+  const _unsubs=[];
+  _unsubs.push(window.electronAPI.onScanProgress(text=>{
+    if(!isScanning) return;
+    scanLog.textContent+=text;
+    scanLog.scrollTop=scanLog.scrollHeight;
   }));
-  _unsubs.push(window.electronAPI.onScanError((msg)=>{
-    const log=document.getElementById('scanLog');
-    log.textContent+='\\nERROR: '+msg+'\\n';
-    log.style.color='#ef4444';
+  _unsubs.push(window.electronAPI.onScanComplete(({files,collectionLog})=>{
+    if(!isScanning) return;
+    const directory=collectionLog?{...files,'_export-log.json':collectionLog}:files||{};
+    const {textareas,issues}=reconcileCollectorDirectory(directory,matchFile);
+    if(Object.keys(issues).length){
+      finishScan('Scan failed','Collected data did not match the collection log. The current map was preserved.');
+      return;
+    }
+    const count=Object.keys(textareas).length;
+    if(!count){
+      finishScan('No inventory loaded','No recognized datasets were collected. The current map was preserved.');
+      return;
+    }
+    isScanning=false;
+    scanDialog.close();
+    _loadProjectData({_format:'awsmap',textareas});
+    _showToast('AWS scan complete: '+count+' datasets loaded');
   }));
+  _unsubs.push(window.electronAPI.onScanError(msg=>finishScan('Scan failed',msg)));
 
   // Menu event listeners
   _unsubs.push(window.electronAPI.onMenuSave(()=>saveProject()));
@@ -8973,7 +8344,7 @@ if(_isElectron){
     try{_loadProjectData(JSON.parse(content))}catch(ex){_showToast('Failed to load file: '+ex.message)}
   }));
 
-  // Update available — show persistent banner with download/install controls
+  // Update available / show persistent banner with download/install controls
   _unsubs.push(window.electronAPI.onUpdateAvailable(({version,currentVersion})=>{
     var banner=document.getElementById('updateBanner');
     if(!banner){
@@ -9027,144 +8398,175 @@ if(_isElectron){
   // Import Folder button (native folder picker)
   document.getElementById('importFolderBtn').style.display='inline-block';
   document.getElementById('importFolderBtn').addEventListener('click',async()=>{
-    const result=await window.electronAPI.openFolder();
-    importFolder(result);
+    try{importFolder(await window.electronAPI.openFolder())}
+    catch(error){_folderImportProblem('Folder import failed. '+error.message)}
   });
 }
 
-// Browser folder import (File System Access API — Chrome/Edge, webkitdirectory fallback)
+// Browser folder import uses the standard directory input in the click gesture.
 {
-  const bfBtn=document.getElementById('importFolderBrowser');
-  if(_isElectron)bfBtn.style.display='none';
-  // Fallback: directory upload when available; plain multi-file JSON picker otherwise.
-	  function _folderFallback(){
-	    const inp=document.createElement('input');inp.type='file';
-	    inp.accept='.json';inp.multiple=true;
-	    const supportsDirectoryUpload=('webkitdirectory' in inp)||('directory' in inp);
-	    if(supportsDirectoryUpload){inp.setAttribute('webkitdirectory','');inp.setAttribute('directory','')}
-	    else _showToast('Folder picker unavailable here. Select the exported JSON files instead.','warn');
-	    inp.addEventListener('change',()=>{
-	      if(!inp.files||!inp.files.length)return;
-	      const regionRe=/^[a-z]{2}-(north|south|east|west|central|northeast|southeast|northwest|southwest)-\d+$/;
-	      const regions={},flatFiles={},profiles={};
-	      const pending=[];
-	      let importBytes=0,importFiles=0;
-	      for(const file of inp.files){
-	        if(!file.name.endsWith('.json'))continue;
-		        if(file.size>_MAX_JSON_FILE_SIZE)continue;
-		        if(importFiles>=_MAX_IMPORT_FILES)continue;
-		        if(importBytes+file.size>_MAX_IMPORT_BYTES)continue;
-	        importBytes+=file.size;importFiles++;
-	        const parts=(file.webkitRelativePath||file.name).split('/');
-	        pending.push(file.text().then(txt=>{
-          if(parts.length===1){
-            // Safari/older browsers without directory selection: import selected files flat.
-            flatFiles[file.name]=txt;
-          }else if(parts.length===2){
-            // root/file.json — flat
-            flatFiles[parts[1]]=txt;
-          }else if(parts.length===3){
-            // root/region/file.json or root/profile/file.json
-            const dir=parts[1];
-            if(regionRe.test(dir)){
-              if(!regions[dir])regions[dir]={};
-              regions[dir][parts[2]]=txt;
-            }else{
-              if(!profiles[dir])profiles[dir]={regions:{},files:{}};
-              profiles[dir].files[parts[2]]=txt;
-            }
-          }else if(parts.length===4){
-            // root/profile/region/file.json
-            const prof=parts[1],reg=parts[2];
-            if(!profiles[prof])profiles[prof]={regions:{},files:{}};
-            if(regionRe.test(reg)){
-              if(!profiles[prof].regions[reg])profiles[prof].regions[reg]={};
-              profiles[prof].regions[reg][parts[3]]=txt;
-            }else{
-              profiles[prof].files[parts[3]]=txt;
-            }
-          }
-        }));
-      }
-      Promise.all(pending).then(()=>{
-        if(Object.keys(profiles).length){
-          importFolder({_structure:'multi-profile',profiles,files:flatFiles});
-        }else if(Object.keys(regions).length){
-          importFolder({_structure:'multi-region',regions,files:flatFiles});
-        }else{
-          importFolder({_structure:'flat',files:flatFiles});
-        }
-      });
-    });
-    inp.click();
-  }
-  bfBtn.addEventListener('click',async()=>{
-	    if(!window.showDirectoryPicker){_folderFallback();return}
-	    try{
-	      const dirHandle=await window.showDirectoryPicker({mode:'read'});
-	      const regionRe=/^[a-z]{2}-(north|south|east|west|central|northeast|southeast|northwest|southwest)-\d+$/;
-	      const regions={},flatFiles={},profiles={};
-	      let importBytes=0,importFiles=0;
-	      async function readBrowserJsonFile(file){
-		        if(file.size>_MAX_JSON_FILE_SIZE)return null;
-		        if(importFiles>=_MAX_IMPORT_FILES)return null;
-		        if(importBytes+file.size>_MAX_IMPORT_BYTES)return null;
-	        importBytes+=file.size;importFiles++;
-	        return await file.text();
-	      }
-	      for await(const [name,handle] of dirHandle.entries()){
-	        if(handle.kind==='directory'){
-	          if(regionRe.test(name)){
-	            const regionFiles={};
-	            for await(const [fname,fhandle] of handle.entries()){
-	              if(fhandle.kind==='file'&&fname.endsWith('.json')){
-	                const file=await fhandle.getFile();
-	                const txt=await readBrowserJsonFile(file);
-	                if(txt!==null)regionFiles[fname]=txt;
-	              }
-	            }
-            if(Object.keys(regionFiles).length)regions[name]=regionFiles;
-          }else{
-            // Potential profile folder
-            const profRegions={},profFlat={};
-            for await(const [subName,subHandle] of handle.entries()){
-              if(subHandle.kind==='directory'&&regionRe.test(subName)){
-	                const regFiles={};
-	                for await(const [fname,fhandle] of subHandle.entries()){
-	                  if(fhandle.kind==='file'&&fname.endsWith('.json')){
-	                    const file=await fhandle.getFile();
-	                    const txt=await readBrowserJsonFile(file);
-	                    if(txt!==null)regFiles[fname]=txt;
-	                  }
-	                }
-	                if(Object.keys(regFiles).length)profRegions[subName]=regFiles;
-	              }else if(subHandle.kind==='file'&&subName.endsWith('.json')){
-	                const file=await subHandle.getFile();
-	                const txt=await readBrowserJsonFile(file);
-	                if(txt!==null)profFlat[subName]=txt;
-	              }
-	            }
-            if(Object.keys(profRegions).length||Object.keys(profFlat).length){
-              profiles[name]={regions:profRegions,files:profFlat};
-            }
-          }
-	        }else if(handle.kind==='file'&&name.endsWith('.json')){
-	          const file=await handle.getFile();
-	          const txt=await readBrowserJsonFile(file);
-	          if(txt!==null)flatFiles[name]=txt;
-	        }
-      }
-      if(Object.keys(profiles).length){
-        importFolder({_structure:'multi-profile',profiles,files:flatFiles});
-      }else if(Object.keys(regions).length){
-        importFolder({_structure:'multi-region',regions,files:flatFiles});
-      }else{
-        importFolder({_structure:'flat',files:flatFiles});
-      }
-    }catch(e){
-      if(e.name!=='AbortError')console.error('Folder import error:',e);
-    }
+  const trigger=document.getElementById('importFolderBrowser');
+  const folderDialog=document.getElementById('folderImportDialog');
+  const folderFiles=document.getElementById('folderImportFiles');
+  const choose=document.getElementById('folderImportChoose');
+  const dropTarget=document.getElementById('folderDropTarget');
+  const status=document.getElementById('folderImportStatus');
+  window.AppModules.installCollectionKit(() => {
+    if (_isElectron) document.getElementById('importFolderBtn').click();
+    else trigger.click();
   });
+  const isRegion=name=>/^[a-z]{2}(?:-[a-z0-9]+)+-\d+$/.test(name);
+
+  if(_isElectron) trigger.style.display='none';
+  if('webkitdirectory' in folderFiles) folderFiles.webkitdirectory=true;
+  else choose.textContent='Choose JSON files';
+
+  function addFolderFile(result,parts,content){
+    const [directory,subdirectory]=parts;
+    const name=parts[parts.length-1];
+    if(parts.length===1){result.files[name]=content;return}
+    if(parts.length===2 && isRegion(directory)){
+      (result.regions[directory] ||= Object.create(null))[name]=content;
+      return;
+    }
+    const profile=result.profiles[directory] ||= {regions:Object.create(null),files:Object.create(null)};
+    if(parts.length===3 && isRegion(subdirectory)){
+      (profile.regions[subdirectory] ||= Object.create(null))[name]=content;
+    }else{
+      profile.files[name]=content;
+    }
+  }
+
+  function* selectedFiles(files){
+    for(const file of files){
+      const relativePath=file.webkitRelativePath;
+      const parts=relativePath ? relativePath.split('/') : [file.name];
+      if(relativePath && !isRegion(parts[0])) parts.shift();
+      yield {file,parts};
+    }
+  }
+
+  async function* directoryFiles(entry,parts){
+    if(entry.isFile){
+      if(entry.name.toLowerCase().endsWith('.json')){
+        const file=await new Promise((resolve,reject)=>entry.file(resolve,reject));
+        yield {file,parts};
+      }
+      return;
+    }
+    if(!entry.isDirectory)return;
+    const reader=entry.createReader();
+    for(;;){
+      const children=await new Promise((resolve,reject)=>reader.readEntries(resolve,reject));
+      if(!children.length)return;
+      for(const child of children) yield* directoryFiles(child,[...parts,child.name]);
+    }
+  }
+
+  async function* droppedFiles(items){
+    for(const {entry,file} of items){
+      if(entry){
+        const parts=entry.isDirectory && !isRegion(entry.name) ? [] : [entry.name];
+        yield* directoryFiles(entry,parts);
+      }else if(file){
+        yield {file,parts:[file.name]};
+      }
+    }
+  }
+
+  function unwrapExportFolder(entries){
+    const needsUnwrap=parts=>parts.length>3 || (parts.length===3 && !isRegion(parts[1]));
+    while(entries.some(row=>needsUnwrap(row.parts)) || /^aws-export(?:-|$)/i.test(entries[0].parts[0])){
+      const wrapper=entries[0].parts[0];
+      if(!entries.every(row=>row.parts.length>1 && row.parts[0]===wrapper)) break;
+      entries.forEach(row=>row.parts.shift());
+    }
+    if(entries.some(row=>needsUnwrap(row.parts))) throw new Error('Folder layout is ambiguous. '+_folderSelectionHint);
+  }
+
+  let importSequence=0;
+  async function importBrowserFiles(items){
+    const sequence=++importSequence;
+    const entries=[];
+    let bytes=0;
+    status.textContent='Reading export folder…';
+    try{
+      for await(const item of items){
+        if(sequence!==importSequence || !folderDialog.open)return;
+        if(!item.file.name.toLowerCase().endsWith('.json'))continue;
+        bytes+=item.file.size;
+        if(item.file.size>_MAX_JSON_FILE_SIZE || bytes>_MAX_IMPORT_BYTES || entries.length>=_MAX_IMPORT_FILES){
+          throw new Error('The folder exceeds the supported import size or file count.');
+        }
+        entries.push(item);
+      }
+      if(!entries.length)throw new Error('No JSON files found. '+_folderSelectionHint);
+      unwrapExportFolder(entries);
+      const result={files:Object.create(null),regions:Object.create(null),profiles:Object.create(null)};
+      for(const {file,parts} of entries){
+        if(sequence!==importSequence || !folderDialog.open)return;
+        const text=(await file.text()).replace(/^\uFEFF/,'');
+        try{ JSON.parse(text); }
+        catch{ throw new Error('Invalid JSON in '+file.name+'. Check the collector output.'); }
+        addFolderFile(result,parts,text);
+      }
+      if(sequence!==importSequence || !folderDialog.open)return;
+      const hasProfiles=Object.keys(result.profiles).length>0;
+      const hasRegions=Object.keys(result.regions).length>0;
+      if(hasProfiles && hasRegions)throw new Error('Multiple export layouts found. '+_folderSelectionHint);
+      result._structure=hasProfiles?'multi-profile':hasRegions?'multi-region':'flat';
+      if(importFolder(result)) folderDialog.close();
+      else status.textContent=document.getElementById('uploadStatus').textContent;
+    }catch(error){
+      if(sequence===importSequence && folderDialog.open)status.textContent='Folder import failed. '+error.message;
+    }
+  }
+  folderDialog.addEventListener('close', () => {
+    if (!folderDialog.open) importSequence++;
+  });
+
+  function openPicker(){
+    try{ folderFiles.click(); }
+    catch(error){status.textContent='Folder picker unavailable. Drop the export folder here.'}
+  }
+  trigger.addEventListener('click',()=>{
+    status.textContent='';
+    folderDialog.showModal();
+    openPicker();
+  });
+  choose.addEventListener('click',openPicker);
+  document.getElementById('folderImportCancel').addEventListener('click',()=>folderDialog.close());
+  folderFiles.addEventListener('change',()=>{
+    const selected=Array.from(folderFiles.files);
+    folderFiles.value='';
+    importBrowserFiles(selectedFiles(selected));
+  });
+  function acceptExportDrop(event){
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.classList.remove('drag-over','kit-dragging');
+    if(!folderDialog.open)folderDialog.showModal();
+    const items=Array.from(event.dataTransfer.items||[])
+      .filter(item=>!item.kind||item.kind==='file')
+      .map(item=>({entry:item.webkitGetAsEntry?.(),file:item.getAsFile?.()}));
+    if(!items.some(item=>item.entry?.isDirectory)){
+      importBrowserFiles(selectedFiles(Array.from(event.dataTransfer.files)));
+    }else if(items.length>1){
+      status.textContent='Drop one export folder at a time.';
+    }else importBrowserFiles(droppedFiles(items));
+  }
+  function enableExportDrop(element,activeClass){
+    element.addEventListener('dragover',event=>{
+      event.preventDefault();
+      element.classList.add(activeClass);
+    });
+    element.addEventListener('dragleave',event=>{
+      if(!element.contains(event.relatedTarget))element.classList.remove(activeClass);
+    });
+    element.addEventListener('drop',acceptExportDrop);
+  }
+  enableExportDrop(dropTarget,'drag-over');
+  enableExportDrop(document.getElementById('landingDash'),'kit-dragging');
 }
 
 // === SEARCH INDEX ===
@@ -9174,6 +8576,8 @@ var _searchIndexCtx=null;
 function _searchResourceNode(item){
   if(!_mapG||!item.resource)return null;
   const resource=item.resource;
+  const exact=Array.from(_mapG.node().querySelectorAll('.res-node')).find(node=>mapCardPlacement(node)?.record===resource);
+  if(exact)return exact;
   const vpcId=resource.VpcConfig?.VpcId||resource.DBSubnetGroup?.VpcId;
   const subnetIds=resource.VpcConfig?.SubnetIds||(resource.DBSubnetGroup?.Subnets||[]).map(s=>s.SubnetIdentifier);
   return Array.from(_mapG.node().querySelectorAll('[data-id],[data-gwid]')).find(el=>{
@@ -9213,13 +8617,13 @@ document.getElementById('searchInput').addEventListener('input',function(){
   for(let si=0;si<_searchIndex.length&&matches.length<30;si++){
     if(_searchIndex[si].searchStr.includes(q))matches.push(_searchIndex[si]);
   }
-  // Notes are dynamic — search them live (typically small set)
+  // Notes are dynamic / search them live (typically small set)
   _getAllNotes().forEach(function(n){if(matches.length>=30)return;if((n.text||'').toLowerCase().includes(q)||(_getResourceName(n.resourceId)||'').toLowerCase().includes(q))matches.push({type:'Note',name:(n.text||'').slice(0,50),id:n.resourceId,extra:n.category||'',acct:''})});
   const isMA=_rlCtx._multiAccount;
   var frag=document.createDocumentFragment();
   matches.forEach(function(m){
     var row=document.createElement('div');row.style.cssText='padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px';
-    row.addEventListener('click',function(){closeSearch();_zoomToElement(m.id,_searchResourceNode(m));_openDetailForSearch(m.type,m.id,m.resource)});
+    row.addEventListener('click',function(event){event.stopPropagation();closeSearch();_zoomToElement(m.id,_searchResourceNode(m));_openDetailForSearch(m.type,m.id,m.resource)});
     var sp1=document.createElement('span');sp1.style.cssText='font-size:9px;color:var(--accent-cyan);font-weight:600;width:50px';sp1.textContent=m.type;row.appendChild(sp1);
     var sp2=document.createElement('span');sp2.style.cssText='flex:1;font-size:12px;color:var(--text-primary)';sp2.textContent=m.name;row.appendChild(sp2);
     if(isMA&&m.acct&&m.acct!=='default'){var badge=document.createElement('span');badge.style.cssText='font-size:8px;padding:1px 5px;border-radius:3px;background:'+(getAccountColor(m.acct)||'var(--bg-tertiary)')+';color:#000;font-weight:600;white-space:nowrap';badge.textContent=m.acct;row.appendChild(badge)}
@@ -9229,10 +8633,11 @@ document.getElementById('searchInput').addEventListener('input',function(){
   if(!matches.length){var nd=document.createElement('div');nd.style.cssText='padding:20px;text-align:center;color:var(--text-muted);font-size:12px';nd.textContent='No results';frag.appendChild(nd)}
   res.textContent='';res.appendChild(frag);
 });
-function _zoomToElement(id){
+function _zoomToElement(id,sourceNode){
   if(!_mapSvg||!_mapZoom||!_mapG)return;
-  var el=_mapG.node().querySelector('[data-vpc-id="'+id+'"],[data-subnet-id="'+id+'"],[data-gwid="'+id+'"],[data-id="'+id+'"]');
-  // Fallback: SGs don't have SVG nodes — zoom to their VPC instead
+  const key=CSS.escape(id);
+  var el=sourceNode||_mapG.node().querySelector('[data-vpc-id="'+key+'"],[data-subnet-id="'+key+'"],[data-gwid="'+key+'"],[data-id="'+key+'"]');
+  // Fallback: SGs don't have SVG nodes / zoom to their VPC instead
   if(!el&&id&&_rlCtx){
     var sg=_sgById.get(id);
     if(sg&&sg.VpcId) el=_mapG.node().querySelector('[data-vpc-id="'+sg.VpcId+'"]');
@@ -9268,53 +8673,61 @@ function _highlightElement(el,bb){
 
 // === RESOLVE RESOURCE TYPE FROM ID ===
 function _resolveResourceType(rid){
-  if(!rid||!_rlCtx) return null;
-  if(rid.startsWith('subnet-')) return 'Subnet';
-  if(rid.startsWith('vpc-')) return 'VPC';
-  if(rid.startsWith('i-')) return 'EC2';
-  if(rid.startsWith('sg-')) return 'SG';
-  if(rid.startsWith('igw-')) return 'IGW';
-  if(rid.startsWith('nat-')) return 'NAT';
-  if(rid.startsWith('vgw-')) return 'VGW';
-  if(rid.startsWith('vpce-')) return 'VPCE';
-  if(rid.startsWith('tgw-')) return 'TGW';
-  if(rid.startsWith('pcx-')) return 'PCX';
-  // Check by lookup in context
-  if((_rlCtx.rdsInstances||[]).find(function(d){return d.DBInstanceIdentifier===rid})) return 'RDS';
-  if((_rlCtx.lambdaFns||[]).find(function(f){return f.FunctionName===rid})) return 'Lambda';
-  if(_sgById.get(rid)) return 'SG';
-  return null;
+  if(!rid||!_rlCtx)return null;
+  const ctx=_rlCtx;
+  const keys=[['subnets','SubnetId','Subnet'],['vpcs','VpcId','VPC'],['instances','InstanceId','EC2'],
+    ['rdsInstances','DBInstanceIdentifier','RDS'],['lambdaFns','FunctionName','Lambda']];
+  for(const [collection,key,type] of keys){
+    if(ctx[collection]?.some(record=>record[key]===rid))return type;
+  }
+  if(_sgById.has(rid))return 'SG';
+  const gateway=ctx.gwSet?.get(rid);
+  return gateway && ['IGW','NAT','VGW','VPCE','TGW','PCX'].includes(gateway.type)?gateway.type:null;
 }
 
-// === ZOOM TO RESOURCE AND OPEN DETAIL PANEL ===
 function _zoomAndShowDetail(rid){
-  if(!rid||rid==='Multiple') return;
-  _zoomToElement(rid);
-  var type=_resolveResourceType(rid);
-  if(type){
-    setTimeout(function(){_openDetailForSearch(type,rid)},400);
+  if(!rid||rid==='Multiple')return;
+  const type=_resolveResourceType(rid);
+  const id=CSS.escape(rid);
+  const node=_mapG?.node()?.querySelector('[data-vpc-id="'+id+'"],[data-subnet-id="'+id+'"],[data-gwid="'+id+'"],[data-id="'+id+'"]');
+  if(!type&&!node){
+    _showToast('No map location available for '+rid);
+    return;
   }
+  closeUnifiedDash();
+  _zoomToElement(rid);
+  if(type)setTimeout(()=>_openDetailForSearch(type,rid),400);
 }
 
 // === RESOURCE SPOTLIGHT (animated zoom window) ===
 var _spotlightActive=false;
+var _spotlightSource=null;
 function _closeSpotlight(){
+  if(_spotlightActive){
+    selectMapCard(null);
+    _spotlightSource?.focus({preventScroll:true});
+  }
+  _spotlightSource=null;
   _spotlightActive=false;
   var card=document.getElementById('spotlightCard');
   var backdrop=document.getElementById('spotlightBackdrop');
-  if(card){card.style.opacity='0';card.style.transform='translateY(20px) scale(.95)';setTimeout(function(){card.remove()},300)}
-  if(backdrop){backdrop.classList.remove('active');setTimeout(function(){backdrop.remove()},400)}
+  if(card){card.removeAttribute('id');card.inert=true;card.style.opacity='0';card.style.transform='translateY(20px) scale(.95)';setTimeout(function(){card.remove()},300)}
+  if(backdrop){backdrop.removeAttribute('id');backdrop.inert=true;backdrop.classList.remove('active');setTimeout(function(){backdrop.remove()},400)}
   _mapG&&_mapG.selectAll('.spotlight-ring').remove();
 }
-function _openResourceSpotlight(rid){
-  if(!rid||!_rlCtx)return;
-  _closeSpotlight();
-  _spotlightActive=true;
-  // Find the SVG element
-  var el=_mapG.node().querySelector('[data-vpc-id="'+rid+'"],[data-subnet-id="'+rid+'"],[data-gwid="'+rid+'"],[data-id="'+rid+'"]');
+function _openResourceSpotlight(rid,sourceNode){
+  if(!rid||!_rlCtx||!_mapG)return;
+  const key=CSS.escape(rid);
+  const el=sourceNode||_mapG.node().querySelector('[data-vpc-id="'+key+'"],[data-subnet-id="'+key+'"],[data-gwid="'+key+'"],[data-id="'+key+'"]');
   if(!el)return;
-  var bb=_measureSvgNodeFast(el);
-  if(!bb)return;
+  const placement=mapCardPlacement(el);
+  const info=_gatherResourceInfo(rid,placement);
+  const bb=_measureSvgNodeFast(el);
+  if(!bb||!info)return;
+  _closeSpotlight();
+  document.getElementById('detailPanel').classList.remove('open');
+  _spotlightActive=true;_spotlightSource=el;
+  selectMapCard(placement?el:null);
   var cx=bb.x+bb.width/2,cy=bb.y+bb.height/2;
   var svgW=_mapSvg.node().clientWidth,svgH=_mapSvg.node().clientHeight;
   // Animated zoom - tighter zoom than normal
@@ -9332,9 +8745,6 @@ function _openResourceSpotlight(rid){
     .attr('stroke-dasharray','6,3').attr('opacity',0).attr('pointer-events','none')
     .style('animation','spotlightRingPulse 2s ease-in-out infinite');
   ring.transition().duration(500).delay(400).attr('opacity',1);
-  // Gather resource info
-  var info=_gatherResourceInfo(rid);
-  if(!info)return;
   // Create backdrop
   var backdrop=document.createElement('div');
   backdrop.id='spotlightBackdrop';
@@ -9350,7 +8760,7 @@ function _openResourceSpotlight(rid){
   var tc=typeColors[info.type]||'#22d3ee';
   // Header
   var h='<div class="spotlight-header">';
-  h+='<button class="spotlight-close" data-spotlight-close="1">&times;</button>';
+  h+='<button class="spotlight-close" type="button" aria-label="Close resource spotlight" data-spotlight-close="1">&times;</button>';
   h+='<span class="sl-type-badge" style="background:'+tc+'22;color:'+tc+';border:1px solid '+tc+'44">'+esc(info.type)+'</span>';
   h+='<h3>'+esc(info.name)+'</h3>';
   h+='<span class="sl-id" title="Click to copy" data-spotlight-copy="'+esc(rid)+'">'+esc(rid)+'</span>';
@@ -9416,18 +8826,26 @@ function _openResourceSpotlight(rid){
   document.body.appendChild(card);
   // Wire events
   var closeBtn=card.querySelector('[data-spotlight-close]');
+  if(placement)closeBtn.focus({preventScroll:true});
   if(closeBtn) closeBtn.addEventListener('click',function(e){e.stopPropagation();_closeSpotlight()});
   var copyBtn=card.querySelector('[data-spotlight-copy]');
   if(copyBtn) copyBtn.addEventListener('click',function(e){e.stopPropagation();copyText(this.dataset.spotlightCopy||this.textContent.trim())});
-  card.querySelectorAll('[data-spotlight-rid]').forEach(function(el){
+  const related=[...info.related,...info.nearby];
+  card.querySelectorAll('[data-spotlight-rid]').forEach(function(el,index){
     el.addEventListener('click',function(){
-      var nrid=this.dataset.spotlightRid;
-      _openResourceSpotlight(nrid);
+      const item=related[index],node=findRelatedCard(_mapG.node(),item,placement);
+      if(node){_openResourceSpotlight(item.id,node);return}
+      if(['EC2','RDS','Lambda','ECS','ENI','EBS','SG'].includes(item.type)){
+        if(!item.record && placement)return;
+        _closeSpotlight();_openDetailForSearch(item.type,item.id,item.record);return;
+      }
+      _openResourceSpotlight(item.id);
     });
   });
   card.querySelector('[data-spotlight-detail]').addEventListener('click',function(){
     var drid=this.dataset.spotlightDetail;
     _closeSpotlight();
+    if(placement){_openCardDetails(placement,true);return}
     var type=_resolveResourceType(drid);
     if(type) _openDetailForSearch(type,drid);
   });
@@ -9435,79 +8853,86 @@ function _openResourceSpotlight(rid){
   if(depsBtn) depsBtn.addEventListener('click',function(){
     var drid=this.dataset.spotlightDeps;
     _closeSpotlight();
-    if(typeof showDependencies==='function') showDependencies(drid);
+    showDependencies(drid,placement?cardDependencyContext(_rlCtx,placement):_rlCtx,_mapG,el);
   });
 }
 
-function _gatherResourceInfo(rid){
-  if(!_rlCtx) return null;
+function _gatherResourceInfo(rid,placement){
+  if(!_rlCtx)return null;
+  const ctx=placement?cardDependencyContext(_rlCtx,placement):_rlCtx;
+  const selected=placement?.record,type=placement?.type;
+  const legacyPrefix=prefix=>!placement && rid.startsWith(prefix);
   var info={id:rid,name:rid,type:'Unknown',details:[],findings:[],related:[],nearby:[]};
   var gn2=function(obj,fallback){return obj&&obj.Tags?((obj.Tags.find(function(t){return t.Key==='Name'})||{}).Value||fallback):fallback};
   // Determine type and gather details
-  if(rid.startsWith('i-')){
-    var inst=(_rlCtx.instances||[]).find(function(i){return i.InstanceId===rid});
+  const extra=placement && extraMapFacts(type,selected,placement.subnet);
+  if(extra){
+    info.type=type;info.name=selected.serviceName||rid;
+    info.details=extra.map(([label,value])=>[label,value==null||value===''?'Not reported':String(value)]);
+  }else if(type==='EC2'||legacyPrefix('i-')){
+    var inst=selected||(ctx.instances||[]).find(function(i){return i.InstanceId===rid});
     if(!inst) return null;
     info.type='EC2';info.name=gn2(inst,rid);
-    info.details=[['Type',inst.InstanceType||'—'],['State',(inst.State||{}).Name||'—'],['Private IP',inst.PrivateIpAddress||'—'],['Public IP',inst.PublicIpAddress||'—'],['AZ',(inst.Placement||{}).AvailabilityZone||'—'],['Subnet',inst.SubnetId||'—'],['VPC',inst.VpcId||'—']];
+    info.details=[['Type',inst.InstanceType||'Unknown'],['State',(inst.State||{}).Name||'Unknown'],['Private IP',inst.PrivateIpAddress||'Unknown'],['Public IP',inst.PublicIpAddress||'Unknown'],['AZ',(inst.Placement||{}).AvailabilityZone||'Unknown'],['Subnet',inst.SubnetId||'Unknown'],['VPC',inst.VpcId||'Unknown']];
     // Related: SGs, subnet, VPC
-    (inst.SecurityGroups||[]).forEach(function(sg){info.related.push({id:sg.GroupId,name:sg.GroupName||sg.GroupId,type:'SG'})});
-    if(inst.SubnetId){var sub=(_rlCtx.subnets||[]).find(function(s){return s.SubnetId===inst.SubnetId});if(sub) info.related.push({id:sub.SubnetId,name:gn2(sub,sub.SubnetId),type:'Subnet'})}
+    (inst.SecurityGroups||[]).forEach(function(sg){info.related.push({id:sg.GroupId,name:sg.GroupName||sg.GroupId,type:'SG',record:ctx.sgs?.find(row=>row.GroupId===sg.GroupId && (!row.VpcId||row.VpcId===inst.VpcId))})});
+    if(inst.SubnetId){var sub=(ctx.subnets||[]).find(function(s){return s.SubnetId===inst.SubnetId});if(sub) info.related.push({id:sub.SubnetId,name:gn2(sub,sub.SubnetId),type:'Subnet',record:sub})}
     // Nearby: other instances in same subnet
-    (_rlCtx.instances||[]).filter(function(i){return i.SubnetId===inst.SubnetId&&i.InstanceId!==rid}).slice(0,6).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2'})});
+    (ctx.instances||[]).filter(function(i){return i.SubnetId===inst.SubnetId&&i.InstanceId!==rid}).slice(0,6).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2',record:i})});
     // Also add RDS, ALBs in same subnet
-    (_rlCtx.rdsInstances||[]).forEach(function(db){var subs=(db.DBSubnetGroup&&db.DBSubnetGroup.Subnets||[]).map(function(s){return s.SubnetIdentifier});if(subs.indexOf(inst.SubnetId)!==-1) info.nearby.push({id:db.DBInstanceIdentifier,name:db.DBInstanceIdentifier,type:'RDS'})});
-  } else if(rid.startsWith('subnet-')){
-    var sub=(_rlCtx.subnets||[]).find(function(s){return s.SubnetId===rid});
+    (ctx.rdsInstances||[]).forEach(function(db){var subs=(db.DBSubnetGroup&&db.DBSubnetGroup.Subnets||[]).map(function(s){return s.SubnetIdentifier});if(subs.indexOf(inst.SubnetId)!==-1) info.nearby.push({id:db.DBInstanceIdentifier,name:db.DBInstanceIdentifier,type:'RDS',record:db})});
+  } else if(legacyPrefix('subnet-')){
+    var sub=(ctx.subnets||[]).find(function(s){return s.SubnetId===rid});
     if(!sub) return null;
     info.type='Subnet';info.name=gn2(sub,rid);
-    var isPub=_rlCtx.pubSubs&&_rlCtx.pubSubs.has(rid);
-    info.details=[['CIDR',sub.CidrBlock||'—'],['AZ',sub.AvailabilityZone||'—'],['Type',isPub?'Public':'Private'],['VPC',sub.VpcId||'—'],['Available IPs',''+(sub.AvailableIpAddressCount||0)]];
+    var visibility=getSubnetVisibility(ctx,sub);
+    info.details=[['CIDR',sub.CidrBlock||'Unknown'],['AZ',sub.AvailabilityZone||'Unknown'],['Type',visibility],['VPC',sub.VpcId||'Unknown'],['Available IPs',String(getSubnetIPv4Capacity(sub).available??'Unknown')]];
     // Nearby: resources in this subnet
-    (_rlCtx.instances||[]).filter(function(i){return i.SubnetId===rid}).slice(0,8).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2'})});
+    (ctx.instances||[]).filter(function(i){return i.SubnetId===rid}).slice(0,8).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2',record:i})});
     // Related: VPC, route table
     info.related.push({id:sub.VpcId,name:sub.VpcId,type:'VPC'});
-  } else if(rid.startsWith('vpc-')){
-    var vpc=(_rlCtx.vpcs||[]).find(function(v){return v.VpcId===rid});
+  } else if(legacyPrefix('vpc-')){
+    var vpc=(ctx.vpcs||[]).find(function(v){return v.VpcId===rid});
     if(!vpc) return null;
     info.type='VPC';info.name=gn2(vpc,rid);
-    var vpcSubs=(_rlCtx.subnets||[]).filter(function(s){return s.VpcId===rid});
-    info.details=[['CIDR',vpc.CidrBlock||'—'],['State',vpc.State||'—'],['Subnets',''+vpcSubs.length],['Instances',''+(_rlCtx.instances||[]).filter(function(i){return vpcSubs.some(function(s){return s.SubnetId===i.SubnetId})}).length]];
-    vpcSubs.slice(0,8).forEach(function(s){info.nearby.push({id:s.SubnetId,name:gn2(s,s.SubnetId),type:'Subnet'})});
-  } else if(rid.startsWith('sg-')){
+    var vpcSubs=(ctx.subnets||[]).filter(function(s){return s.VpcId===rid});
+    info.details=[['CIDR',vpc.CidrBlock||'Unknown'],['State',vpc.State||'Unknown'],['Subnets',''+vpcSubs.length],['Instances',''+(ctx.instances||[]).filter(function(i){return vpcSubs.some(function(s){return s.SubnetId===i.SubnetId})}).length]];
+    vpcSubs.slice(0,8).forEach(function(s){info.nearby.push({id:s.SubnetId,name:gn2(s,s.SubnetId),type:'Subnet',record:s})});
+  } else if(legacyPrefix('sg-')){
     var sg=_sgById.get(rid);
     if(!sg) return null;
     info.type='SG';info.name=sg.GroupName||rid;
-    info.details=[['Group ID',rid],['Description',sg.Description||'—'],['VPC',sg.VpcId||'—'],['Inbound Rules',''+(sg.IpPermissions||[]).length],['Outbound Rules',''+(sg.IpPermissionsEgress||[]).length]];
+    info.details=[['Group ID',rid],['Description',sg.Description||'Unknown'],['VPC',sg.VpcId||'Unknown'],['Inbound Rules',''+(sg.IpPermissions||[]).length],['Outbound Rules',''+(sg.IpPermissionsEgress||[]).length]];
     if(sg.VpcId) info.related.push({id:sg.VpcId,name:sg.VpcId,type:'VPC'});
     // Instances using this SG
-    (_rlCtx.instances||[]).filter(function(i){return(i.SecurityGroups||[]).some(function(s){return s.GroupId===rid})}).slice(0,6).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2'})});
-  } else if(rid.startsWith('igw-')){
-    var igw=(_rlCtx.igws||[]).find(function(g){return g.InternetGatewayId===rid});
+    (ctx.instances||[]).filter(function(i){return(i.SecurityGroups||[]).some(function(s){return s.GroupId===rid})}).slice(0,6).forEach(function(i){info.nearby.push({id:i.InstanceId,name:gn2(i,i.InstanceId),type:'EC2',record:i})});
+  } else if(legacyPrefix('igw-')){
+    var igw=(ctx.igws||[]).find(function(g){return g.InternetGatewayId===rid});
     if(!igw) return null;
     info.type='IGW';info.name=gn2(igw,rid);
     var attachedVpcs=(igw.Attachments||[]).map(function(a){return a.VpcId});
     info.details=[['Gateway ID',rid],['Attached VPCs',attachedVpcs.join(', ')||'None']];
     attachedVpcs.forEach(function(v){info.related.push({id:v,name:v,type:'VPC'})});
-  } else if(rid.startsWith('nat-')){
-    var nat=(_rlCtx.nats||[]).find(function(g){return g.NatGatewayId===rid});
+  } else if(legacyPrefix('nat-')){
+    var nat=(ctx.nats||[]).find(function(g){return g.NatGatewayId===rid});
     if(!nat) return null;
     info.type='NAT';info.name=gn2(nat,rid);
-    info.details=[['Gateway ID',rid],['State',nat.State||'—'],['Subnet',nat.SubnetId||'—'],['VPC',nat.VpcId||'—']];
+    info.details=[['Gateway ID',rid],['State',nat.State||'Unknown'],['Subnet',nat.SubnetId||'Unknown'],['VPC',nat.VpcId||'Unknown']];
     if(nat.VpcId) info.related.push({id:nat.VpcId,name:nat.VpcId,type:'VPC'});
     if(nat.SubnetId) info.related.push({id:nat.SubnetId,name:nat.SubnetId,type:'Subnet'});
   } else {
     // Try RDS, Lambda, etc. by name lookup
-    var rds=(_rlCtx.rdsInstances||[]).find(function(d){return d.DBInstanceIdentifier===rid});
+    var rds=type==='RDS'?selected:type?null:(ctx.rdsInstances||[]).find(function(d){return d.DBInstanceIdentifier===rid});
     if(rds){
       info.type='RDS';info.name=rds.DBInstanceIdentifier;
-      info.details=[['Engine',(rds.Engine||'')+' '+(rds.EngineVersion||'')],['Class',rds.DBInstanceClass||'—'],['Status',rds.DBInstanceStatus||'—'],['Multi-AZ',rds.MultiAZ?'Yes':'No'],['Storage',(rds.AllocatedStorage||'?')+' GB'],['Encrypted',rds.StorageEncrypted?'Yes':'No']];
+      info.details=[['Engine',(rds.Engine||'')+' '+(rds.EngineVersion||'')],['Class',rds.DBInstanceClass||'Unknown'],['Status',rds.DBInstanceStatus||'Unknown'],['Multi-AZ',rds.MultiAZ?'Yes':'No'],['Storage',(rds.AllocatedStorage||'?')+' GB'],['Encrypted',rds.StorageEncrypted?'Yes':'No']];
       var rdsVpc=rds.DBSubnetGroup?rds.DBSubnetGroup.VpcId:'';
       if(rdsVpc) info.related.push({id:rdsVpc,name:rdsVpc,type:'VPC'});
     } else {
-      var lam=(_rlCtx.lambdaFns||[]).find(function(f){return f.FunctionName===rid});
+      var lam=type==='Lambda'?selected:type?null:(ctx.lambdaFns||[]).find(function(f){return f.FunctionName===rid});
       if(lam){
         info.type='Lambda';info.name=lam.FunctionName;
-        info.details=[['Runtime',lam.Runtime||'—'],['Memory',(lam.MemorySize||'?')+' MB'],['Timeout',(lam.Timeout||'?')+' sec'],['Handler',lam.Handler||'—'],['Code Size',((lam.CodeSize||0)/1024).toFixed(1)+' KB']];
+        info.details=[['Runtime',lam.Runtime||'Unknown'],['Memory',(lam.MemorySize||'?')+' MB'],['Timeout',(lam.Timeout||'?')+' sec'],['Handler',lam.Handler||'Unknown'],['Code Size',((lam.CodeSize||0)/1024).toFixed(1)+' KB']];
         var lamVpc=lam.VpcConfig?lam.VpcConfig.VpcId:'';
         if(lamVpc) info.related.push({id:lamVpc,name:lamVpc,type:'VPC'});
       } else {
@@ -9517,22 +8942,211 @@ function _gatherResourceInfo(rid){
   }
   // Gather compliance findings for this resource
   (_complianceFindings||[]).forEach(function(f){
-    if(f.resource===rid&&!_isMuted(f)) info.findings.push(f);
+    if(f.resource===rid && (!placement||mapFindingMatchesCard(placement,f,_rlCtx)) && !_isMuted(f)) info.findings.push(f);
   });
   return info;
+}
+
+function _ec2Fact(label,valueHtml){
+  return '<div class="ec2-field"><dt>'+label+'</dt><dd>'+valueHtml+'</dd></div>';
+}
+function _ec2Value(value){
+  return value==null || value==='' ? '<span class="ec2-unknown">Not reported</span>' : esc(value);
+}
+function _ec2ResourceLink(type,id,name){
+  if(!id)return _ec2Value(name);
+  const zoom=type==='Subnet'?' data-zoom-id="'+esc(id)+'"':'';
+  const group=name && name!==id ? '<span>'+esc(name)+'</span> ' : '';
+  return '<button type="button" class="ec2-link" data-detail-type="'+type+'" data-detail-id="'+esc(id)+'"'+zoom+'>'+
+    group+'<span class="ec2-id">'+esc(id)+'</span></button>';
+}
+function _ec2SecurityGroups(groups){
+  if(!Array.isArray(groups))return _ec2Value(null);
+  if(!groups.length)return 'None listed';
+  return '<ul class="ec2-group-list">'+groups.filter(Boolean).map(group=>
+    '<li>'+_ec2ResourceLink('SG',group.GroupId,group.GroupName)+'</li>').join('')+'</ul>';
+}
+function _ec2Section(name,rows){
+  return '<details class="ec2-'+name.toLowerCase()+'" open><summary>'+name+'</summary><dl>'+rows.join('')+'</dl></details>';
+}
+function _ec2Record(inst){
+  const state=inst.State?.Name;
+  return '<article class="ec2-record resource-detail-sections" aria-label="EC2 instance details">'+_ec2Section('Compute',[
+    _ec2Fact('Instance type',_ec2Value(inst.InstanceType)),
+    _ec2Fact('State','<span class="ec2-state" data-state="'+esc(state||'')+'">'+_ec2Value(state)+'</span>'),
+    _ec2Fact('Availability Zone',_ec2Value(inst.Placement?.AvailabilityZone)),
+    _ec2Fact('AMI',_ec2Value(inst.ImageId))])+_ec2Section('Network',[
+    _ec2Fact('VPC',_ec2ResourceLink('VPC',inst.VpcId)),
+    _ec2Fact('Subnet',_ec2ResourceLink('Subnet',inst.SubnetId)),
+    _ec2Fact('Private IP',_ec2Value(inst.PrivateIpAddress)),
+    _ec2Fact('Public IP',_ec2Value(inst.PublicIpAddress))])+_ec2Section('Access',[
+    _ec2Fact('Key pair',_ec2Value(inst.KeyName)),
+    _ec2Fact('Security groups',_ec2SecurityGroups(inst.SecurityGroups))])+'</article>';
+}
+function _setEc2PanelContext(inst){
+  const parents=[['VPC',inst.VpcId,_rlCtx.vpcs,'VpcId'],['Subnet',inst.SubnetId,_rlCtx.subnets,'SubnetId']];
+  const crumbs=parents.filter(([,id])=>id).map(([type,id,resources,field])=>{
+    const record=(resources||[]).find(item=>item[field]===id);
+    const label=record?.Tags?.find(tag=>tag.Key==='Name')?.Value || id;
+    return {label,click:()=>_openDetailForSearch(type,id)};
+  });
+  _updateBreadcrumbs([...crumbs,{label:inst.Tags?.find(tag=>tag.Key==='Name')?.Value || inst.InstanceId}]);
+  window._dpTraceCtx={type:'instance',id:inst.InstanceId};
+  document.getElementById('dpTraceFrom').style.display='';
+}
+
+// Technical fields in resource detail panels. Values are escaped by the caller
+// or are markup from the local relationship-link and value helpers.
+function _detailFactList(pairs){
+  return '<dl class="record-facts">'+pairs.map(([label,value])=>
+    '<dt>'+esc(label)+'</dt><dd>'+value+'</dd>').join('')+'</dl>';
+}
+function _detailFactValue(value,suffix=''){
+  return value==null||value==='' ? '<span class="record-unknown">Not reported</span>' : esc(String(value)+suffix);
+}
+function _catalogBoolean(value){
+  return _detailFactValue(typeof value==='boolean' ? (value?'Yes':'No') : null);
+}
+function _catalogLink(type,id,label){
+  if(!id)return _detailFactValue(null);
+  const zoom=type==='Subnet'?' data-zoom-id="'+esc(id)+'"':'';
+  return '<button type="button" class="record-link" data-detail-type="'+type+'" data-detail-id="'+esc(id)+'"'+zoom+'>'+esc(label||id)+'</button>';
+}
+function _catalogLinks(items,render){
+  return '<ul class="record-relations">'+items.map(item=>'<li>'+render(item)+'</li>').join('')+'</ul>';
+}
+function _catalogCopy(id,label){
+  return '<button type="button" class="copyable record-link" data-copy="'+esc(id)+'" title="Copy '+label+'">'+esc(id)+'</button>';
+}
+function _catalogFunctionRecord(fn){
+  const execution=_detailFactList([
+    ['Runtime',_detailFactValue(fn.Runtime)], ['Handler',_detailFactValue(fn.Handler)],
+    ['Last modified',_detailFactValue(fn.LastModified)]
+  ]);
+  const bytes=fn.CodeSize;
+  const configuration=_detailFactList([
+    ['Memory',_detailFactValue(fn.MemorySize,' MB')], ['Timeout',_detailFactValue(fn.Timeout,' sec')],
+    ['Code size',_detailFactValue(bytes!=null && bytes!=='' && Number.isFinite(Number(bytes)) ? (Number(bytes)/1024).toFixed(1) : null,' KB')]
+  ]);
+  const parts=[_detailSection('Execution','',execution,true),_detailSection('Configuration','',configuration,true)];
+  const net=fn.VpcConfig;
+  if(net?.VpcId){
+    const subnets=net.SubnetIds||[];
+    parts.push(_detailSection('Network','',_detailFactList([
+      ['VPC',_catalogLink('VPC',net.VpcId)], ['Subnets',subnets.length?_catalogLinks(subnets,id=>_catalogLink('Subnet',id)):_detailFactValue(null)]
+    ]),true));
+  }
+  return parts.join('');
+}
+function _catalogRules(rules,destination){
+  const rows=rules.map(rule=>{
+    const all=String(rule.IpProtocol)==='-1';
+    const port=all||rule.FromPort===-1 ? 'All' : rule.FromPort===rule.ToPort ? rule.FromPort :
+      [rule.FromPort,rule.ToPort].filter(v=>v!=null).join('–');
+    const addresses=[...(rule.IpRanges||[]).map(a=>a.CidrIp),...(rule.Ipv6Ranges||[]).map(a=>a.CidrIpv6),
+      ...(rule.UserIdGroupPairs||[]).map(g=>g.GroupId),...(rule.PrefixListIds||[]).map(l=>l.PrefixListId)].filter(Boolean);
+    return '<tr><td>'+_detailFactValue(all?'All':rule.IpProtocol)+'</td><td>'+_detailFactValue(port)+
+      '</td><td>'+(addresses.length?addresses.map(a=>esc(a)).join('<br>'):_detailFactValue(null))+'</td></tr>';
+  });
+  return '<table class="record-rules"><thead><tr><th scope="col">Protocol</th><th scope="col">Port</th><th scope="col">'+
+    destination+'</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>';
+}
+function _catalogGroupRecord(sg){
+  const facts=_detailFactList([['Description',_detailFactValue(sg.Description)],['VPC',_catalogLink('VPC',sg.VpcId)]]);
+  const groups=[_detailSection('Overview','',facts,true)];
+  for(const [title,rules,address,expanded] of [
+    ['Inbound rules',sg.IpPermissions,'Source',true],['Outbound rules',sg.IpPermissionsEgress,'Destination',false]
+  ]){
+    const content=rules?.length?_catalogRules(rules,address):'<p class="record-meta">'+(Array.isArray(rules)?'None listed':'Not reported')+'</p>';
+    groups.push(_detailSection(title,Array.isArray(rules)?rules.length:'',content,expanded));
+  }
+  return groups.join('');
+}
+
+function _openCardDetails(placement,focusBack=false){
+  const {rid,type,record,subnet,node}=placement;
+  _openDetailForSearch(type,rid,record);
+  selectMapCard(node);
+  const heading=document.getElementById('dpTitle');
+  heading.insertAdjacentHTML('afterbegin','<div class="gateway-heading-nav">'+detailBackButton()+'</div>');
+  const back=heading.querySelector('#dpBack');
+  back.onclick=()=>_openDetailForSearch('Subnet',subnet.SubnetId,subnet);
+  if(focusBack)back.focus();
+}
+
+function _bindMapResourceCard(node,res,subnet,highlight){
+  if(!res.record || !res.rid)return;
+  const placement=registerMapCard(node.node(),res,subnet);
+  const activate=event=>{
+    if(_flowMode||_designMode)return;
+    event.preventDefault();event.stopImmediatePropagation();
+    document.getElementById('tooltip').style.display='none';
+    highlight();
+    if(placement.type==='LB')_openCardDetails(placement,event.type==='keydown');
+    else _openResourceSpotlight(res.rid,node.node());
+  };
+  if(placement.type==='LB')node.attr('data-load-balancer',res.record.LoadBalancerArn||res.rid);
+  node.attr('data-resource-type',res.type).attr('tabindex',0).attr('role','button')
+    .attr('aria-label','Open '+res.type+' '+res.name).on('click',activate).on('keydown',event=>{
+      if(event.key==='Enter'||event.key===' ')activate(event);
+    });
+}
+
+function _catalogSearchRecord(type,id,resource,ctx){
+  switch(type){
+    case 'ECS': case 'ENI': case 'EBS': {
+      if(!resource)return null;
+      const facts=extraMapFacts(type,resource);
+      const kind={ECS:'ECS service',ENI:'Network interface',EBS:'EBS volume'}[type];
+      return {label:kind,title:esc(resource.serviceName||id),subtitle:kind,body:_detailSection('Overview','',
+        _detailFactList(facts.map(([k,v])=>[k,_detailFactValue(v)])),true)};
+    }
+    case 'ALB': case 'NLB': case 'GWLB': case 'LB': {
+      const matches=resource?[resource]:(ctx.albs||[]).filter(lb=>lb.LoadBalancerArn===id||lb.LoadBalancerName===id);
+      return matches.length===1 && loadBalancerRecord(matches[0],ctx,{section:_detailSection,facts:_detailFactList,value:_detailFactValue,copy:_catalogCopy});
+    }
+    case 'VPC': {
+      const vpc=resource||(ctx.vpcs||[]).find(v=>v.VpcId===id);
+      return vpc && {label:'VPC',title:'<h2 class="vpc-heading">'+(gn(vpc,id)||esc(id))+'</h2>',
+        subtitle:'<span class="vpc-identity"><span>VPC</span>'+_catalogCopy(id,'VPC ID')+'</span>',
+        body:renderVpcRecord(vpc,ctx,{section:_detailSection,facts:_detailFactList,value:_detailFactValue})};
+    }
+    case 'RDS': {
+      const db=resource||(ctx.rdsInstances||[]).find(d=>d.DBInstanceIdentifier===id);
+      if(!db)return null;
+      const state=db.DBInstanceStatus;
+      const status='<span class="rds-status'+(state==='available'?' is-available':'')+'">'+(state?esc(state):'Status not reported')+'</span>';
+      return {label:'RDS database',title:'<h2 class="rds-heading">'+esc(db.DBInstanceIdentifier)+'</h2>',
+        subtitle:'<span class="rds-identity"><span>RDS database</span>'+status+'</span>',
+        body:renderDatabaseRecord(db,{section:_detailSection,facts:_detailFactList,value:_detailFactValue})};
+    }
+    case 'Lambda': {
+      const fn=resource||(ctx.lambdaFns||[]).find(f=>f.FunctionName===id);
+      return fn && {label:'Lambda function',title:esc(fn.FunctionName),subtitle:'Lambda function'+(fn.Runtime?' · '+esc(fn.Runtime):'')+
+        (fn.Handler?' · '+esc(fn.Handler):''),body:_catalogFunctionRecord(fn)};
+    }
+    case 'SG': {
+      const sg=resource||(Array.isArray(ctx.sgs)?ctx.sgs.find(g=>g.GroupId===id):_sgById.get(id));
+      return sg && {label:'Security group',title:esc(sg.GroupName||id),subtitle:'Security group · '+_catalogCopy(id,'security group ID'),body:_catalogGroupRecord(sg)};
+    }
+    default:return null;
+  }
 }
 
 // === SEARCH → DETAIL PANEL DISPATCH ===
 function _openDetailForSearch(type,id,resource){
   if(!_rlCtx) return;
+  selectMapCard(null);
   const dp=document.getElementById('detailPanel');
   const dpTitle=document.getElementById('dpTitle');
   const dpSub=document.getElementById('dpSub');
   const dpBody=document.getElementById('dpBody');
+  const leavingEc2=Boolean(dpBody.querySelector('.ec2-record'));
+  if(leavingEc2){_updateBreadcrumbs(null);window._dpTraceCtx=null;document.getElementById('dpTraceFrom').style.display='none'}
   _navStack=[];_lastRlType=null;
 
   if(type==='Subnet'){
-    const sub=(_rlCtx.subnets||[]).find(s=>s.SubnetId===id);
+    const sub=resource||(_rlCtx.subnets||[]).find(s=>s.SubnetId===id);
     if(sub){
       openSubnetPanel(sub,sub.VpcId,{pubSubs:_rlCtx.pubSubs,subRT:_rlCtx.subRT,subNacl:_rlCtx.subNacl,instBySub:_rlCtx.instBySub,eniBySub:_rlCtx.eniBySub,albBySub:_rlCtx.albBySub,sgByVpc:_rlCtx.sgByVpc,volByInst:_rlCtx.volByInst,enis:_rlCtx.enis,snapByVol:_rlCtx.snapByVol,tgByAlb:_rlCtx.tgByAlb,wafByAlb:_rlCtx.wafByAlb,rdsBySub:_rlCtx.rdsBySub,ecsBySub:_rlCtx.ecsBySub,lambdaBySub:_rlCtx.lambdaBySub,ecacheByVpc:_rlCtx.ecacheByVpc,redshiftByVpc:_rlCtx.redshiftByVpc,cfByAlb:_rlCtx.cfByAlb});
       return;
@@ -9544,140 +9158,28 @@ function _openDetailForSearch(type,id,resource){
     return;
   }
 
-  // Generic detail panel for VPC, EC2, RDS, Lambda, SG, Note
   let h='';
-  if(type==='VPC'){
-    const vpc=(_rlCtx.vpcs||[]).find(v=>v.VpcId===id);
-    if(!vpc) return;
-    const nm=gn(vpc,vpc.VpcId);
-    const subs=(_rlCtx.subnets||[]).filter(s=>s.VpcId===id);
-    const pubCount=subs.filter(s=>_rlCtx.pubSubs&&_rlCtx.pubSubs.has(s.SubnetId)).length;
-    const gws=[];
-    (_rlCtx.igws||[]).forEach(g=>{if((g.Attachments||[]).some(a=>a.VpcId===id))gws.push({type:'IGW',id:g.InternetGatewayId,name:gn(g,g.InternetGatewayId)})});
-    (_rlCtx.nats||[]).forEach(g=>{if(g.VpcId===id)gws.push({type:'NAT',id:g.NatGatewayId,name:gn(g,g.NatGatewayId)})});
-    const sgs=(_rlCtx.sgs||[]).filter(s=>s.VpcId===id);
-    const insts=(_rlCtx.instances||[]).filter(i=>subs.some(s=>s.SubnetId===i.SubnetId));
-    dpTitle.innerHTML=nm;
-    dpSub.innerHTML='<span class="copyable" data-copy="'+esc(id)+'">'+esc(id)+'</span> &middot; '+esc(vpc.CidrBlock||'');
-    h+='<div class="dp-section"><div class="dp-sec-hdr" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">Overview</span><span class="dp-sec-arr">&#9660;</span></div><div class="dp-sec-body">';
-    h+='<table class="dp-kv"><tr><td>CIDR</td><td>'+esc(vpc.CidrBlock||'—')+'</td></tr>';
-    h+='<tr><td>Subnets</td><td>'+subs.length+' ('+pubCount+' public, '+(subs.length-pubCount)+' private)</td></tr>';
-    h+='<tr><td>Gateways</td><td>'+gws.length+'</td></tr>';
-    h+='<tr><td>Security Groups</td><td>'+sgs.length+'</td></tr>';
-    h+='<tr><td>Instances</td><td>'+insts.length+'</td></tr>';
-    h+='<tr><td>State</td><td>'+esc(vpc.State||'—')+'</td></tr></table></div></div>';
-    if(subs.length){
-      h+='<div class="dp-section"><div class="dp-sec-hdr" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">Subnets</span><span><span class="dp-sec-count">'+subs.length+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body">';
-      subs.forEach(s=>{
-        const sn=gn(s,s.SubnetId);const isPub=_rlCtx.pubSubs&&_rlCtx.pubSubs.has(s.SubnetId);
-        h+='<div class="dp-link" style="padding:4px 0;cursor:pointer;color:var(--accent-cyan);font-size:calc(11px * var(--dp-txt-scale,1))" data-detail-type="Subnet" data-detail-id="'+esc(s.SubnetId)+'" data-zoom-id="'+esc(s.SubnetId)+'">'+sn+' <span style="color:var(--text-muted);font-size:9px">'+(isPub?'PUB':'PRV')+' '+esc(s.CidrBlock||'')+'</span></div>';
-      });
-      h+='</div></div>';
-    }
-    if(gws.length){
-      h+='<div class="dp-section"><div class="dp-sec-hdr" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">Gateways</span><span><span class="dp-sec-count">'+gws.length+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body">';
-      gws.forEach(g=>{
-        h+='<div class="dp-link" style="padding:4px 0;cursor:pointer;color:'+gcv(g.type)+';font-size:calc(11px * var(--dp-txt-scale,1))" data-detail-type="'+esc(g.type)+'" data-detail-id="'+esc(g.id)+'">'+esc(g.type)+': '+g.name+'</div>';
-      });
-      h+='</div></div>';
-    }
-    // Flow Logs section (governance enrichment)
-    const vpcFlowLogs=(_rlCtx.flowLogsByVpc||{})[id]||[];
-    if(vpcFlowLogs.length){
-      h+='<div class="dp-section"><div class="dp-sec-hdr" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">Flow Logs</span><span><span class="dp-sec-count">'+vpcFlowLogs.length+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body"><table class="dp-kv">';
-      vpcFlowLogs.forEach(function(fl){
-        h+='<tr><td>'+esc(fl.FlowLogId||'—')+'</td><td>'+esc(fl.TrafficType||'ALL')+' &rarr; '+esc(fl.LogDestinationType||'cloud-watch-logs')+'</td></tr>';
-      });
-      h+='</table></div></div>';
-    }
-  } else if(type==='EC2'){
-    const inst=(_rlCtx.instances||[]).find(i=>i.InstanceId===id);
-    if(!inst) return;
-    const nm=gn(inst,inst.InstanceId);
-    dpTitle.innerHTML=nm;
-    dpSub.innerHTML='<span class="copyable" data-copy="'+esc(id)+'">'+esc(id)+'</span> &middot; '+esc(inst.InstanceType||'');
-    h+='<table class="dp-kv">';
-    h+='<tr><td>Type</td><td>'+esc(inst.InstanceType||'—')+'</td></tr>';
-    h+='<tr><td>State</td><td>'+esc((inst.State||{}).Name||'—')+'</td></tr>';
-    h+='<tr><td>AZ</td><td>'+esc(inst.Placement&&inst.Placement.AvailabilityZone||'—')+'</td></tr>';
-    h+='<tr><td>Private IP</td><td>'+esc(inst.PrivateIpAddress||'—')+'</td></tr>';
-    h+='<tr><td>Public IP</td><td>'+esc(inst.PublicIpAddress||'—')+'</td></tr>';
-    h+='<tr><td>Subnet</td><td><span class="dp-link" style="cursor:pointer;color:var(--accent-cyan)" data-detail-type="Subnet" data-detail-id="'+esc(inst.SubnetId||'')+'" data-zoom-id="'+esc(inst.SubnetId||'')+'">'+esc(inst.SubnetId||'—')+'</span></td></tr>';
-    h+='<tr><td>VPC</td><td><span class="dp-link" style="cursor:pointer;color:var(--accent-cyan)" data-detail-type="VPC" data-detail-id="'+esc(inst.VpcId||'')+'">'+esc(inst.VpcId||'—')+'</span></td></tr>';
-    h+='<tr><td>AMI</td><td>'+esc(inst.ImageId||'—')+'</td></tr>';
-    h+='<tr><td>Key</td><td>'+esc(inst.KeyName||'—')+'</td></tr>';
-    const sgIds=(inst.SecurityGroups||[]).map(s=>s.GroupId);
-    if(sgIds.length){h+='<tr><td>SGs</td><td>'+sgIds.map(s=>'<span class="dp-link" style="cursor:pointer;color:var(--accent-cyan)" data-detail-type="SG" data-detail-id="'+esc(s)+'">'+esc(s)+'</span>').join(', ')+'</td></tr>';}
-    h+='</table>';
-  } else if(type==='RDS'){
-    const db=resource||(_rlCtx.rdsInstances||[]).find(d=>d.DBInstanceIdentifier===id);
-    if(!db) return;
-    dpTitle.innerHTML=esc(db.DBInstanceIdentifier);
-    dpSub.innerHTML=esc(db.Engine||'')+' &middot; '+esc(db.DBInstanceClass||'');
-    h+='<table class="dp-kv">';
-    h+='<tr><td>Engine</td><td>'+esc(db.Engine||'—')+' '+esc(db.EngineVersion||'')+'</td></tr>';
-    h+='<tr><td>Class</td><td>'+esc(db.DBInstanceClass||'—')+'</td></tr>';
-    h+='<tr><td>Status</td><td>'+esc(db.DBInstanceStatus||'—')+'</td></tr>';
-    h+='<tr><td>Multi-AZ</td><td>'+(db.MultiAZ?'Yes':'No')+'</td></tr>';
-    h+='<tr><td>Storage</td><td>'+esc(db.AllocatedStorage||'—')+' GB '+esc(db.StorageType||'')+'</td></tr>';
-    h+='<tr><td>Endpoint</td><td>'+esc(db.Endpoint&&db.Endpoint.Address||'—')+'</td></tr>';
-    h+='<tr><td>Encrypted</td><td>'+(db.StorageEncrypted?'Yes':'No')+'</td></tr>';
-    h+='<tr><td>Backup</td><td>'+esc(db.BackupRetentionPeriod||0)+' days</td></tr>';
-    h+='<tr><td>Del Protection</td><td>'+(db.DeletionProtection?'Yes':'No')+'</td></tr>';
-    h+='</table>';
-  } else if(type==='Lambda'){
-    const fn=resource||(_rlCtx.lambdaFns||[]).find(f=>f.FunctionName===id);
-    if(!fn) return;
-    dpTitle.innerHTML=esc(fn.FunctionName);
-    dpSub.innerHTML=esc(fn.Runtime||'')+ ' &middot; '+esc(fn.Handler||'');
-    h+='<table class="dp-kv">';
-    h+='<tr><td>Runtime</td><td>'+esc(fn.Runtime||'—')+'</td></tr>';
-    h+='<tr><td>Memory</td><td>'+esc(fn.MemorySize||'—')+' MB</td></tr>';
-    h+='<tr><td>Timeout</td><td>'+esc(fn.Timeout||'—')+' sec</td></tr>';
-    h+='<tr><td>Handler</td><td>'+esc(fn.Handler||'—')+'</td></tr>';
-    h+='<tr><td>Code Size</td><td>'+((fn.CodeSize||0)/1024).toFixed(1)+' KB</td></tr>';
-    h+='<tr><td>Last Modified</td><td>'+esc(fn.LastModified||'—')+'</td></tr>';
-    const vpcCfg=fn.VpcConfig;
-    if(vpcCfg&&vpcCfg.VpcId){
-      h+='<tr><td>VPC</td><td><span class="dp-link" style="cursor:pointer;color:var(--accent-cyan)" data-detail-type="VPC" data-detail-id="'+esc(vpcCfg.VpcId||'')+'">'+esc(vpcCfg.VpcId)+'</span></td></tr>';
-      h+='<tr><td>Subnets</td><td>'+(vpcCfg.SubnetIds||[]).map(s=>'<span class="dp-link" style="cursor:pointer;color:var(--accent-cyan)" data-detail-type="Subnet" data-detail-id="'+esc(s)+'" data-zoom-id="'+esc(s)+'">'+esc(s)+'</span>').join(', ')+'</td></tr>';
-    }
-    h+='</table>';
-  } else if(type==='SG'){
-    const sg=_sgById.get(id);
-    if(!sg) return;
-    dpTitle.innerHTML=esc(sg.GroupName||sg.GroupId);
-    dpSub.innerHTML='<span class="copyable" data-copy="'+esc(id)+'">'+esc(id)+'</span> &middot; '+esc(sg.VpcId||'');
-    h+='<table class="dp-kv"><tr><td>Description</td><td>'+esc(sg.Description||'—')+'</td></tr>';
-    h+='<tr><td>VPC</td><td><span class="dp-link" style="cursor:pointer;color:var(--accent-cyan)" data-detail-type="VPC" data-detail-id="'+esc(sg.VpcId||'')+'">'+esc(sg.VpcId||'—')+'</span></td></tr></table>';
-    const inRules=sg.IpPermissions||[];const outRules=sg.IpPermissionsEgress||[];
-    if(inRules.length){
-      h+='<div class="dp-section"><div class="dp-sec-hdr" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">Inbound Rules</span><span><span class="dp-sec-count">'+inRules.length+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body"><table class="dp-tbl"><tr><th>Proto</th><th>Port</th><th>Source</th></tr>';
-      inRules.forEach(r=>{
-        const proto=r.IpProtocol==='-1'?'All':r.IpProtocol;
-        const port=r.FromPort===r.ToPort?(r.FromPort===-1?'All':r.FromPort):r.FromPort+'-'+r.ToPort;
-        const src=(r.IpRanges||[]).map(x=>x.CidrIp).concat((r.UserIdGroupPairs||[]).map(x=>x.GroupId)).join(', ')||'—';
-        h+='<tr><td>'+esc(proto)+'</td><td>'+esc(port)+'</td><td>'+esc(src)+'</td></tr>';
-      });
-      h+='</table></div></div>';
-    }
-    if(outRules.length){
-      h+='<div class="dp-section"><div class="dp-sec-hdr collapsed" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">Outbound Rules</span><span><span class="dp-sec-count">'+outRules.length+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body hidden"><table class="dp-tbl"><tr><th>Proto</th><th>Port</th><th>Dest</th></tr>';
-      outRules.forEach(r=>{
-        const proto=r.IpProtocol==='-1'?'All':r.IpProtocol;
-        const port=r.FromPort===r.ToPort?(r.FromPort===-1?'All':r.FromPort):r.FromPort+'-'+r.ToPort;
-        const dst=(r.IpRanges||[]).map(x=>x.CidrIp).concat((r.UserIdGroupPairs||[]).map(x=>x.GroupId)).join(', ')||'—';
-        h+='<tr><td>'+esc(proto)+'</td><td>'+esc(port)+'</td><td>'+esc(dst)+'</td></tr>';
-      });
-      h+='</table></div></div>';
-    }
-  } else if(type==='Note'){
-    // For notes, just zoom — no extra panel
-    return;
-  } else {
-    return; // Unknown type, no panel
+  if(type==='EC2'){
+    const inst=resource||(_rlCtx.instances||[]).find(item=>item.InstanceId===id);
+    if(!inst)return;
+    dpTitle.innerHTML=gn(inst,id);
+    dpSub.innerHTML='EC2 instance &middot; <button type="button" class="copyable ec2-copy" data-copy="'+esc(id)+'" title="Copy instance ID">'+esc(id)+'</button>';
+    _setEc2PanelContext(inst);
+    h=_ec2Record(inst);
+  }else{
+    const record=_catalogSearchRecord(type,id,resource,_rlCtx);
+    if(!record)return; // Notes zoom the map; unsupported result types have no detail record.
+    _updateBreadcrumbs(null);
+    window._dpTraceCtx=null;
+    document.getElementById('dpTraceFrom').style.display='none';
+    dpTitle.innerHTML=record.title;
+    dpSub.innerHTML=record.subtitle;
+    h='<article class="resource-detail-sections catalog-record'+(record.className?' '+record.className:type==='VPC'?' vpc-record':type==='RDS'?' rds-record':'')+'" aria-label="'+record.label+' details">'+record.body+'</article>';
   }
   dpBody.innerHTML=h;
+  const hasSections=Boolean(dpBody.querySelector('.ec2-record details,.dp-sec-hdr'));
+  document.getElementById('dpExpandAll').style.display=hasSections?'':'none';
+  document.getElementById('dpCollapseAll').style.display=hasSections?'':'none';
   dpBody.querySelectorAll('[data-detail-type][data-detail-id]').forEach(function(el){
     el.addEventListener('click',function(e){
       e.stopPropagation();
@@ -9696,21 +9198,38 @@ function _openDetailForSearch(type,id,resource){
 const _SNAP_KEY=SNAP_KEY;
 const _MAX_SNAPSHOTS=window.electronAPI?5:MAX_SNAPSHOTS;
 // _snapshots, _viewingHistory, _currentSnapshot moved to timeline.js module (initialized from localStorage there)
-function _saveSnapshots(){try{localStorage.setItem(_SNAP_KEY,JSON.stringify(_snapshots))}catch(e){
-  // If storage full, trim oldest half
-  if(_snapshots.length>4){_snapshots=_snapshots.slice(Math.floor(_snapshots.length/2));try{localStorage.setItem(_SNAP_KEY,JSON.stringify(_snapshots))}catch(e2){console.warn('Failed to save trimmed snapshots:',e2)}}
-}}
+let _storedSnapshotIds=new Set(_snapshots.map(snap=>snap.id));
+function _saveSnapshots(){
+  let candidates=_snapshots;
+  while(true){
+    try{
+      localStorage.setItem(_SNAP_KEY,JSON.stringify(candidates));
+      _storedSnapshotIds=new Set(candidates.map(snap=>snap.id));
+      return '';
+    }catch(error){
+      if(error.name!=='QuotaExceededError')return 'Browser storage is unavailable.';
+      if(candidates.length<=1)return 'Browser storage is full.';
+      candidates=candidates.slice(Math.ceil(candidates.length/2));
+    }
+  }
+}
 function _computeChecksum(textareas){
   let s='';Object.keys(textareas).sort().forEach(k=>s+=k+':'+String(textareas[k]).length+';');
   let h=0;for(let i=0;i<s.length;i++){h=((h<<5)-h)+s.charCodeAt(i);h|=0}return h;
 }
 function takeSnapshot(label,auto){
-  const textareas={};
-  document.querySelectorAll('.ji').forEach(el=>{const v=el.value.trim();if(v)textareas[el.id]=v});
-  if(!Object.keys(textareas).length)return null;
+  if(_viewingHistory)return null;
+  const textareas=Object.fromEntries(Object.entries(_snapshotTextareas()).filter(([,value])=>value.trim()));
+  const accounts = _multiViewMode ? getProjectAccountRecords() : undefined;
+  if(!Object.keys(textareas).length && !accounts?.length)return null;
   const checksum=_computeChecksum(textareas);
-  // Skip if identical to last snapshot
-  if(_snapshots.length>0&&_snapshots[_snapshots.length-1].checksum===checksum)return null;
+  const previous=_snapshots.at(-1);
+  const layout=document.getElementById('layoutMode').value;
+  if(auto && previous?.checksum===checksum && previous.layout===layout &&
+     JSON.stringify(previous.textareas)===JSON.stringify(textareas) &&
+     JSON.stringify(previous.accounts)===JSON.stringify(accounts) &&
+     JSON.stringify(previous.collectionIssues)===JSON.stringify(_flatCollectionIssues) &&
+     JSON.stringify(previous.annotations||{})===JSON.stringify(_annotations||{}))return null;
   const snap={
     id:'snap-'+Date.now(),
     timestamp:new Date().toISOString(),
@@ -9719,14 +9238,16 @@ function takeSnapshot(label,auto){
     checksum:checksum,
     accountLabel:(document.getElementById('accountLabel')||{}).value||'',
     layout:(document.getElementById('layoutMode')||{}).value||'grid',
-    textareas:textareas,
+    textareas,
+    accounts:accounts?structuredClone(accounts):undefined,
+    collectionIssues:structuredClone(_flatCollectionIssues),
     annotations:structuredClone(_annotations||{})
   };
   _snapshots.push(snap);
   while(_snapshots.length>_MAX_SNAPSHOTS)_snapshots.shift();
-  _saveSnapshots();
+  const storageIssue=_saveSnapshots();
   _renderTimeline();
-  if(!auto)_showToast('Snapshot saved: '+(label||'Manual'));
+  if(!auto)_showToast(storageIssue?'Snapshot available for this session only. '+storageIssue:'Snapshot saved: '+(label||'Manual'));
   return snap;
 }
 function _renderTimeline(){
@@ -9754,18 +9275,35 @@ function _addTimelineDot(container,snap,x,idx){
   dot.style.left=x+'px';
   const d=new Date(snap.timestamp);
   const timeStr=d.toLocaleDateString()+' '+d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
-  dot.innerHTML='<div class="timeline-tooltip">'+esc(snap.label)+' - '+timeStr+'</div>';
+  const storageLabel=_storedSnapshotIds.has(snap.id)?'':' (session only)';
+  dot.innerHTML='<div class="timeline-tooltip">'+esc(snap.label)+' - '+timeStr+storageLabel+'</div>';
   dot.addEventListener('click',()=>_viewSnapshot(idx));
   dot.addEventListener('contextmenu',function(ev){ev.preventDefault();if(typeof _compareWithSnapshot==='function')_compareWithSnapshot(snap)});
   dot.title='Click: view | Right-click: compare with current';
   container.appendChild(dot);
 }
+function renderHistoryScope(merged,layout){
+  if(!merged && _multiViewMode)exitMultiView(false);
+  const layoutSelect=document.getElementById('layoutMode');
+  if(layout && layoutSelect.value!==layout){
+    layoutSelect.value=layout;
+    layoutSelect.dispatchEvent(new Event('change'));
+  }
+  _renderAccountPanel();
+  if(merged){
+    if(_multiViewMode)_remergeAndRender();else enterMultiView();
+  }else renderMap();
+}
 function _viewSnapshot(idx){
   const snap=_snapshots[idx];if(!snap)return;
   if(!_viewingHistory){
     // Save current state
-    _currentSnapshot={};
-    document.querySelectorAll('.ji').forEach(el=>{_currentSnapshot[el.id]=el.value});
+    _currentSnapshot=_snapshotTextareas();
+    _currentSnapshot._accounts=_loadedContexts;
+    _currentSnapshot._merged=_multiViewMode;
+    _currentSnapshot._issues=_flatCollectionIssues;
+    _currentSnapshot._single=_singleCtxBackup;
+    _currentSnapshot._singleInputs=_singleWorkspaceInputs;
     _currentSnapshot._accountLabel=(document.getElementById('accountLabel')||{}).value||'';
     _currentSnapshot._layout=(document.getElementById('layoutMode')||{}).value||'grid';
     _currentSnapshot._annotations=structuredClone(_annotations||{});
@@ -9778,8 +9316,12 @@ function _viewSnapshot(idx){
     if(el){el.value=val;try{JSON.parse(val);el.className='ji valid'}catch(e){el.className='ji invalid'}}
   });
   if(snap.accountLabel){const al=document.getElementById('accountLabel');if(al)al.value=snap.accountLabel}
-  if(snap.annotations)_annotations=structuredClone(snap.annotations);
-  renderMap();
+  _annotations=structuredClone(snap.annotations||{});
+  _flatCollectionIssues=snap.collectionIssues;
+  _loadedContexts=[];
+  if(snap.accounts)loadProjectAccountRecords(structuredClone(snap.accounts));
+  renderHistoryScope(!!snap.accounts?.length,snap.layout);
+  document.getElementById('mergeBanner').style.display='none';
   // Show history banner
   const d=new Date(snap.timestamp);
   document.getElementById('historyLabel').textContent='VIEWING: '+snap.label+' - '+d.toLocaleDateString()+' '+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
@@ -9801,8 +9343,18 @@ function _returnToCurrent(){
   if(_currentSnapshot._annotations)_annotations=structuredClone(_currentSnapshot._annotations);
   document.getElementById('historyBanner').style.display='none';
   document.querySelectorAll('.timeline-dot').forEach(d=>d.classList.remove('active'));
+  const current=_currentSnapshot;
   _currentSnapshot=null;
-  renderMap();
+  _loadedContexts=current._accounts;
+  _singleCtxBackup=current._single;
+  _flatCollectionIssues=current._issues;
+  renderHistoryScope(current._merged,current._layout);
+  _singleWorkspaceInputs=current._singleInputs;
+  _singleCtxBackup=current._single;
+  document.getElementById('mergeBanner').style.display=current._merged?'flex':'none';
+}
+function _collapseRestoredMapSidebar(){
+  if(document.querySelector('#mapSvg .map-root'))_collapseSidebar();
 }
 function _restoreSnapshot(){
   if(!_viewingHistory)return;
@@ -9811,8 +9363,9 @@ function _restoreSnapshot(){
   document.getElementById('historyBanner').style.display='none';
   document.querySelectorAll('.ji').forEach(el=>el.readOnly=false);
   document.querySelectorAll('.timeline-dot').forEach(d=>d.classList.remove('active'));
+  document.getElementById('mergeBanner').style.display=_multiViewMode?'flex':'none';
   _showToast('Snapshot restored as current state');
-  renderMap();
+  renderMap(_collapseRestoredMapSidebar);
 }
 function openTimeline(){document.getElementById('timelineBar').classList.add('open');_renderTimeline()}
 function closeTimeline(){document.getElementById('timelineBar').classList.remove('open')}
@@ -9888,13 +9441,15 @@ function _relTime(iso){
 function _renderNotesPanel(){
   const body=document.getElementById('notesPanelBody');if(!body)return;
   const catFilter=document.getElementById('notesCatFilter').value;
-  const searchQ=(document.getElementById('notesSearch').value||'').toLowerCase().trim();
+  const search=document.getElementById('notesSearch');
+  const searchQ=search.value.toLowerCase().trim();
   let all=_getAllNotes();
   if(catFilter!=='all')all=all.filter(n=>n.category===catFilter);
-  if(searchQ)all=all.filter(n=>(n.text||'').toLowerCase().includes(searchQ)||(n.resourceId||'').toLowerCase().includes(searchQ)||(_getResourceName(n.resourceId)||'').toLowerCase().includes(searchQ));
-  document.getElementById('noteCount').textContent=Object.keys(_annotations).length>0?_getAllNotes().length+' note(s)':'';
+  if(search.dataset.resourceId)all=all.filter(n=>n.resourceId===search.dataset.resourceId);
+  else if(searchQ)all=all.filter(n=>(n.text||'').toLowerCase().includes(searchQ)||(n.resourceId||'').toLowerCase().includes(searchQ)||(_getResourceName(n.resourceId)||'').toLowerCase().includes(searchQ));
+  document.getElementById('noteCount').textContent=all.length+' note'+(all.length===1?'':'s');
   let h='<div class="note-form" id="noteAddForm" style="display:none"><textarea id="noteNewText" placeholder="Add a note..."></textarea><div class="note-form-row"><select id="noteNewCat">'+_NOTE_CATEGORIES.map(c=>'<option value="'+c+'">'+c+'</option>').join('')+'</select><label style="font-size:10px;color:var(--text-muted);display:flex;align-items:center;gap:4px"><input type="checkbox" id="noteNewPinned"> Pin</label><input type="text" id="noteNewAuthor" placeholder="Your name" value="'+esc(_annotationAuthor||'')+'" style="width:100px"><button class="btn-save" id="noteAddSave">Add</button><button class="btn-cancel" id="noteAddCancel">Cancel</button></div><select id="noteNewResource" style="margin-top:6px;width:100%"><option value="">-- Select resource --</option></select></div>';
-  if(!all.length&&!Object.keys(_annotations).length){h+='<div style="padding:40px 20px;text-align:center;color:var(--text-muted);font-size:12px">No annotations yet.<br>Click a resource on the map, then use "Add Note" in the detail panel.<br>Or click the + button above.</div>';
+  if(!all.length&&!Object.keys(_annotations).length){h+='<div style="padding:40px 20px;text-align:center;color:var(--text-muted);font-size:12px">No annotations yet.<br>Choose Add note to annotate a resource.</div>';
   }else if(!all.length){h+='<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12px">No notes match filters</div>';
   }else{
     all.forEach(n=>{
@@ -9912,7 +9467,7 @@ function _renderNotesPanel(){
     });
   }
   body.innerHTML=h;
-  body.addEventListener('click',function(e){var btn=e.target.closest('.note-zoom-btn,.note-edit-btn,.note-del-btn');if(!btn)return;e.stopPropagation();if(btn.classList.contains('note-zoom-btn')){closeNotesPanel();_zoomToElement(btn.dataset.rid)}else if(btn.classList.contains('note-edit-btn')){_showEditNote(btn.dataset.rid,parseInt(btn.dataset.ni))}else if(btn.classList.contains('note-del-btn')){deleteAnnotation(btn.dataset.rid,parseInt(btn.dataset.ni))}});
+  body.onclick=function(e){var btn=e.target.closest('.note-zoom-btn,.note-edit-btn,.note-del-btn');if(!btn)return;e.stopPropagation();if(btn.classList.contains('note-zoom-btn')){closeNotesPanel();_zoomToElement(btn.dataset.rid)}else if(btn.classList.contains('note-edit-btn')){_showEditNote(btn.dataset.rid,parseInt(btn.dataset.ni))}else if(btn.classList.contains('note-del-btn')){deleteAnnotation(btn.dataset.rid,parseInt(btn.dataset.ni))}};
   const addBtn=document.getElementById('noteAddSave');
   if(addBtn){addBtn.addEventListener('click',()=>{
     const text=document.getElementById('noteNewText').value;
@@ -9952,8 +9507,9 @@ function _renderNoteBadges(){
   if(!_mapG)return;
   _mapG.selectAll('.note-badge').remove();
   const nodesLayer=_mapG.select('.nodes-layer');if(nodesLayer.empty())return;
-  Object.entries(_annotations).forEach(([rid,notes])=>{
-    if(!Array.isArray(notes)||!notes.length)return;
+  Object.entries(_annotations).forEach(([rid,stored])=>{
+    const notes=(Array.isArray(stored)?stored:[stored]).filter(n=>n?.text);
+    if(!notes.length)return;
     if(rid.startsWith('canvas:'))return;
     const el=_mapG.node().querySelector('[data-vpc-id="'+rid+'"],[data-subnet-id="'+rid+'"],[data-gwid="'+rid+'"],[data-id="'+rid+'"]');
     if(!el)return;
@@ -9962,8 +9518,8 @@ function _renderNoteBadges(){
     const topCat=notes.reduce((best,n)=>{const pri={incident:0,warning:1,todo:2,status:3,owner:4,info:5};return(pri[n.category]||5)<(pri[best]||5)?n.category:best},notes[0].category);
     const badge=nodesLayer.append('g').attr('class','note-badge cat-'+topCat).attr('transform','translate('+(bb.x+bb.width-4)+','+(bb.y+4)+')').style('cursor','pointer');
     badge.append('circle').attr('r',6);
-    badge.append('text').attr('text-anchor','middle').attr('dy','2.5').text(notes.length>1?notes.length:'N');
-    badge.on('click',()=>{openNotesPanel();const f=document.getElementById('notesSearch');if(f){f.value=rid;f.dispatchEvent(new Event('input'))}});
+    badge.append('text').attr('text-anchor','middle').attr('dominant-baseline','central').text(notes.length>1?notes.length:'N');
+    badge.on('click',event=>{event.stopPropagation();openNotesPanel(rid)});
   });
 }
 // Build a lookup: resourceId → {worst severity, count, findings[]}
@@ -9991,78 +9547,50 @@ function _compBadgeTransform(el,bb){
 function _renderComplianceBadges(){
   if(!_mapG)return;
   _mapG.selectAll('.comp-badge').remove();
-  if(!_complianceFindings||!_complianceFindings.length)return;
-  const nodesLayer=_mapG.select('.nodes-layer');if(nodesLayer.empty())return;
-  const lookup=_buildComplianceLookup(typeof _udashFilterByAccount==='function'?_udashFilterByAccount(_complianceFindings||[]):_complianceFindings);
-  // Pre-build DOM element index (single querySelectorAll instead of N querySelector calls)
-  const _elIndex={};
-  _mapG.node().querySelectorAll('[data-vpc-id],[data-subnet-id],[data-gwid],[data-id]').forEach(function(el){
-    var id=el.getAttribute('data-vpc-id')||el.getAttribute('data-subnet-id')||el.getAttribute('data-gwid')||el.getAttribute('data-id');
-    if(id&&!_elIndex[id])_elIndex[id]=el;
+  if(!_complianceFindings?.length)return;
+  const layer=_mapG.select('.nodes-layer');
+  if(layer.empty())return;
+  const nodes=new Map();
+  layer.node().querySelectorAll('[data-vpc-id],[data-subnet-id],[data-gwid],[data-id]').forEach(el=>{
+    const id=el.dataset.vpcId||el.dataset.subnetId||el.dataset.gwid||el.dataset.id;
+    if(id&&!nodes.has(id))nodes.set(id,el);
   });
-  // For SGs/NACLs that aren't rendered as map nodes, roll up to their VPC
-  const vpcRollup={};
-  Object.entries(lookup).forEach(([rid,data])=>{
-    if(_elIndex[rid])return; // Has its own node — badge goes directly on it
-    // Try to find VPC for this resource
-    let vpcId=null;
-    if(_rlCtx){
-      const sg=_sgById.get(rid);if(sg){vpcId=sg.VpcId}
-      if(!vpcId){const nacl=(_rlCtx.nacls||[]).find(n=>n.NetworkAclId===rid);if(nacl)vpcId=nacl.VpcId}
-      if(!vpcId){const rt=(_rlCtx.rts||[]).find(r=>r.RouteTableId===rid);if(rt)vpcId=rt.VpcId}
-    }
-    if(vpcId){
-      if(!vpcRollup[vpcId])vpcRollup[vpcId]={worst:'LOW',count:0};
-      const sevOrder={CRITICAL:1,HIGH:2,MEDIUM:3,LOW:4};
-      vpcRollup[vpcId].count+=data.count;
-      if((sevOrder[data.worst]||9)<(sevOrder[vpcRollup[vpcId].worst]||9))vpcRollup[vpcId].worst=data.worst;
-    }
-  });
-  const sevOrder={CRITICAL:1,HIGH:2,MEDIUM:3,LOW:4};
-  // Render badges on elements that exist on map
-  Object.entries(lookup).forEach(([rid,data])=>{
-    const el=_elIndex[rid];
-    if(!el)return;
-    const bb=_measureSvgNodeFast(el);
-    if(!bb)return;
-    // Resource cards keep the type strip readable by pinning the badge just outside the top corner.
-    const badge=nodesLayer.append('g').attr('class','comp-badge sev-'+data.worst).attr('transform',_compBadgeTransform(el,bb)).style('cursor','pointer');
-    badge.node()._compRid=rid;
-    badge.append('circle').attr('r',7);
-    badge.append('text').attr('text-anchor','middle').attr('dy','2').text(data.count>9?'9+':data.count);
-    badge.on('click',()=>{
-      if(_complianceFindings.length){
-        renderCompliancePanel(_complianceFindings,{search:rid});
-      }
-    });
-  });
-  // Render VPC rollup badges for SGs/NACLs/RTs
-  Object.entries(vpcRollup).forEach(([vpcId,data])=>{
-    // Merge with existing VPC badge if present
-    if(lookup[vpcId]){
-      const existing=lookup[vpcId];
-      data.count+=existing.count;
-      if((sevOrder[existing.worst]||9)<(sevOrder[data.worst]||9))data.worst=existing.worst;
-      // Remove the direct badge we already placed — we'll replace with merged
-      _mapG.selectAll('.comp-badge').filter(function(){return d3.select(this).attr('transform')&&this._compRid===vpcId}).remove();
-    }
-    const el=_elIndex[vpcId];
-    if(!el)return;
-    const bb=_measureSvgNodeFast(el);
-    if(!bb)return;
-    const badge=nodesLayer.append('g').attr('class','comp-badge sev-'+data.worst).attr('transform',_compBadgeTransform(el,bb)).style('cursor','pointer');
-    badge.node()._compRid=vpcId;
-    badge.append('circle').attr('r',7);
-    badge.append('text').attr('text-anchor','middle').attr('dy','2').text(data.count>9?'9+':data.count);
-    badge.on('click',()=>{
-      if(_complianceFindings.length){
-        renderCompliancePanel(_complianceFindings,{search:vpcId});
-      }
-    });
+  const parentVpc=new Map();
+  for(const sg of _rlCtx?.sgs||[])parentVpc.set(sg.GroupId,sg.VpcId);
+  for(const acl of _rlCtx?.nacls||[])parentVpc.set(acl.NetworkAclId,acl.VpcId);
+  for(const rt of _rlCtx?.rts||[])parentVpc.set(rt.RouteTableId,rt.VpcId);
+  const badges=new Map();
+  for(const [id,group] of Object.entries(_buildComplianceLookup(_complianceFindings))){
+    const target=nodes.has(id)?id:parentVpc.get(id);
+    if(!nodes.has(target))continue;
+    const badge=badges.get(target)||{ids:new Set(),count:0,worst:group.worst};
+    badge.ids.add(id);badge.count+=group.count;
+    if(_SEV_ORDER[group.worst]<_SEV_ORDER[badge.worst])badge.worst=group.worst;
+    badges.set(target,badge);
+  }
+  for(const [id,data] of badges)_drawMapFindingBadge(layer,nodes.get(id),id,data);
+}
+function _drawMapFindingBadge(layer,node,id,{ids,count,worst}){
+  const box=_measureSvgNodeFast(node);if(!box)return;
+  const badge=layer.append('g').attr('class','comp-badge sev-'+worst).attr('data-resource-id',id)
+    .attr('transform',_compBadgeTransform(node,box)).style('cursor','pointer');
+  const width=Math.max(14,String(count).length*5+6);
+  badge.append('rect').attr('x',-width/2).attr('y',-7).attr('width',width).attr('height',14).attr('rx',7);
+  badge.append('text').attr('text-anchor','middle').attr('dominant-baseline','central').text(count);
+  badge.on('click',event=>{
+    event.stopPropagation();_udashAcctFilter='all';
+    renderCompliancePanel(_complianceFindings,{mapScope:{label:id,ids}});
   });
 }
 function _closeAllDashboards(except){var ids=['udash','diffDash','notesPanel'];ids.forEach(function(id){if(id===except)return;var el=document.getElementById(id);if(el&&el.classList.contains('open'))el.classList.remove('open')});if(except!=='udash')_udashTab=null}
-function openNotesPanel(){
+function openNotesPanel(resourceId){
+  const search=document.getElementById('notesSearch');
+  if(typeof resourceId==='string'){
+    search.dataset.resourceId=resourceId;search.value=resourceId;
+    document.getElementById('notesCatFilter').value='all';
+  }else if(search.dataset.resourceId){
+    delete search.dataset.resourceId;search.value='';
+  }
   _closeAllDashboards('notesPanel');
   document.getElementById('notesPanel').classList.add('open');
   _renderNotesPanel();
@@ -10080,9 +9608,18 @@ function openNoteFormForResource(resourceId){
   },50);
 }
 document.getElementById('notesBtn').addEventListener('click',openNotesPanel);
+document.getElementById('noteAddOpen').addEventListener('click',()=>{
+  document.getElementById('noteAddForm').style.display='block';
+  const selected=document.getElementById('notesSearch').dataset.resourceId;
+  if(selected)document.getElementById('noteNewResource').value=selected;
+  document.getElementById('noteNewText').focus();
+});
 document.getElementById('notesPanelClose').addEventListener('click',closeNotesPanel);
 document.getElementById('notesCatFilter').addEventListener('change',()=>_renderNotesPanel());
-document.getElementById('notesSearch').addEventListener('input',()=>_renderNotesPanel());
+document.getElementById('notesSearch').addEventListener('input',event=>{
+  delete event.target.dataset.resourceId;
+  _renderNotesPanel();
+});
 // Timeline events
 document.getElementById('timelineBtn').addEventListener('click',()=>{const tb=document.getElementById('timelineBar');if(tb.classList.contains('open'))closeTimeline();else openTimeline()});
 document.getElementById('timelineClose').addEventListener('click',closeTimeline);
@@ -10124,45 +9661,72 @@ function _detectRegionFromCtx(ctx){
   return 'unknown';
 }
 
-function addAccountContext(projectData, label){
+function _matchingAccountSnapshot(id,label,region){
+  const candidates=_loadedContexts.filter(c=>(c.folderRegion||c.region)===region);
+  const isAwsId=value=>/^\d{12}$/.test(value);
+  if(isAwsId(id)){
+    const exact=candidates.find(c=>c.accountId===id);
+    if(exact)return exact;
+  }
+  const named=candidates.filter(c=>c.accountLabel===label);
+  if(named.length!==1)return undefined;
+  if(isAwsId(id)&&isAwsId(named[0].accountId))return undefined;
+  return named[0];
+}
+function addAccountContext(projectData, label, options={}){
   // Parse an .awsmap project or raw textarea object into a context
   const textareas=projectData.textareas||projectData.json_data||{};
   const acctLabel=label||projectData.accountLabel||'Account '+((_loadedContexts.length)+1);
 
-  // PERF: Build rlCtx directly from data — no DOM round-trip
-  const ctx=_buildRlCtxFromData(textareas, projectData.accountLabel||acctLabel);
-
-  if(!ctx||!ctx.vpcs||!ctx.vpcs.length){
-    _showToast('No VPC data found in loaded file');
-    return;
+  // PERF: Build rlCtx directly from data / no DOM round-trip
+  const folderRegion = projectData.folderRegion;
+  const ctx=_buildRlCtxFromData(textareas, projectData.accountId||acctLabel, folderRegion);
+  const hasResources = ctx && Object.values(ctx).some(value => Array.isArray(value) && value.length);
+  if(!ctx || (!hasResources && !projectData.collectorSnapshot)){
+    _showToast('No resource data found in loaded file');
+    return false;
   }
 
-  const region=_detectRegionFromCtx(ctx);
+  const region = folderRegion || _detectRegionFromCtx(ctx);
   const accts=ctx._accounts||new Set();
-  const accountId=accts.size?[...accts][0]:(acctLabel);
-  const colorIdx=_loadedContexts.length%_accountColors.length;
-  const color=_accountColors[colorIdx];
+  if (options.fromFolder && _loadedContexts.every(c => _demoContexts.has(c))) {
+    _resetProjectWorkspace({});
+  }
+  const detectedId=[...accts].find(id=>/^\d{12}$/.test(id))||projectData.accountId||[...accts][0]||acctLabel;
+  const previous = options.replaceSnapshot
+    ? _matchingAccountSnapshot(detectedId, acctLabel, region)
+    : undefined;
+  const accountId=/^\d{12}$/.test(detectedId)?detectedId:previous?.accountId||detectedId;
+  const color = previous?.color ?? _accountColors[_loadedContexts.length % _accountColors.length];
   // Sync color to _accountColorMap so VPC stripes match panel cards
   if(accountId&&accountId!=='default')_accountColorMap[accountId]=color;
 
-  _loadedContexts.push({
+  const countable=uniqueMapInventory({vpcs:ctx.vpcs||[],subnets:ctx.subnets||[],instances:ctx.instances||[]});
+  const incoming={
+    collectorSnapshot:projectData.collectorSnapshot,
+    collectionIssues:projectData.collectionIssues,
     accountId:accountId,
     accountLabel:acctLabel,
     region:region,
     textareas:textareas,
     rlCtx:ctx,
     color:color,
-    visible:projectData.visible!==false,
-    _isRegion:!!(projectData._isRegion),
-    _counts:{vpcs:(ctx.vpcs||[]).length,subnets:(ctx.subnets||[]).length,instances:(ctx.instances||[]).length}
-  });
+    visible:previous?.visible ?? (projectData.visible!==false),
+    folderRegion,
+    _isRegion:!!(folderRegion || projectData._isRegion),
+    _counts:{vpcs:countable.vpcs.length,subnets:countable.subnets.length,instances:countable.instances.length}
+  };
+  if(options.demo)_demoContexts.add(incoming);
+  if(previous)_loadedContexts[_loadedContexts.indexOf(previous)]=incoming;
+  else _loadedContexts.push(incoming);
 
   _renderAccountPanel();
   _showToast('Added account: '+acctLabel);
+  return true;
 }
 
 function _buildRlCtxFromTextareas(){
-  // Minimal parse of textareas to build an rlCtx — mirrors _renderMapInner parse logic
+  // Minimal parse of textareas to build an rlCtx / mirrors _renderMapInner parse logic
   try{
     const userAccount=(document.getElementById('accountLabel')||{}).value.trim()||'';
     let vpcs=ext(safeParse(gv('in_vpcs')),['Vpcs']);
@@ -10186,7 +9750,7 @@ function _buildRlCtxFromTextareas(){
     let lambdaFns=ext(safeParse(gv('in_lambda')),['Functions']).filter(f=>f.VpcConfig&&f.VpcConfig.VpcId);
     let ecacheClusters=ext(safeParse(gv('in_elasticache')),['CacheClusters']);
     let redshiftClusters=ext(safeParse(gv('in_redshift')),['Clusters']);
-    // Parse resources previously skipped (S3, WAF, DNS, CF) — needed for compliance accuracy
+    // Parse resources previously skipped (S3, WAF, DNS, CF) / needed for compliance accuracy
     let s3raw=safeParse(gv('in_s3'));let s3bk=s3raw?ext(s3raw,['Buckets']):[];
     let zones=ext(safeParse(gv('in_r53')),['HostedZones']);
     let wafAcls=ext(safeParse(gv('in_waf')),['WebACLs']);
@@ -10198,7 +9762,7 @@ function _buildRlCtxFromTextareas(){
     if(iamRaw2&&!_iamData)_iamData=parseIAMData(iamRaw2);
     // Governance
     let cloudtrailTrails=ext(safeParse(gv('in_cloudtrail')),['trailList']);
-    let cwAlarms=ext(safeParse(gv('in_cwalarms')),['MetricAlarms']);
+    let cwAlarms=ext(safeParse(gv('in_cwalarms')),['MetricAlarms','CompositeAlarms']);
     let logGroups=ext(safeParse(gv('in_loggroups')),['logGroups']);
     let flowLogs=ext(safeParse(gv('in_flowlogs')),['FlowLogs']);
     let configRecorders=ext(safeParse(gv('in_configrecorders')),['ConfigurationRecorders']);
@@ -10217,9 +9781,10 @@ function _buildRlCtxFromTextareas(){
     let snsRaw3=safeParse(gv('in_sns'));let snsTopics=snsRaw3?(snsRaw3.Topics||[]):[];
     let sqsRaw3=safeParse(gv('in_sqs'));let sqsQueues=sqsRaw3?(sqsRaw3.QueueUrls||[]):[];
 
+    const resolveAccount=getFlatAccountResolver(vpcs,subnets,userAccount);
     function tagAccount(resource){
       if(!resource)return resource;
-      resource._accountId=detectAccountId(resource)||userAccount||'default';
+      resource._accountId=resolveAccount(resource);
       return resource;
     }
     function tagRegion(resource){
@@ -10240,7 +9805,7 @@ function _buildRlCtxFromTextareas(){
     igwRaw.forEach(function(g){if(g._region==='unknown'){var att=(g.Attachments||[])[0];if(att&&att.VpcId&&vpcRegion[att.VpcId])g._region=vpcRegion[att.VpcId]}});
     // ECS region fallback via subnet→VPC→region
     ecsServices.forEach(function(svc){if(svc._region==='unknown'){var nc=svc.networkConfiguration&&svc.networkConfiguration.awsvpcConfiguration;var sid=nc&&nc.subnets&&nc.subnets[0];if(sid){var vid=subVpcLookup[sid];if(vid&&vpcRegion[vid])svc._region=vpcRegion[vid]}}});
-    // VPN region fallback via VpnGatewayId→VPC (limited — VPN doesn't always carry VpcId)
+    // VPN region fallback via VpnGatewayId→VPC (limited / VPN doesn't always carry VpcId)
     vpns.forEach(function(v){if(v._region==='unknown'){var vgw=v.VpnGatewayId;if(vgw){vpcs.forEach(function(vpc){if(vpc._region&&vpc._region!=='unknown'){var gws=(vpc.VpnGateways||[]);gws.forEach(function(g){if(g.VpnGatewayId===vgw)v._region=vpc._region})}})}}});
     // Peering region fallback via RequesterVpcInfo/AccepterVpcInfo
     peerings.forEach(function(p){if(p._region==='unknown'){var rv=p.RequesterVpcInfo&&p.RequesterVpcInfo.VpcId;var av=p.AccepterVpcInfo&&p.AccepterVpcInfo.VpcId;if(rv&&vpcRegion[rv])p._region=vpcRegion[rv];else if(av&&vpcRegion[av])p._region=vpcRegion[av]}});
@@ -10281,7 +9846,7 @@ function _buildRlCtxFromTextareas(){
     albs.forEach(a=>{(a.AvailabilityZones||[]).forEach(az=>{const s=az.SubnetId;if(s){if(!albBySub.has(s))albBySub.set(s,[]);albBySub.get(s).push(a)}})});
     enis.forEach(e=>{const s=e.SubnetId;if(s){if(!eniBySub.has(s))eniBySub.set(s,[]);eniBySub.get(s).push(e)}});
     rdsInstances.forEach(d=>{(d.DBSubnetGroup?.Subnets||[]).forEach(s=>{const sid2=s.SubnetIdentifier;if(sid2){if(!rdsBySub.has(sid2))rdsBySub.set(sid2,[]);rdsBySub.get(sid2).push(d)}})});
-    ecsServices.forEach(svc=>{(svc.NetworkConfiguration?.awsvpcConfiguration?.Subnets||[]).forEach(s=>{if(!ecsBySub.has(s))ecsBySub.set(s,[]);ecsBySub.get(s).push(svc)})});
+    ecsServices.forEach(svc=>{getEcsSubnetIds(svc).forEach(s=>{if(!ecsBySub.has(s))ecsBySub.set(s,[]);ecsBySub.get(s).push(svc)})});
     lambdaFns.forEach(f=>{(f.VpcConfig?.SubnetIds||[]).forEach(s=>{if(!lambdaBySub.has(s))lambdaBySub.set(s,[]);lambdaBySub.get(s).push(f)})});
 
     const subRT=new Map(),subNacl=new Map(),sgByVpc=new Map();
@@ -10304,10 +9869,9 @@ function _buildRlCtxFromTextareas(){
     // Build WAF/TG/CF lookup maps
     const wafByAlb={};wafAcls.forEach(acl=>{(acl.ResourceArns||[]).forEach(arn=>{(wafByAlb[arn]=wafByAlb[arn]||[]).push(acl)})});
     const tgByAlb={};tgs.forEach(tg=>{(tg.LoadBalancerArns||[]).forEach(arn=>{(tgByAlb[arn]=tgByAlb[arn]||[]).push(tg)})});
-    const cfByAlb={};cfDistributions.forEach(d=>{(d.Origins?.Items||[]).forEach(o=>{const matchAlb=albs.find(a=>a.DNSName&&o.DomainName&&o.DomainName.includes(a.DNSName));if(matchAlb)(cfByAlb[matchAlb.LoadBalancerArn]=cfByAlb[matchAlb.LoadBalancerArn]||[]).push(d)})});
-    const recsByZone={};
+    const cfByAlb=distributionsByLoadBalancer(cfDistributions,albs);
     const allRecSets=ext(safeParse(gv('in_r53records')),['ResourceRecordSets','RecordSets']);
-    allRecSets.forEach(r=>{if(r.HostedZoneId)(recsByZone[r.HostedZoneId]=recsByZone[r.HostedZoneId]||[]).push(r)});
+    const recsByZone=indexZoneRecordSets(allRecSets);
     // Merge explicit TGW attachments with route-derived ones
     const tgwAttachments2=[...tgwAttRaw];
     rts.forEach(rt=>{(rt.Routes||[]).forEach(r=>{if(r.TransitGatewayId){var vid=rt.VpcId||((rt.Associations||[])[0]||{}).VpcId;tgwAttachments2.push({_routeDerived:true,TransitGatewayId:r.TransitGatewayId,VpcId:vid,_accountId:rt._accountId||'',_region:rt._region||(vid&&vpcRegion[vid])||'unknown'})}})});
@@ -10328,7 +9892,7 @@ function _buildRlCtxFromTextareas(){
 
 // PERF: Build rlCtx directly from a {id: value} map without DOM round-trip.
 // Values can be strings (web) or pre-parsed objects (Electron).
-function _buildRlCtxFromData(textareas, accountLabel){
+function _buildRlCtxFromData(textareas, accountLabel, folderRegion){
   try{
     function _val(id){const v=textareas[id];if(!v)return null;if(typeof v==='string'){const p=safeParse(v);if(p!==null)textareas[id]=p;return p;}return v;}
     const userAccount=accountLabel||'';
@@ -10364,7 +9928,7 @@ function _buildRlCtxFromData(textareas, accountLabel){
     if(iamRaw2&&!_iamData)_iamData=parseIAMData(iamRaw2);
     // Governance
     let cloudtrailTrails=ext(_val('in_cloudtrail'),['trailList']);
-    let cwAlarms=ext(_val('in_cwalarms'),['MetricAlarms']);
+    let cwAlarms=ext(_val('in_cwalarms'),['MetricAlarms','CompositeAlarms']);
     let logGroups=ext(_val('in_loggroups'),['logGroups']);
     let flowLogs=ext(_val('in_flowlogs'),['FlowLogs']);
     let configRecorders=ext(_val('in_configrecorders'),['ConfigurationRecorders']);
@@ -10417,6 +9981,20 @@ function _buildRlCtxFromData(textareas, accountLabel){
 
     const _accounts=new Set();
     vpcs.forEach(v=>{if(v._accountId&&v._accountId!=='default')_accounts.add(v._accountId)});
+    if(folderRegion){
+      const regionalGroups=[vpcs,subnets,rts,sgs,nacls,enis,igwRaw,natRaw,vpceRaw,instances,albs,tgs,
+        peerings,vpns,volumes,snapshots,rdsInstances,ecsServices,lambdaFns,ecacheClusters,redshiftClusters,
+        cloudtrailTrails,cwAlarms,logGroups,flowLogs,configRecorders,configRules,configConformance,
+        securityHubStds,accessAnalyzers,kmsKeys,guarddutyDetectors,secrets,ssmParams,ecrRepos,asgs,apiGateways,snsTopics,tgwAttRaw];
+      for(const group of regionalGroups){
+        for(const resource of group){
+          if(!resource || typeof resource!=='object') continue;
+          if(!resource._region || resource._region==='unknown') resource._region=detectRegion(resource)||folderRegion;
+          const owner=detectAccountId(resource);
+          if(owner) _accounts.add(owner);
+        }
+      }
+    }
     // Replace 'default' fallback with the primary detected account ID
     if(_accounts.size>=1){var _prAcct=[..._accounts][0];[vpcs,subnets,sgs,nacls,rts,igwRaw,natRaw,vpceRaw,enis,instances,albs,rdsInstances,ecsServices,lambdaFns,peerings,ecacheClusters,redshiftClusters,volumes,snapshots,s3bk,tgs,wafAcls,vpns].forEach(function(arr){arr.forEach(function(r){if(r&&r._accountId==='default')r._accountId=_prAcct})})}
     const _multiAccount=_accounts.size>1;
@@ -10439,7 +10017,7 @@ function _buildRlCtxFromData(textareas, accountLabel){
     albs.forEach(a=>{(a.AvailabilityZones||[]).forEach(az=>{const s=az.SubnetId;if(s){if(!albBySub.has(s))albBySub.set(s,[]);albBySub.get(s).push(a)}})});
     enis.forEach(e=>{const s=e.SubnetId;if(s){if(!eniBySub.has(s))eniBySub.set(s,[]);eniBySub.get(s).push(e)}});
     rdsInstances.forEach(d=>{(d.DBSubnetGroup?.Subnets||[]).forEach(s=>{const sid2=s.SubnetIdentifier;if(sid2){if(!rdsBySub.has(sid2))rdsBySub.set(sid2,[]);rdsBySub.get(sid2).push(d)}})});
-    ecsServices.forEach(svc=>{(svc.NetworkConfiguration?.awsvpcConfiguration?.Subnets||[]).forEach(s=>{if(!ecsBySub.has(s))ecsBySub.set(s,[]);ecsBySub.get(s).push(svc)})});
+    ecsServices.forEach(svc=>{getEcsSubnetIds(svc).forEach(s=>{if(!ecsBySub.has(s))ecsBySub.set(s,[]);ecsBySub.get(s).push(svc)})});
     lambdaFns.forEach(f=>{(f.VpcConfig?.SubnetIds||[]).forEach(s=>{if(!lambdaBySub.has(s))lambdaBySub.set(s,[]);lambdaBySub.get(s).push(f)})});
 
     const subRT=new Map(),subNacl=new Map(),sgByVpc=new Map();
@@ -10467,10 +10045,9 @@ function _buildRlCtxFromData(textareas, accountLabel){
     // Build WAF/TG/CF lookup maps (mirrors _buildRlCtxFromTextareas)
     const wafByAlb={};wafAcls.forEach(acl=>{(acl.ResourceArns||[]).forEach(arn=>{(wafByAlb[arn]=wafByAlb[arn]||[]).push(acl)})});
     const tgByAlb={};tgs.forEach(tg=>{(tg.LoadBalancerArns||[]).forEach(arn=>{(tgByAlb[arn]=tgByAlb[arn]||[]).push(tg)})});
-    const cfByAlb={};cfDistributions.forEach(d=>{(d.Origins?.Items||[]).forEach(o=>{const matchAlb=albs.find(a=>a.DNSName&&o.DomainName&&o.DomainName.includes(a.DNSName));if(matchAlb)(cfByAlb[matchAlb.LoadBalancerArn]=cfByAlb[matchAlb.LoadBalancerArn]||[]).push(d)})});
-    const recsByZone={};
+    const cfByAlb=distributionsByLoadBalancer(cfDistributions,albs);
     const allRecSets=ext(_val('in_r53records'),['ResourceRecordSets','RecordSets']);
-    allRecSets.forEach(r=>{if(r.HostedZoneId)(recsByZone[r.HostedZoneId]=recsByZone[r.HostedZoneId]||[]).push(r)});
+    const recsByZone=indexZoneRecordSets(allRecSets);
 
     function m2o(m){const o={};m.forEach((v,k)=>{o[k]=v});return o}
     return {vpcs,subnets,pubSubs,rts,sgs,nacls,enis,igws,nats,vpces,instances,albs,tgs,peerings,vpns,volumes,snapshots,
@@ -10501,7 +10078,7 @@ async function mergeContexts(contexts){
   const visible=contexts.filter(c=>c.visible);
   if(!visible.length)return null;
   // MEMORY: Lazily rebuild rlCtx from textareas if previously released
-  visible.forEach(c=>{if(!c.rlCtx&&c.textareas)c.rlCtx=_buildRlCtxFromData(c.textareas,c.accountLabel)});
+  visible.forEach(c=>{if(!c.rlCtx&&c.textareas)c.rlCtx=_buildRlCtxFromData(c.textareas,c.accountId||c.accountLabel,c.folderRegion)});
   if(visible.length===1)return visible[0].rlCtx;
 
   // Merge all rlCtx fields
@@ -10525,7 +10102,7 @@ async function mergeContexts(contexts){
     const c=ctx.rlCtx;if(!c)continue;
     const tag=(r)=>{if(r){r._accountId=r._accountId||ctx.accountId;r._accountLabel=ctx.accountLabel;r._ctxColor=ctx.color}return r};
 
-    // Arrays — tag and concat
+    // Arrays / tag and concat
     const arrayKeys=['vpcs','subnets','rts','sgs','nacls','enis','igws','nats','vpces',
       'instances','albs','tgs','peerings','vpns','volumes','snapshots','s3bk','zones','wafAcls',
       'rdsInstances','ecsServices','lambdaFns','ecacheClusters','redshiftClusters','cfDistributions','tgwAttachments',
@@ -10543,7 +10120,7 @@ async function mergeContexts(contexts){
     if(c._regions)c._regions.forEach(r=>merged._regions.add(r));
     if(ctx._isRegion&&ctx.region)merged._regions.add(ctx.region);
 
-    // Object lookups — merge entries
+    // Object lookups / merge entries
     const mapKeys=['instBySub','albBySub','eniBySub','rdsBySub','ecsBySub','lambdaBySub',
       'subRT','subNacl','sgByVpc','volByInst','snapByVol','ecacheByVpc','redshiftByVpc',
       'wafByAlb','tgByAlb','cfByAlb','recsByZone'];
@@ -10570,11 +10147,14 @@ async function mergeContexts(contexts){
   return merged;
 }
 
+let _mergeRevision = 0;
+let _singleWorkspaceInputs=null;
 function enterMultiView(onReady){
   if(_multiViewMode)return;
   if(!_loadedContexts.length){_showToast('No accounts loaded');return}
-  _multiViewMode=true;
+  _singleWorkspaceInputs=_rlCtx?_snapshotTextareas():null;
   _singleCtxBackup=_rlCtx;
+  _multiViewMode=true;
   document.getElementById('mergeBanner').style.display='flex';
   _renderMergeBannerChips();
   _renderAccountPanel();
@@ -10583,22 +10163,37 @@ function enterMultiView(onReady){
   _remergeAndRender(onReady);
 }
 
-function exitMultiView(){
+function exitMultiView(restoreSingle=true){
   if(!_multiViewMode)return;
+  resetScopedMapSelection();
+  if(restoreSingle){
+    const inputs=_singleWorkspaceInputs??_snapshotTextareas();
+    _restoreTextareas(inputs);
+    _parseCache={};_iamData=null;_iamReviewData=[];
+  }
+  _singleWorkspaceInputs=null;
   _multiViewMode=false;
+  ++_mergeRevision;
   _mergedCtx=null;
   if(_singleCtxBackup){_rlCtx=_singleCtxBackup;_singleCtxBackup=null}
   document.getElementById('mergeBanner').style.display='none';
   var mainEl=_getMain();if(mainEl)mainEl.classList.remove('merge-active');
   document.getElementById('mergeViewBtn').textContent='Merge View';
-  renderMap(()=>{_autoSaveSession();_parseCache={}});
+  if(restoreSingle)renderMap(()=>{_autoSaveSession();_parseCache={}});
   _renderAccountPanel();
 }
 
 async function _remergeAndRender(onReady){
-  _mergedCtx=(await mergeContexts(_loadedContexts))||_buildRlCtxFromData({},'');
+  resetScopedMapSelection();
+  _collectorEditPending=false;
+  const revision = ++_mergeRevision;
+  const isCurrentMerge = () => _multiViewMode && revision === _mergeRevision;
+  const merged = await mergeContexts(_loadedContexts);
+  if (!isCurrentMerge()) return;
+  _mergedCtx = merged || _buildRlCtxFromData({},'');
   if(_mergedCtx){
     _rlCtx=_mergedCtx;
+    _invalidateInventoryData();
     // Clear dashboard caches so they re-run with merged context
     _classificationData=[];_budrAssessments=[];_budrFindings=[];_iamData=null;_iamReviewData=[];
     _complianceDataFP='';_complianceCachedFindings=null;
@@ -10607,39 +10202,19 @@ async function _remergeAndRender(onReady){
       document.querySelectorAll('.ji').forEach(el=>{el.value='';el.className='ji'});
       _parseCache={};
       document.getElementById('statsBar').textContent='';
-      document.getElementById('detailPanel').classList.remove('open');
       closeUnifiedDash();
     }
-    // PERF: Fill textareas for sidebar display — chunked via requestIdleCallback
+    // PERF: Fill textareas for sidebar display / chunked via requestIdleCallback
     const _fillTextareasForDisplay=()=>{
+      if (!isCurrentMerge()) return;
       if(_designMode){if(onReady)onReady();return}
-      const mergedTA={};
-      _loadedContexts.filter(c=>c.visible).forEach(c=>{
-        Object.entries(c.textareas||{}).forEach(([id,val])=>{
-          if(id==='in_iam')return; // IAM filled separately — skip to avoid serializing 100MB+
-          const existing=mergedTA[id];
-          if(existing){
-            try{
-              const a=typeof existing==='object'?existing:safeParse(existing);
-              const b=typeof val==='object'?val:safeParse(val);
-              if(a&&b&&typeof a==='object'&&typeof b==='object'){
-                const merged2={};
-                const allKeys=new Set([...Object.keys(a),...Object.keys(b)]);
-                allKeys.forEach(k=>{
-                  if(Array.isArray(a[k])&&Array.isArray(b[k]))merged2[k]=a[k].concat(b[k]);
-                  else merged2[k]=b[k]||a[k];
-                });
-                mergedTA[id]=merged2;
-              }else{mergedTA[id]=val}
-            }catch(e2){mergedTA[id]=val}
-          }else{mergedTA[id]=val}
-        });
-      });
+      const mergedTA=getVisibleWorkspaceInputs(false);
       // Chunk DOM writes via requestIdleCallback to avoid blocking main thread
       const els=[...document.querySelectorAll('.ji')].filter(el=>el.id!=='in_iam');
       const CHUNK=8;
       let idx=0;
       const writeChunk=(deadline)=>{
+        if (!isCurrentMerge()) return;
         if(_designMode){if(onReady)onReady();return}
         while(idx<els.length&&(typeof deadline==='undefined'||deadline.timeRemaining()>2)){
           const el=els[idx++];
@@ -10657,12 +10232,12 @@ async function _remergeAndRender(onReady){
       if(typeof requestIdleCallback==='function')requestIdleCallback(writeChunk);
       else setTimeout(()=>writeChunk(),16);
     };
-    // Merge IAM data directly into _iamData — avoids serializing 100MB+ to textarea
+    // Merge IAM data directly into _iamData / avoids serializing 100MB+ to textarea
     let mergedIAM=null;
     _loadedContexts.filter(c=>c.visible).forEach(c=>{
       const val=c.textareas?.in_iam;if(!val)return;
       const b=typeof val==='object'?val:safeParse(val);if(!b||typeof b!=='object')return;
-      if(!mergedIAM){mergedIAM=b;return}
+      if (!mergedIAM) { mergedIAM = { ...b }; return; }
       const allKeys=new Set([...Object.keys(mergedIAM),...Object.keys(b)]);
       allKeys.forEach(k=>{
         if(Array.isArray(mergedIAM[k])&&Array.isArray(b[k]))mergedIAM[k]=mergedIAM[k].concat(b[k]);
@@ -10671,32 +10246,45 @@ async function _remergeAndRender(onReady){
     });
     if(mergedIAM){
       _iamData=parseIAMData(mergedIAM);
-      // Defer textarea fill — compliance engine uses _iamData directly
+      // Defer textarea fill / compliance engine uses _iamData directly
       const _iamTA=document.getElementById('in_iam');
-      if(_iamTA)_idle(()=>{_iamTA.value=JSON.stringify(mergedIAM);_iamTA.className='ji valid'});
+      if(_iamTA)_idle(()=>{
+        if (!isCurrentMerge()) return;
+        _iamTA.value=JSON.stringify(mergedIAM);
+        _iamTA.className='ji valid';
+      });
     }else{
       const _iamTA=document.getElementById('in_iam');
       if(_iamTA){_iamTA.value='';_iamTA.className='ji'}
     }
-    // PERF: Set prebuilt context so _renderMapInner skips textarea parsing
-    _prebuiltCtx=_mergedCtx;
-    // MEMORY: Release per-account rlCtx — merged copy has all data
+    // MEMORY: Release per-account rlCtx / merged copy has all data
     _loadedContexts.forEach(c=>{c.rlCtx=null});
     _renderMergeBannerChips();
-    renderMap(()=>{_autoSaveSession();_parseCache={};_fillTextareasForDisplay()});
+    // A layout change can replace the draw while this account scope is still current.
+    _onScopeRendered=()=>{
+      if (!isCurrentMerge())return;
+      _parseCache={};_fillTextareasForDisplay();
+    };
+    renderMap();
   }
 }
 
+function _accountChipLabel(ctx){
+  const duplicate=_loadedContexts.some(c=>c.accountId!==ctx.accountId && c.accountLabel===ctx.accountLabel);
+  return duplicate?ctx.accountLabel+' ('+ctx.accountId+')':ctx.accountLabel;
+}
 function _renderMergeBannerChips(){
   const box=document.getElementById('mergeAcctChips');if(!box)return;
   box.textContent='';
   _loadedContexts.forEach((ctx,i)=>{
     const chip=document.createElement('span');
     chip.className='merge-acct-chip'+(ctx.visible?'':' hidden-chip');
-    chip.title=(ctx.visible?'Click to hide':'Click to show')+': '+ctx.accountLabel;
+    chip.title=(ctx.visible?'Click to hide':'Click to show')+': '+_accountChipLabel(ctx);
     const dot=document.createElement('span');dot.className='mac-dot';dot.style.background=ctx.color||'var(--text-muted)';
     const lbl=document.createElement('span');lbl.style.color=ctx.visible?'var(--text-primary)':'var(--text-muted)';
-    lbl.textContent=ctx.accountLabel;
+    lbl.className='acct-name';
+    lbl.textContent=_accountChipLabel(ctx);
+    dot.setAttribute('aria-hidden','true');
     chip.appendChild(dot);chip.appendChild(lbl);
     chip.addEventListener('click',()=>{toggleAccountVisibility(i)});
     box.appendChild(chip);
@@ -10706,8 +10294,23 @@ function _renderMergeBannerChips(){
 function toggleAccountVisibility(index){
   if(index<0||index>=_loadedContexts.length)return;
   _loadedContexts[index].visible=!_loadedContexts[index].visible;
+  _sessionDirty=true;
   if(_multiViewMode)_remergeAndRender();
   _renderAccountPanel();
+}
+
+function _accountInventoryCounts(account){
+  const fields={vpcs:'in_vpcs',subnets:'in_subnets',instances:'in_ec2'};
+  const sources=capturePostureSource(account.accountId,account.folderRegion,id=>{
+    if(!Object.values(fields).includes(id))return null;
+    const data=account.textareas?.[id];
+    return typeof data==='string'?safeParse(data):data;
+  });
+  const available=account.rlCtx?uniqueMapInventory(Object.fromEntries(Object.keys(fields).map(k=>[k,account.rlCtx[k]||[]]))):null;
+  return Object.entries(fields).map(([k,id])=>{
+    const count=available?available[k].length:account._counts?.[k];
+    return !account.collectionIssues?.[id] && (sources.counts[k]!=null || count>0)?count:null;
+  });
 }
 
 function _renderAccountPanel(){
@@ -10722,15 +10325,13 @@ function _renderAccountPanel(){
     h+='<div class="account-card" style="'+(ctx.visible?'':'opacity:.5')+'">';
     h+='<div class="ac-top">';
     h+='<div class="account-color-dot" style="background:'+(ctx.color||'var(--text-muted)')+'"></div>';
-    h+='<span class="ac-label" title="'+esc(ctx.accountId)+'">'+esc(ctx.accountLabel)+'</span>';
+    h+='<span class="ac-label" title="'+esc(ctx.accountId)+'">'+esc(_accountChipLabel(ctx))+'</span>';
     h+='<span class="ac-region"'+(ctx._isRegion?' style="color:#60a5fa"':'')+'>'+esc(ctx.region)+'</span>';
     h+='</div>';
     h+='<div class="ac-meta">';
-    var vc=0,sc=0,ic=0;
-    if(ctx.rlCtx){vc=(ctx.rlCtx.vpcs||[]).length;sc=(ctx.rlCtx.subnets||[]).length;ic=(ctx.rlCtx.instances||[]).length}
-    else if(ctx._counts){vc=ctx._counts.vpcs||0;sc=ctx._counts.subnets||0;ic=ctx._counts.instances||0}
-    if(vc||sc||ic){
-      h+=vc+' VPC'+(vc!==1?'s':'')+' &middot; '+sc+' Subnet'+(sc!==1?'s':'')+' &middot; '+ic+' EC2';
+    const counts=_accountInventoryCounts(ctx);
+    if(counts.some(v=>v!=null)){
+      h+=['VPC','Subnet','EC2'].map((unit,i)=>counts[i]==null?unit+' unknown':counts[i]+' '+unit+(i<2&&counts[i]!==1?'s':'')).join(' &middot; ');
     }else if(_importedReportData){
       var aid=ctx.accountId;
       var fc=(_complianceFindings||[]).filter(function(f){return(f._accountId||'')===aid}).length;
@@ -10742,7 +10343,7 @@ function _renderAccountPanel(){
       if(nc)parts.push(nc+' resource'+(nc!==1?'s':''));
       h+=parts.length?parts.join(' &middot; '):'Imported data';
     }else{
-      h+='0 VPCs &middot; 0 Subnets &middot; 0 EC2';
+      h+='Inventory counts unavailable';
     }
     h+='</div>';
     h+='<div class="ac-actions">';
@@ -10754,13 +10355,26 @@ function _renderAccountPanel(){
   body.innerHTML=h;
 }
 
+let accountPanelOpener;
 function openAccountPanel(){
+  const panel=document.getElementById('accountPanel');
+  if(panel.classList.contains('open'))return;
+  const focused=document.activeElement;
+  accountPanelOpener=focused.closest('#tbOverflowMenu') || focused===document.body
+    ? document.getElementById('tbOverflowBtn') : focused;
   _renderAccountPanel();
-  document.getElementById('accountPanel').classList.add('open');
+  panel.inert=false;
+  panel.classList.add('open');
+  document.getElementById('accountPanelClose').focus({preventScroll:true});
 }
 
 function closeAccountPanel(){
-  document.getElementById('accountPanel').classList.remove('open');
+  const panel=document.getElementById('accountPanel');
+  const restoreFocus=panel.contains(document.activeElement);
+  panel.inert=true;
+  panel.classList.remove('open');
+  if(restoreFocus && accountPanelOpener?.isConnected) accountPanelOpener.focus({preventScroll:true});
+  accountPanelOpener=null;
 }
 
 function _toggleAccountPanel(){
@@ -10772,7 +10386,7 @@ function _toggleAccountPanel(){
 // Account panel event listeners
 document.getElementById('accountsBtn').addEventListener('click',_toggleAccountPanel);
 document.getElementById('reportsBtn').addEventListener('click',function(){openReportBuilder()});
-document.getElementById('compDashBtn').addEventListener('click',function(){if(typeof _complianceFindings!=='undefined'&&_complianceFindings.length)renderCompliancePanel(_complianceFindings);else _showToast('No compliance data — run compliance scan first')});
+document.getElementById('compDashBtn').addEventListener('click',()=>renderCompliancePanel(_complianceFindings||[]));
 document.getElementById('accountPanelClose').addEventListener('click',closeAccountPanel);
 document.getElementById('addAccountBtn').addEventListener('click',()=>document.getElementById('addAccountInput').click());
 document.getElementById('addAccountInput').addEventListener('change',function(){
@@ -10788,7 +10402,7 @@ document.getElementById('addAccountInput').addEventListener('change',function(){
       // v2.0 multi-account file
       if(data._version==='2.0'&&data.accounts&&data.accounts.length){
         data.accounts.forEach(acct=>{
-          addAccountContext({textareas:acct.textareas,accountLabel:acct.label||acct.id},acct.label||acct.id);
+          addAccountContext({textareas:acct.textareas,accountLabel:acct.label||acct.id,folderRegion:acct.folderRegion},acct.label||acct.id);
         });
       }else{
         // v1.0 single account
@@ -10804,17 +10418,23 @@ document.getElementById('mergeViewBtn').addEventListener('click',function(){
   else enterMultiView();
 });
 document.getElementById('mergeExitBtn').addEventListener('click',exitMultiView);
-document.getElementById('mergeBannerLabel').addEventListener('click',function(){openAccountPanel()});
+const mergeBannerLabel=document.getElementById('mergeBannerLabel');
+mergeBannerLabel.addEventListener('click',openAccountPanel);
+mergeBannerLabel.addEventListener('keydown',event=>{
+  if(event.key==='Enter' || event.key===' '){event.preventDefault();openAccountPanel()}
+});
 document.getElementById('mergeBannerCollapse').addEventListener('click',function(){
   var banner=document.getElementById('mergeBanner');
   var chips=document.getElementById('mergeAcctChips');
   var exitBtn=document.getElementById('mergeExitBtn');
   var label=document.getElementById('mergeBannerLabel');
-  if(banner.classList.contains('collapsed')){
-    banner.classList.remove('collapsed');chips.style.display='flex';exitBtn.style.display='';label.textContent='MULTI-ACCOUNT VIEW';this.textContent='▲';this.title='Collapse banner';
-  }else{
-    banner.classList.add('collapsed');chips.style.display='none';exitBtn.style.display='none';label.textContent='MERGE';this.textContent='▼';this.title='Expand banner';
-  }
+  const collapsed=banner.classList.toggle('collapsed');
+  chips.style.display=collapsed?'none':'flex';
+  exitBtn.style.display=collapsed?'none':'';
+  label.textContent=collapsed?'MERGE':'MULTI-ACCOUNT VIEW';
+  this.title=collapsed?'Expand banner':'Collapse banner';
+  this.setAttribute('aria-label',this.title);
+  this.setAttribute('aria-expanded',String(!collapsed));
 });
 document.getElementById('captureCurrentBtn').addEventListener('click',function(){
   const ctx=_captureCurrentAsContext();
@@ -10860,12 +10480,18 @@ function _fwResetAll(){
 
 function _fwRebuildLookups(){
   if(!_rlCtx) return;
+  function replaceLookup(key,entries){
+    const lookup=_rlCtx[key]||(_rlCtx[key]={});
+    for(const id of Object.keys(lookup)) delete lookup[id];
+    Object.assign(lookup,entries);
+  }
+  _sgById=new Map((_rlCtx.sgs||[]).map(sg=>[sg.GroupId,sg]));
   // Rebuild subNacl
   const subNacl={};
   (_rlCtx.nacls||[]).forEach(n=>{
     (n.Associations||[]).forEach(a=>{if(a.SubnetId) subNacl[a.SubnetId]=n});
   });
-  _rlCtx.subNacl=subNacl;
+  replaceLookup('subNacl',subNacl);
   // Rebuild subRT with main RT fallback
   const mainRT={};
   (_rlCtx.rts||[]).forEach(rt=>{
@@ -10878,13 +10504,13 @@ function _fwRebuildLookups(){
   (_rlCtx.subnets||[]).forEach(s=>{
     if(!subRT[s.SubnetId]&&mainRT[s.VpcId]) subRT[s.SubnetId]=mainRT[s.VpcId];
   });
-  _rlCtx.subRT=subRT;
+  replaceLookup('subRT',subRT);
   // Rebuild sgByVpc
   const sgByVpc={};
   (_rlCtx.sgs||[]).forEach(sg=>{
     (sgByVpc[sg.VpcId]=sgByVpc[sg.VpcId]||[]).push(sg);
   });
-  _rlCtx.sgByVpc=sgByVpc;
+  replaceLookup('sgByVpc',sgByVpc);
 }
 
 // --- Edit operations ---
@@ -11075,7 +10701,7 @@ function _fwCheckNaclShadow(nacl, direction){
       if(sameCidr&&sameProto&&hi.RuleAction!==lo.RuleAction){
         warnings.push(
           'Rule #'+hi.RuleNumber+' ('+hi.RuleAction+') is shadowed by #'+
-          lo.RuleNumber+' ('+lo.RuleAction+') — same CIDR '+
+          lo.RuleNumber+' ('+lo.RuleAction+') / same CIDR '+
           (hi.CidrBlock||'any')+', evaluated first'
         );
       }
@@ -11202,7 +10828,7 @@ function _fwRenderNaclInline(nacl, sub){
   var eWarn=_fwCheckNaclShadow(nacl,'egress');
   var allWarn=iWarn.concat(eWarn);
   if(allWarn.length){
-    h+='<div style="margin-top:6px;padding:4px 6px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.2);border-radius:4px;font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale));font-family:Segoe UI,system-ui,sans-serif">';
+    h+='<div style="margin-top:6px;padding:4px 6px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.2);border-radius:4px;font-size:var(--dp-reading-label,calc(8px * var(--txt-scale) * var(--dp-txt-scale)));font-family:Segoe UI,system-ui,sans-serif">';
     h+='<div style="color:var(--accent-orange);font-weight:600;margin-bottom:2px">Shadow Warnings</div>';
     allWarn.forEach(function(w){h+='<div style="color:var(--text-muted);margin:1px 0">'+esc(w)+'</div>'});
     h+='</div>';
@@ -11215,6 +10841,9 @@ function _fwRenderNaclInline(nacl, sub){
   h+='</div>';
   return h;
 }
+
+const FW_EDIT_ICON='<svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m4 12 8.5-8.5 4 4L8 16l-4 1zM11 5l4 4"/></svg>';
+const FW_DELETE_ICON='<svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m5 5 10 10M15 5 5 15"/></svg>';
 
 function _fwRenderNaclDirection(nacl, entries, direction, sub){
   var naclId=nacl.NetworkAclId;
@@ -11232,8 +10861,8 @@ function _fwRenderNaclDirection(nacl, entries, direction, sub){
     h+='<span class="fw-port '+cls+'">#'+e.RuleNumber+' '+port+'</span>';
     h+='<span class="fw-src">'+(e.CidrBlock||'any')+'</span>';
     h+='<span style="margin-left:auto;display:flex;gap:2px">';
-    h+='<button class="fw-edit-btn edit" data-fw-action="edit-nacl" data-nacl-id="'+naclId+'" data-rule-num="'+e.RuleNumber+'" data-egress="'+isEgress+'" data-direction="'+direction+'" title="Edit">&#9998;</button>';
-    h+='<button class="fw-edit-btn del" data-fw-action="delete-nacl" data-nacl-id="'+naclId+'" data-rule-num="'+e.RuleNumber+'" data-egress="'+isEgress+'" data-direction="'+direction+'" title="Delete">&#10005;</button>';
+    h+='<button class="fw-edit-btn edit" data-fw-action="edit-nacl" data-nacl-id="'+naclId+'" data-rule-num="'+e.RuleNumber+'" data-egress="'+isEgress+'" data-direction="'+direction+'" title="Edit NACL rule" aria-label="Edit NACL rule">'+FW_EDIT_ICON+'</button>';
+    h+='<button class="fw-edit-btn del" data-fw-action="delete-nacl" data-nacl-id="'+naclId+'" data-rule-num="'+e.RuleNumber+'" data-egress="'+isEgress+'" data-direction="'+direction+'" title="Delete NACL rule" aria-label="Delete NACL rule">'+FW_DELETE_ICON+'</button>';
     h+='</span></div>';
   });
   h+='<div class="fw-edit-row" style="opacity:.4">';
@@ -11301,7 +10930,7 @@ function _fwRenderSgInline(sg){
   var ec=_fwEditCount(sgId);
   var h='<div style="margin-bottom:8px;padding:6px;background:rgba(255,255,255,.02);border:1px solid var(--border);border-radius:4px">';
   h+='<div class="dp-kv"><span class="k">'+esc(sg.GroupName)+'</span><span class="v">'+sgId+(ec?'<span class="fw-badge edits">'+ec+' edit'+(ec>1?'s':'')+'</span>':'')+'</span></div>';
-  if(sg.Description) h+='<div style="font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale));color:var(--text-muted);margin-bottom:4px">'+esc(sg.Description)+'</div>';
+  if(sg.Description) h+='<div style="font-size:var(--dp-reading-label,calc(8px * var(--txt-scale) * var(--dp-txt-scale)));color:var(--text-muted);margin-bottom:4px">'+esc(sg.Description)+'</div>';
   h+=_fwRenderSgDirection(sg,'ingress');
   h+=_fwRenderSgDirection(sg,'egress');
   h+='<div class="fw-toolbar">';
@@ -11329,8 +10958,8 @@ function _fwRenderSgDirection(sg, direction){
     h+='<span class="fw-port allow">'+port+'</span>';
     h+='<span class="fw-src">'+esc(srcStr)+'</span>';
     h+='<span style="margin-left:auto;display:flex;gap:2px">';
-    h+='<button class="fw-edit-btn edit" data-fw-action="edit-sg" data-sg-id="'+sgId+'" data-rule-idx="'+idx+'" data-direction="'+direction+'" title="Edit">&#9998;</button>';
-    h+='<button class="fw-edit-btn del" data-fw-action="delete-sg" data-sg-id="'+sgId+'" data-rule-idx="'+idx+'" data-direction="'+direction+'" title="Delete">&#10005;</button>';
+    h+='<button class="fw-edit-btn edit" data-fw-action="edit-sg" data-sg-id="'+sgId+'" data-rule-idx="'+idx+'" data-direction="'+direction+'" title="Edit security group rule" aria-label="Edit security group rule">'+FW_EDIT_ICON+'</button>';
+    h+='<button class="fw-edit-btn del" data-fw-action="delete-sg" data-sg-id="'+sgId+'" data-rule-idx="'+idx+'" data-direction="'+direction+'" title="Delete security group rule" aria-label="Delete security group rule">'+FW_DELETE_ICON+'</button>';
     h+='</span></div>';
   });
   h+='<button class="fw-edit-btn add" data-fw-action="add-sg" data-sg-id="'+sgId+'" data-direction="'+direction+'">+ Add Rule</button>';
@@ -11384,25 +11013,26 @@ function _fwShowSgEditForm(sgId, ruleIdx, direction, container){
 function _fwRenderRtInline(rt, vpcId, lk){
   var rtId=rt.RouteTableId;
   var ec=_fwEditCount(rtId);
-  var h='<div class="dp-kv"><span class="k">ID</span><span class="v">'+rtId+(ec?'<span class="fw-badge edits">'+ec+' edit'+(ec>1?'s':'')+'</span>':'')+'</span></div>';
-  h+='<div class="dp-kv"><span class="k">Name</span><span class="v">'+gn(rt,rtId)+'</span></div>';
+  var h='<dl class="dp-kv dp-route-facts"><dt class="k">ID</dt><dd class="v"><button type="button" class="record-link copyable" data-copy="'+esc(rtId)+'" title="Copy route table ID">'+esc(rtId)+'</button>'+
+    (ec?' <span class="fw-badge edits">'+ec+' edit'+(ec===1?'':'s')+'</span>':'')+'</dd>';
+  h+='<dt class="k">Name</dt><dd class="v">'+gn(rt,rtId)+'</dd></dl><div class="fw-route-list">';
   (rt.Routes||[]).forEach(function(r,idx){
     var dest=r.DestinationCidrBlock||r.DestinationPrefixListId||'?';
     var tgt=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId||r.VpcEndpointId||'local';
     var isLocal=(tgt==='local');
-    h+='<div class="fw-edit-row">';
-    h+='<span style="color:var(--text-primary);min-width:100px">'+esc(dest)+'</span>';
-    h+='<span class="p" style="margin:0 4px">-&gt;</span>';
-    h+='<span>'+routeTgtHtml(tgt)+'</span>';
+    h+='<div class="fw-edit-row fw-route-row">';
+    h+='<span class="fw-route-destination">'+esc(dest)+'</span>';
+    h+='<span class="fw-route-arrow">&rarr;</span>';
+    h+='<span class="fw-route-target">'+routeTgtHtml(tgt)+'</span>';
     if(!isLocal){
-      h+='<span style="margin-left:auto;display:flex;gap:2px">';
-      h+='<button class="fw-edit-btn edit" data-fw-action="edit-rt" data-rt-id="'+rtId+'" data-rule-idx="'+idx+'" title="Edit">&#9998;</button>';
-      h+='<button class="fw-edit-btn del" data-fw-action="delete-rt" data-rt-id="'+rtId+'" data-rule-idx="'+idx+'" title="Delete">&#10005;</button>';
+      h+='<span class="fw-route-actions">';
+      h+='<button class="fw-edit-btn edit" data-fw-action="edit-rt" data-rt-id="'+rtId+'" data-rule-idx="'+idx+'" title="Edit route" aria-label="Edit route">'+FW_EDIT_ICON+'</button>';
+      h+='<button class="fw-edit-btn del" data-fw-action="delete-rt" data-rt-id="'+rtId+'" data-rule-idx="'+idx+'" title="Delete route" aria-label="Delete route">'+FW_DELETE_ICON+'</button>';
       h+='</span>';
     }
     h+='</div>';
   });
-  h+='<button class="fw-edit-btn add" data-fw-action="add-rt" data-rt-id="'+rtId+'">+ Add Route</button>';
+  h+='</div><button class="fw-edit-btn add" data-fw-action="add-rt" data-rt-id="'+rtId+'">+ Add Route</button>';
   h+='<div class="fw-toolbar">';
   h+='<button data-fw-action="full-editor" data-rt-id="'+rtId+'">Full Editor</button>';
   h+='<button data-fw-action="export-cli" data-fw-type="route" data-rt-id="'+rtId+'">Export CLI</button>';
@@ -11412,8 +11042,8 @@ function _fwRenderRtInline(rt, vpcId, lk){
   return h;
 }
 
-function _fwShowRtEditForm(rtId, routeIdx, container, vpcId, lk){
-  if(!lk) lk={igws:[],nats:[],vpces:[],peerings:[],tgwAttachments:[]};
+function _fwShowRtEditForm(rtId, routeIdx, container, vpcId){
+  const lk=_rlCtx;
   var rt=(_rlCtx.rts||[]).find(function(r){return r.RouteTableId===rtId});
   if(!rt) return;
   var existing=(routeIdx!==null&&routeIdx!==undefined)?(rt.Routes||[])[parseInt(routeIdx,10)]:null;
@@ -11462,7 +11092,7 @@ function _fwShowRtEditForm(rtId, routeIdx, container, vpcId, lk){
   row.setAttribute('data-fw-form','route');
   var formHtml=
     '<input class="fw-input" data-field="dest" placeholder="Dest CIDR" value="'+esc(dest)+'" style="width:110px">'+
-    '<span class="p" style="margin:0 4px">-&gt;</span>'+
+    '<span class="fw-route-arrow">&rarr;</span>'+
     '<select class="fw-select" data-field="target" style="width:160px" title="Target">'+opts+'</select>'+
     '<button class="fw-edit-btn save" data-fw-action="save-rt" data-rt-id="'+esc(rtId)+'"'+(existing?' data-editing="'+esc(String(routeIdx))+'"':'')+'>Save</button>'+
     '<button class="fw-edit-btn cancel" data-fw-action="cancel-edit">Cancel</button>';
@@ -11558,14 +11188,14 @@ function _fwRefreshFullPanel(){
       var dest=r.DestinationCidrBlock||r.DestinationPrefixListId||'?';
       var tgt=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId||r.VpcEndpointId||'local';
       var isLocal=(tgt==='local');
-      h+='<div class="fw-edit-row">';
-      h+='<span style="color:var(--text-primary);min-width:100px">'+esc(dest)+'</span>';
-      h+='<span class="p" style="margin:0 4px">-&gt;</span>';
-      h+='<span>'+routeTgtHtml(tgt)+'</span>';
+      h+='<div class="fw-edit-row fw-route-row">';
+      h+='<span class="fw-route-destination">'+esc(dest)+'</span>';
+      h+='<span class="fw-route-arrow">&rarr;</span>';
+      h+='<span class="fw-route-target">'+routeTgtHtml(tgt)+'</span>';
       if(!isLocal){
-        h+='<span style="margin-left:auto;display:flex;gap:2px">';
-        h+='<button class="fw-edit-btn edit" data-fw-action="edit-rt" data-rt-id="'+esc(rtId)+'" data-rule-idx="'+idx+'" title="Edit">&#9998;</button>';
-        h+='<button class="fw-edit-btn del" data-fw-action="delete-rt" data-rt-id="'+esc(rtId)+'" data-rule-idx="'+idx+'" title="Delete">&#10005;</button>';
+        h+='<span class="fw-route-actions">';
+        h+='<button class="fw-edit-btn edit" data-fw-action="edit-rt" data-rt-id="'+esc(rtId)+'" data-rule-idx="'+idx+'" title="Edit route" aria-label="Edit route">'+FW_EDIT_ICON+'</button>';
+        h+='<button class="fw-edit-btn del" data-fw-action="delete-rt" data-rt-id="'+esc(rtId)+'" data-rule-idx="'+idx+'" title="Delete route" aria-label="Delete route">'+FW_DELETE_ICON+'</button>';
         h+='</span>';
       }
       h+='</div>';
@@ -11608,6 +11238,13 @@ function _fwRefreshFullPanel(){
   // Click delegation for edit actions within the full panel body
   // _fwHandleAction handles full panel refresh after data-modifying actions
   bodyEl.onclick=function(ev){
+    const gateway=ev.target.closest('.dp-link[data-gwid]');
+    if(gateway){
+      ev.stopPropagation();
+      document.getElementById('fwFullPanel').classList.remove('open');
+      _zoomAndShowDetail(gateway.dataset.gwid);
+      return;
+    }
     if(ev.target.closest('.fw-finding-ctrl'))return; // already handled above
     _fwHandleAction(ev, _fwFpSub, _fwFpVpcId, _fwFpLk);
   };
@@ -11957,7 +11594,7 @@ function _fwHandleAction(e, sub, vpcId, lk){
     var rIdx5=el.getAttribute('data-rule-idx');
     var parentRow5=el.closest('.fw-edit-row');
     if(parentRow5&&parentRow5.parentNode){
-      _fwShowRtEditForm(rtId5, rIdx5, parentRow5.parentNode, vpcId, lk);
+      _fwShowRtEditForm(rtId5, rIdx5, parentRow5.parentNode, vpcId);
     }
     return;
   }
@@ -11966,7 +11603,7 @@ function _fwHandleAction(e, sub, vpcId, lk){
     var rtId6=el.getAttribute('data-rt-id');
     var parent6=el.parentNode;
     if(parent6){
-      _fwShowRtEditForm(rtId6, null, parent6, vpcId, lk);
+      _fwShowRtEditForm(rtId6, null, parent6, vpcId);
     }
     return;
   }
@@ -12059,21 +11696,20 @@ function _renderFirewallTab(){
   var sortHtml='';sortOpts.forEach(function(o){sortHtml+='<option value="'+o.k+'"'+(_fwDashState.sort===o.k?' selected':'')+'>'+o.l+'</option>'});
   var groupOpts=[{k:'none',l:'No Grouping'},{k:'vpc',l:'Group: VPC'},{k:'type',l:'Group: Type'}];
   var groupHtml='';groupOpts.forEach(function(o){groupHtml+='<option value="'+o.k+'"'+(_fwDashState.groupBy===o.k?' selected':'')+'>'+o.l+'</option>'});
-  tb.innerHTML='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+
-    '<input id="fwDashSearch" type="text" placeholder="Search resources..." value="'+esc(_fwDashState.search)+'" style="background:var(--bg-tertiary);border:1px solid var(--border);color:var(--text-primary);padding:4px 10px;border-radius:4px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif;width:180px">'+
-    '<select id="fwDashVpcFilter" style="background:var(--bg-tertiary);border:1px solid var(--border);color:var(--text-secondary);padding:4px 8px;border-radius:4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif">'+vpcOpts+'</select>'+
-    '<select id="fwDashGroup" style="background:var(--bg-tertiary);border:1px solid var(--border);color:var(--text-secondary);padding:4px 8px;border-radius:4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif">'+groupHtml+'</select>'+
-    '<select id="fwDashSort" style="background:var(--bg-tertiary);border:1px solid var(--border);color:var(--text-secondary);padding:4px 8px;border-radius:4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif">'+sortHtml+'</select>'+
-    '<div id="fwDashPills" style="display:flex;gap:4px;margin-left:auto"></div>'+
-    '</div>';
+  tb.innerHTML='<div class="ops-filter-fields">'+
+    '<label>Search<input id="fwDashSearch" type="text" placeholder="Name, ID or description" value="'+esc(_fwDashState.search)+'"></label>'+
+    '<label>VPC<select id="fwDashVpcFilter">'+vpcOpts+'</select></label>'+
+    '<label>Group<select id="fwDashGroup">'+groupHtml+'</select></label>'+
+    '<label>Sort<select id="fwDashSort">'+sortHtml+'</select></label>'+
+    '<div id="fwDashPills" class="ops-pills" role="group" aria-label="Resource type"></div></div>';
   document.getElementById('fwDashVpcFilter').value=_fwDashState.vpcFilter;
   var pills=document.getElementById('fwDashPills');
-  [{t:'all',l:'All'},{t:'sg',l:'SG'},{t:'nacl',l:'NACL'},{t:'route',l:'RT'}].forEach(function(p){
-    var el=document.createElement('span');el.className='fw-dash-pill'+(p.t===_fwDashFilter?' active':'');
-    el.dataset.type=p.t;el.textContent=p.l;
+  [{t:'all',l:'All'},{t:'sg',l:'Security groups'},{t:'nacl',l:'Network ACLs'},{t:'route',l:'Route tables'}].forEach(function(p){
+    var el=document.createElement('button');el.type='button';el.className='fw-dash-pill'+(p.t===_fwDashFilter?' active':'');
+    el.dataset.type=p.t;el.textContent=p.l;el.setAttribute('aria-pressed',String(p.t===_fwDashFilter));
     el.addEventListener('click',function(){
       _fwDashFilter=p.t;_fwDashState.cardFilter=null;
-      pills.querySelectorAll('.fw-dash-pill').forEach(function(x){x.classList.remove('active')});el.classList.add('active');
+      pills.querySelectorAll('button').forEach(function(x){x.classList.toggle('active',x===el);x.setAttribute('aria-pressed',String(x===el))});
       _fwDashRender();
     });
     pills.appendChild(el);
@@ -12140,28 +11776,28 @@ function _fwDashRender(){
   // Summary cards HTML
   var cf=_fwDashState.cardFilter;
   var h='<div class="fw-summary-cards">';
-  h+='<div class="fw-summary-card'+(cf==='resources'?' active':'')+'">';
+  h+='<button type="button" class="fw-summary-card'+(!cf?' active':'')+'" aria-pressed="'+String(!cf)+'">';
   var _fwSgCt=rows.filter(function(r){return r.type==='sg'}).length;
   var _fwNaclCt=rows.filter(function(r){return r.type==='nacl'}).length;
   var _fwRtCt=rows.filter(function(r){return r.type==='route'}).length;
-  h+='<div class="fw-card-count">'+rows.length+'</div>';
-  h+='<div class="fw-card-label">Resources</div>';
-  h+='<div class="fw-card-sub">'+_fwSgCt+' SG / '+_fwNaclCt+' NACL / '+_fwRtCt+' RT</div></div>';
+  h+='<span class="fw-card-count">'+rows.length+'</span>';
+  h+='<span class="fw-card-label">Resources</span>';
+  h+='<span class="fw-card-sub">'+_fwSgCt+' SG / '+_fwNaclCt+' NACL / '+_fwRtCt+' RT</span></button>';
   var findCls=totalFindings?'severity-'+worstSev.toLowerCase():'clean';
-  h+='<div class="fw-summary-card '+findCls+(cf==='findings'?' active':'')+'" data-card="findings">';
-  h+='<div class="fw-card-count">'+totalFindings+'</div>';
-  h+='<div class="fw-card-label">Findings</div>';
-  h+='<div class="fw-card-sub">'+(totalFindings?worstSev+' worst':'All clear')+'</div></div>';
+  h+='<button type="button" class="fw-summary-card '+findCls+(cf==='findings'?' active':'')+'" data-card="findings" aria-pressed="'+String(cf==='findings')+'">';
+  h+='<span class="fw-card-count">'+totalFindings+'</span>';
+  h+='<span class="fw-card-label">Findings</span>';
+  h+='<span class="fw-card-sub">'+(totalFindings?worstSev+' severity':'All clear')+'</span></button>';
   var openCls=openIngress?'severity-critical':'clean';
-  h+='<div class="fw-summary-card '+openCls+(cf==='open'?' active':'')+'" data-card="open">';
-  h+='<div class="fw-card-count">'+openIngress+'</div>';
-  h+='<div class="fw-card-label">Open 0.0.0.0/0</div>';
-  h+='<div class="fw-card-sub">'+(openIngress?'Unrestricted ingress':'None detected')+'</div></div>';
+  h+='<button type="button" class="fw-summary-card '+openCls+(cf==='open'?' active':'')+'" data-card="open" aria-pressed="'+String(cf==='open')+'">';
+  h+='<span class="fw-card-count">'+openIngress+'</span>';
+  h+='<span class="fw-card-label">Open ingress</span>';
+  h+='<span class="fw-card-sub">'+(openIngress?'Security groups allowing any source':'None detected')+'</span></button>';
   var editCls=totalEdits?'severity-medium':'clean';
-  h+='<div class="fw-summary-card '+editCls+(cf==='edits'?' active':'')+'" data-card="edits">';
-  h+='<div class="fw-card-count">'+totalEdits+'</div>';
-  h+='<div class="fw-card-label">Pending Edits</div>';
-  h+='<div class="fw-card-sub">'+(totalEdits?totalEdits+' rule'+(totalEdits>1?'s':'')+' modified':'No changes')+'</div></div>';
+  h+='<button type="button" class="fw-summary-card '+editCls+(cf==='edits'?' active':'')+'" data-card="edits" aria-pressed="'+String(cf==='edits')+'">';
+  h+='<span class="fw-card-count">'+totalEdits+'</span>';
+  h+='<span class="fw-card-label">Pending Edits</span>';
+  h+='<span class="fw-card-sub">'+(totalEdits?totalEdits+' rule'+(totalEdits>1?'s':'')+' modified':'No changes')+'</span></button>';
   h+='</div>';
 
   // Apply card filter
@@ -12174,12 +11810,15 @@ function _fwDashRender(){
   if(_fwDashState.vpcFilter!=='all') filtered=filtered.filter(function(r){return r.vpc===_fwDashState.vpcFilter});
   if(_fwDashState.search) filtered=filtered.filter(function(r){return (r.name+' '+r.id+' '+r.vpc+' '+r.desc).toLowerCase().indexOf(_fwDashState.search)!==-1});
 
-  // Sort
+  // Sort by the same names shown in the table, including account aliases.
+  const vpcNames=new Map((_rlCtx.vpcs||[]).map(v=>[v.VpcId,v.Tags?.find(t=>t.Key==='Name')?.Value||v.VpcId]));
   var sortBy=_fwDashState.sort;var dir=_fwDashState.sortDir==='asc'?1:-1;
   filtered.sort(function(a,b){
     if(sortBy==='type') return (a.type.localeCompare(b.type)||a.name.localeCompare(b.name))*dir;
     if(sortBy==='name') return a.name.localeCompare(b.name)*dir;
-    if(sortBy==='rules') return (b.rules-a.rules)*dir;
+    if(sortBy==='rules') return (a.rules-b.rules)*dir;
+    if(sortBy==='vpc') return (vpcNames.get(a.vpc)||a.vpc||'').localeCompare(vpcNames.get(b.vpc)||b.vpc||'')*dir;
+    if(sortBy==='_accountId') return (_rptAccountLabel(a._accountId)||'').localeCompare(_rptAccountLabel(b._accountId)||'')*dir;
     if(sortBy==='severity'){var sa=a.comp?(sevOrder[a.comp.worst]||9):99;var sb=b.comp?(sevOrder[b.comp.worst]||9):99;return (sa-sb)*dir}
     return 0;
   });
@@ -12201,13 +11840,6 @@ function _fwDashRender(){
   var cols=[{k:'type',l:'Type'},{k:'name',l:'Name'}];
   if(fwHasMultiAcct) cols.push({k:'_accountId',l:'Account'});
   cols.push({k:'vpc',l:'VPC'},{k:'rules',l:'Rules'},{k:'severity',l:'Compliance'},{k:'edits',l:'Edits',nosort:true});
-  h+='<table class="fw-dash-table"><thead><tr>';
-  cols.forEach(function(c){
-    var cls='';if(!c.nosort&&_fwDashState.sort===c.k) cls=_fwDashState.sortDir==='asc'?' sort-asc':' sort-desc';
-    h+='<th'+(c.nosort?'':' data-fw-sort="'+c.k+'"')+' class="'+cls+'">'+c.l+'</th>';
-  });
-  h+='</tr></thead><tbody>';
-
   // Group rows if groupBy is set
   var gb=_fwDashState.groupBy;
   var groups=[];
@@ -12258,6 +11890,13 @@ function _fwDashRender(){
     h+='</div>';
   }
 
+  h+='<div class="udash-table-scroll" tabindex="0" role="region" aria-label="Scrollable data table"><table class="fw-dash-table"><thead><tr>';
+  cols.forEach(function(c){
+    var cls='';if(!c.nosort&&_fwDashState.sort===c.k) cls=_fwDashState.sortDir==='asc'?' sort-asc':' sort-desc';
+    h+='<th'+(c.nosort?'':' data-fw-sort="'+c.k+'"')+' class="'+cls+'">'+c.l+'</th>';
+  });
+  h+='</tr></thead><tbody>';
+
   groups.forEach(function(g,gi){
     var isCollapsed=!!_fwDashState.collapsed[g.key];
     if(g.label){
@@ -12273,7 +11912,7 @@ function _fwDashRender(){
       }
       var chevron=isCollapsed?'&#9654;':'&#9660;';
       h+='<tr class="fw-group-header'+(isCollapsed?' collapsed':'')+'" id="'+anchorId+'" data-fw-group="'+esc(g.key)+'" data-fw-toggle="'+esc(g.key)+'">';
-      h+='<td colspan="'+cols.length+'"><span class="fw-group-chevron">'+chevron+'</span><span style="font-weight:600">'+esc(g.label)+'</span>'+statBadges+'</td></tr>';
+      h+='<td colspan="'+cols.length+'"><span class="fw-group-chevron" aria-hidden="true">'+chevron+'</span><button type="button" class="fw-group-name" aria-expanded="'+String(!isCollapsed)+'">'+esc(g.label)+'</button>'+statBadges+'</td></tr>';
     }
     if(!isCollapsed){
       g.rows.forEach(function(x){
@@ -12282,13 +11921,13 @@ function _fwDashRender(){
         var sevColor=r.comp?({CRITICAL:'#dc2626',HIGH:'#f59e0b',MEDIUM:'#3b82f6',LOW:'#10b981'}[r.comp.worst]||'transparent'):'transparent';
         h+='<tr class="'+trCls+'" style="cursor:pointer;border-left-color:'+sevColor+'" data-fw-idx="'+idx+'">';
         h+='<td><span class="fw-type-badge '+r.type+'">'+(r.type==='sg'?'SG':r.type==='nacl'?'NACL':'RT')+'</span></td>';
-        h+='<td><span class="fw-link" data-fw-action="open" data-fw-type="'+r.type+'" data-fw-id="'+esc(r.id)+'" data-fw-vpc="'+esc(r.vpc||'')+'">'+esc(r.name)+'</span>';
-        if(r.desc) h+='<br><span style="font-size:10px;color:var(--text-muted)">'+esc(r.desc.substring(0,60))+'</span>';
+        h+='<td><button type="button" class="fw-link" data-fw-action="open" data-fw-type="'+r.type+'" data-fw-id="'+esc(r.id)+'" data-fw-vpc="'+esc(r.vpc||'')+'">'+esc(r.name)+'</button>';
+        if(r.desc) h+='<span class="fw-resource-description">'+esc(r.desc)+'</span>';
         h+='</td>';
         if(fwHasMultiAcct) h+='<td>'+_acctPill(r._accountId)+'</td>';
         var vpcObj=(_rlCtx.vpcs||[]).find(function(v){return v.VpcId===r.vpc});
         var vpcLabel=vpcObj?gn(vpcObj,r.vpc):(r.vpc||'--');
-        h+='<td><span class="fw-link" data-fw-action="zoom-vpc" data-fw-vpc="'+esc(r.vpc||'')+'">'+esc(vpcLabel)+'</span></td>';
+        h+='<td><button type="button" class="fw-link" data-fw-action="zoom-vpc" data-fw-vpc="'+esc(r.vpc||'')+'">'+esc(vpcLabel)+'</button></td>';
         h+='<td>'+r.rulesLabel+'</td>';
         if(r.comp){
           h+='<td><span class="sev-badge sev-'+r.comp.worst+'" style="font-size:10px;padding:2px 6px">'+r.comp.worst+'</span> <span style="font-size:10px;color:var(--text-muted)">'+r.comp.count+'</span></td>';
@@ -12304,7 +11943,7 @@ function _fwDashRender(){
       });
     }
   });
-  h+='</tbody></table>';
+  h+='</tbody></table></div>';
 
   body.innerHTML=h;
 
@@ -12317,7 +11956,9 @@ function _fwDashRender(){
     tr.addEventListener('click',function(){
       var key=this.dataset.fwToggle;
       _fwDashState.collapsed[key]=!_fwDashState.collapsed[key];
+      const groupId=this.id;
       _fwDashRender();
+      document.getElementById(groupId)?.querySelector('.fw-group-name')?.focus({preventScroll:true});
     });
   });
 
@@ -12383,6 +12024,7 @@ function _fwWireCards(container){
       var f=this.dataset.card;
       _fwDashState.cardFilter=(_fwDashState.cardFilter===f)?null:f;
       _fwDashRender();
+      container.querySelector(f?'.fw-summary-card[data-card="'+f+'"]':'.fw-summary-card:not([data-card])')?.focus({preventScroll:true});
     });
   });
 }
@@ -12610,7 +12252,7 @@ function _resolveNetworkPosition(type, id, ctx){
     ecKeys.forEach(function(vid){var arr=ecMap instanceof Map?ecMap.get(vid):ecMap[vid];(arr||[]).forEach(function(c){if(c.CacheClusterId===id) ecVpc=vid})});
     // ElastiCache SGs stored as SecurityGroups array
     var ecSgs=((ec2.SecurityGroups||[]).map(function(s){return _sgById.get(s.SecurityGroupId||s)}).filter(Boolean));
-    // Find subnet via VPC — pick first private subnet in that VPC
+    // Find subnet via VPC / pick first private subnet in that VPC
     var ecSid=null;
     if(ecVpc)(ctx.subnets||[]).forEach(function(s){if(!ecSid&&s.VpcId===ecVpc&&!(ctx.pubSubs&&ctx.pubSubs.has(s.SubnetId))) ecSid=s.SubnetId});
     if(!ecSid&&ecVpc)(ctx.subnets||[]).forEach(function(s){if(!ecSid&&s.VpcId===ecVpc) ecSid=s.SubnetId});
@@ -12649,7 +12291,7 @@ function _resolveClickTarget(el){
     if(tree&&tree[resIdx]){
       var res=tree[resIdx];
       if(res.type==='EC2') return {type:'instance',id:res.rid||''};
-      if(res.type==='ALB') return {type:'alb',id:res.rid||res.name};
+      if(['ALB','NLB','GWLB','LB'].includes(res.type)) return {type:'alb',id:res.rid||res.name};
       if(res.type==='RDS') return {type:'rds',id:res.rid||res.name};
       if(res.type==='FN') return {type:'lambda',id:res.rid||res.name};
       if(res.type==='ECS') return {type:'ecs',id:res.rid||res.name};
@@ -12697,7 +12339,7 @@ function _traceInternetToResource(target, config, ctx, opts){
     path.push({hop:hopN++,type:'target',id:tgtPos.name||target.id,action:'block',detail:'Blocked by NACL',subnetId:tgtPos.subnetId});
     return {path:path,blocked:{hop:hopN-2,reason:'NACL denies inbound from Internet',suggestion:'Add NACL inbound rule allowing '+config.protocol+'/'+config.port+' from 0.0.0.0/0'}};
   }
-  // SG inbound check — in discovery mode, skip SG when no SG data attached
+  // SG inbound check / in discovery mode, skip SG when no SG data attached
   var sgOpts=opts&&opts.discovery?{assumeAllow:true}:null;
   var sgIn=evaluateSG(tgtPos.sgs,'inbound',config.protocol,config.port,'0.0.0.0/0',sgOpts);
   path.push({hop:hopN++,type:'sg-inbound',id:'Target SG',action:sgIn.action,detail:'Security Group inbound from Internet',rule:sgIn.rule});
@@ -12714,7 +12356,7 @@ function _traceResourceToInternet(source, config, ctx, opts){
   var srcPos=_resolveNetworkPosition(source.type, source.id, ctx);
   if(!srcPos) return {path:[{hop:1,type:'error',id:'-',action:'block',detail:'Cannot resolve source'}],blocked:{hop:1,reason:'Source not found'}};
   path.push({hop:hopN++,type:'source',id:srcPos.name||source.id,action:'allow',detail:'Source: '+(srcPos.name||source.id)+' ('+source.type+')',subnetId:srcPos.subnetId});
-  // SG outbound check — in discovery mode, skip SG when no SG data attached
+  // SG outbound check / in discovery mode, skip SG when no SG data attached
   var sgOpts=opts&&opts.discovery?{assumeAllow:true}:null;
   var sgOut=evaluateSG(srcPos.sgs,'outbound',config.protocol,config.port,'0.0.0.0/0',sgOpts);
   path.push({hop:hopN++,type:'sg-outbound',id:'Source SG',action:sgOut.action,detail:'SG outbound to Internet',rule:sgOut.rule});
@@ -13067,7 +12709,7 @@ function _renderFlowDetail(){
   var dpSub=document.getElementById('dpSub');
   var dpBody=document.getElementById('dpBody');
   dpTitle.textContent='Traffic Flow Trace';
-  dpSub.textContent=_flowConfig.protocol.toUpperCase()+'/'+_flowConfig.port+(_flowBlocked?' \u2014 BLOCKED':' \u2014 ALLOWED');
+  dpSub.textContent=_flowConfig.protocol.toUpperCase()+'/'+_flowConfig.port+(_flowBlocked?' (blocked)':' (allowed)');
   var h='<div class="flow-panel">';
   h+='<h4>Hop-by-Hop Trace</h4>';
   h+='<div style="margin-bottom:10px;font-size:10px;color:var(--text-muted)">Protocol: <span style="color:var(--accent-cyan)">'+_flowConfig.protocol.toUpperCase()+'</span> &nbsp; Port: <span style="color:var(--accent-cyan)">'+_flowConfig.port+'</span></div>';
@@ -13188,7 +12830,7 @@ function _hopTypeLabel(type){
   return labels[type]||type;
 }
 
-// _escHtml defined above at notes module — reuse global
+// _escHtml defined above at notes module / reuse global
 
 function _stepForward(){
   if(!_flowPath||_flowPath.length===0) return;
@@ -13427,7 +13069,7 @@ function _renderMultiFlowDetail(){
   dpBody.scrollTop=0;
   dpTitle.textContent='Multi-Hop Traffic Trace';
   var anyBlocked=_flowLegs.some(function(l){return l.status==='blocked'});
-  dpSub.textContent=_flowLegs.length+' legs'+(anyBlocked?' \u2014 BLOCKED':' \u2014 ALL ALLOWED');
+  dpSub.textContent=_flowLegs.length+' legs'+(anyBlocked?' (blocked)':' (all allowed)');
   var h='<div class="flow-panel">';
   // Waypoint chain visualization
   h+='<div style="margin-bottom:12px">';
@@ -13543,12 +13185,12 @@ document.getElementById('flowBtn').addEventListener('click',function(){
   else enterFlowMode();
 });
 document.getElementById('flowExitBtn').addEventListener('click',exitFlowMode);
-document.getElementById('flowStepBack').addEventListener('click',_stepBack);
-document.getElementById('flowStepFwd').addEventListener('click',_stepForward);
+document.getElementById('flowStepBack').addEventListener('click',event=>{event.stopPropagation();_stepBack()});
+document.getElementById('flowStepFwd').addEventListener('click',event=>{event.stopPropagation();_stepForward()});
 
 // #endregion FLOW TRACING
 // #region FLOW ANALYSIS
-// === FLOW ANALYSIS — AUTO-DISCOVERY ENGINE ===
+// === FLOW ANALYSIS / AUTO-DISCOVERY ENGINE ===
 // _flowAnalysisMode, _flowAnalysisCache, _faDashState, _faDashRows moved to flow-analysis.js module
 // discoverTrafficFlows moved to flow-analysis.js module
 
@@ -13583,7 +13225,7 @@ function _renderFlowAnalysisOverlay(mode){
 
 function _renderTierBadges(faG){
   var colors={internetFacing:'#10b981',bastionOnly:'#22d3ee',fullyPrivate:'#8b5cf6',database:'#f59e0b'};
-  // Deduplicate by subnet — one badge per (subnet, tier) to avoid hundreds of overlapping dots
+  // Deduplicate by subnet / one badge per (subnet, tier) to avoid hundreds of overlapping dots
   var subTierSeen=new Set();
   Object.keys(_flowAnalysisCache.accessTiers).forEach(function(tier){
     (_flowAnalysisCache.accessTiers[tier]||[]).forEach(function(ref){
@@ -13716,7 +13358,7 @@ function _renderIngressArrows(faG){
 
 // === Flow Pathing Engine ===
 // Data-driven pathing: every path drawn FROM→TO in traffic direction.
-// No animation-direction hacks — direction is baked into the SVG `d` attribute.
+// No animation-direction hacks / direction is baked into the SVG `d` attribute.
 
 const FP_GR=20;           // gateway circle radius (matches topology-renderer GR)
 const FP_TRUNK_OFFSET=20; // base distance from subnet edge to first trunk
@@ -13896,7 +13538,7 @@ function _layoutFlowPaths(gwGroups){
 }
 
 // Layer 3: Render path segments as SVG elements.
-// Every d attribute is FROM→TO — animation is always 'normal'.
+// Every d attribute is FROM→TO / animation is always 'normal'.
 function _renderFlowSegments(faG,segments){
   segments.forEach(function(seg){
     var p=faG.append('path').attr('class',seg.cssClass).attr('d',seg.d);
@@ -13909,7 +13551,7 @@ function _renderFlowSegments(faG,segments){
 }
 
 // Draw an L-shaped flow arrow between two points.
-// from/to: {x,y} — start and end positions
+// from/to: {x,y} / start and end positions
 // opts: {cssClass, marker}
 function _drawFlowHop(faG,from,to,opts){
   if(!from||!to) return;
@@ -13917,7 +13559,7 @@ function _drawFlowHop(faG,from,to,opts){
   var marker=opts.marker||null;
   var d;
   if(Math.abs(from.y-to.y)<3||Math.abs(from.x-to.x)<3){
-    // Nearly aligned — straight line
+    // Nearly aligned / straight line
     d='M'+from.x+','+from.y+' L'+to.x+','+to.y;
   } else {
     // Stepped orthogonal: horizontal → vertical → horizontal through midpoint
@@ -13930,8 +13572,8 @@ function _drawFlowHop(faG,from,to,opts){
 }
 
 // Draw a backbone + drops + internet icon connecting gateways to the internet.
-// gwPositions: [{gid, cx, cy}] — gateway icon centers
-// inetPos: {x,y} or null — internet node center
+// gwPositions: [{gid, cx, cy}] / gateway icon centers
+// inetPos: {x,y} or null / internet node center
 // opts: {color, backboneCls, dropCls, arrowMarker, backboneYOffset, inbound}
 function _drawFlowBackbone(faG,gwPositions,inetPos,opts){
   if(!gwPositions||gwPositions.length===0) return;
@@ -14000,12 +13642,12 @@ function _drawBusTopology(faG,opts){
   var subs=opts.subnets;
   if(!subs||subs.length===0) return;
   var tx=opts.trunkX;
-  // Compute trunk Y range — always includes gateway to prevent dead ends
+  // Compute trunk Y range / always includes gateway to prevent dead ends
   var ys=subs.map(function(s){return s.cy});
   if(opts.gwPos) ys.push(opts.gwPos.y);
   var startY=opts.trunkStartY!=null?Math.min(opts.trunkStartY,Math.min.apply(null,ys)):Math.min.apply(null,ys);
   var endY=opts.trunkEndY!=null?Math.max(opts.trunkEndY,Math.max.apply(null,ys)):Math.max.apply(null,ys);
-  // 1. Vertical trunk — split at gateway Y so dashes converge toward the gateway
+  // 1. Vertical trunk / split at gateway Y so dashes converge toward the gateway
   var gwY=opts.gwPos?opts.gwPos.y:null;
   if(gwY!=null&&startY<gwY&&endY>gwY){
     // Split: upper half (top→gwY, dashes flow down) + lower half (bottom→gwY, dashes flow up)
@@ -14015,7 +13657,7 @@ function _drawBusTopology(faG,opts){
     var lo=faG.append('path').attr('class',opts.pathClass).attr('d',lowerD);
     if(opts.trunkStyle){Object.keys(opts.trunkStyle).forEach(function(k){up.style(k,opts.trunkStyle[k]);lo.style(k,opts.trunkStyle[k])})}
   } else {
-    // Single segment — draw toward gateway end if trunkReverse set
+    // Single segment / draw toward gateway end if trunkReverse set
     var trunkD=opts.trunkReverse?('M'+tx+','+endY+' L'+tx+','+startY):('M'+tx+','+startY+' L'+tx+','+endY);
     var trunkPath=faG.append('path').attr('class',opts.pathClass).attr('d',trunkD);
     if(opts.trunkStyle){Object.keys(opts.trunkStyle).forEach(function(k){trunkPath.style(k,opts.trunkStyle[k])})}
@@ -14174,7 +13816,7 @@ function _renderEgressArrows(faG){
   if(inetCircle2){var ib2=inetCircle2.getBBox();inetPos2={x:ib2.x+ib2.width/2,y:ib2.y+ib2.height/2}}
   var gwPosList2=[];
   graph.internetGids.forEach(function(gid){
-    if(gid.startsWith('nat')) return; // NAT routes through IGW — skip to avoid overlapping drops
+    if(gid.startsWith('nat')) return; // NAT routes through IGW / skip to avoid overlapping drops
     var gwNode2=document.querySelector('.gw-node[data-gwid="'+gid+'"]');
     var gwCircle2=gwNode2?gwNode2.querySelector('circle'):null;
     if(!gwCircle2) return;
@@ -14318,7 +13960,7 @@ function _renderFlowAnalysisPanel(){
   var _warnParts=[];
   if(!d.hasSgData) _warnParts.push('SG associations');
   if(!d.hasNaclEgress) _warnParts.push('NACL egress rules');
-  if(_warnParts.length) h+='<div style="padding:6px 8px;margin-bottom:10px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);border-radius:4px;font-size:9px;color:#fbbf24;font-family:Segoe UI,system-ui,sans-serif">'+_warnParts.join(' & ')+' missing — results based on available topology data</div>';
+  if(_warnParts.length) h+='<div style="padding:6px 8px;margin-bottom:10px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);border-radius:4px;font-size:9px;color:#fbbf24;font-family:Segoe UI,system-ui,sans-serif">'+_warnParts.join(' & ')+' missing. Results use the available topology data.</div>';
   // === TIERS section ===
   if(mode==='tiers'||mode==='all'){
     h+='<h4>Access Tiers</h4>';
@@ -14483,7 +14125,7 @@ function _renderFlowAnalysisPanel(){
       });
     }
   });
-  // Wire "Trace ↗" bridge buttons — exit analysis, enter trace with pre-filled source/target
+  // Wire "Trace ↗" bridge buttons / exit analysis, enter trace with pre-filled source/target
   dpBody.querySelectorAll('.fa-trace-btn').forEach(function(btn){
     btn.addEventListener('click',function(e){
       e.stopPropagation();
@@ -14556,7 +14198,8 @@ document.getElementById('flowAnalysisBtn').addEventListener('click',function(){
 });
 document.getElementById('faExitBtn').addEventListener('click',exitFlowAnalysis);
 document.querySelectorAll('.fa-mode-pill').forEach(function(pill){
-  pill.addEventListener('click',function(){
+  pill.addEventListener('click',function(event){
+    event.stopPropagation();
     _setFlowAnalysisMode(pill.getAttribute('data-fa-mode'));
   });
 });
@@ -14604,7 +14247,7 @@ var _flowCtxTarget=null;
         if(_flowMode) exitFlowMode();
         if(_flowAnalysisMode) exitFlowAnalysis();
         enterFlowMode(); // no preset source
-        // Store preset target — next source click will auto-advance
+        // Store preset target / next source click will auto-advance
         _flowCtxPresetTarget=ref;
       } else if(action==='analyze'){
         if(_flowMode) exitFlowMode();
@@ -14792,7 +14435,7 @@ function _renderFaDash(closeFn){
     return av<bv?-dir:av>bv?dir:0;
   });
   // --- Paginate ---
-  var perPage=st.perPage<=0?filtered.length:st.perPage;
+  var perPage=st.perPage<=0?Math.max(1,filtered.length):st.perPage;
   var totalPages=Math.max(1,Math.ceil(filtered.length/perPage));
   st.page=Math.min(Math.max(1,st.page),totalPages);
   var start=(st.page-1)*perPage;
@@ -14876,7 +14519,7 @@ document.getElementById('faDashBtn').addEventListener('click',function(){
 // === DIFF / CHANGE DETECTION ===
 // Pure diff logic (normalizeResource, normalizeSG, classifyChange, _fieldDiff,
 // computeDiff, _diffResName, _DIFF_KEYS, _DIFF_VOLATILE, _DIFF_STRUCTURAL)
-// extracted to src/exports/diff-logic.js — available at runtime via window._core
+// extracted to src/exports/diff-logic.js / available at runtime via window._core
 var _diffMode=false;
 var _diffBaseline=null;
 var _diffResults=null;
@@ -14898,7 +14541,17 @@ function enterDiffMode(baselineData){
   if(!_rlCtx){_showToast('Render a map first before comparing');return}
   let baseCtx=null;
   // Parse baseline - could be an awsmap project file or raw rlCtx
-  if(baselineData._format==='awsmap'&&baselineData.textareas){
+  if(baselineData._format==='awsmap' && baselineData.multiViewMode && Array.isArray(baselineData.accounts)){
+    baseCtx={};
+    for(const account of baselineData.accounts.filter(a=>a.visible!==false)){
+      const source=_buildCtxFromTextareas(account.textareas||{});
+      for(const [kind,resources] of Object.entries(source)){
+        const rows=baseCtx[kind]||(baseCtx[kind]=[]);
+        for(const row of resources)rows.push({...row,
+          _accountId:row._accountId||account.id,_region:row._region||account.folderRegion||account.region});
+      }
+    }
+  } else if(baselineData._format==='awsmap'&&baselineData.textareas){
     // Re-parse textarea data to build an rlCtx-like object
     baseCtx=_buildCtxFromTextareas(baselineData.textareas);
   } else if(baselineData.vpcs||baselineData.subnets){
@@ -14906,9 +14559,12 @@ function enterDiffMode(baselineData){
   } else {
     _showToast('Unable to parse baseline data');return;
   }
+  let result;
+  try { result=computeDiff(baseCtx,_rlCtx); }
+  catch(error){_showToast('Comparison unavailable: '+error.message,'warn');return}
   _diffBaseline=baseCtx;
   _diffBaseline._srcName=baselineData._srcName||baselineData.accountLabel||'baseline';
-  _diffResults=computeDiff(baseCtx,_rlCtx);
+  _diffResults=result;
   _diffMode=true;
   _diffFilter='all';
   // Show banner
@@ -15016,12 +14672,14 @@ function _applyDiffOverlay(){
 
   // Apply added overlay
   _diffResults.added.forEach(item=>{
+    if(item.sharedKey)return;
     const sel=_diffKeyToSelector(item.type,item.key);
     const els=g.querySelectorAll(sel);
     els.forEach(el=>d3.select(el).classed('diff-added',true));
   });
   // Apply modified overlay
   _diffResults.modified.forEach(item=>{
+    if(item.sharedKey)return;
     const sel=_diffKeyToSelector(item.type,item.key);
     const els=g.querySelectorAll(sel);
     els.forEach(el=>d3.select(el).classed('diff-modified',true));
@@ -15029,13 +14687,15 @@ function _applyDiffOverlay(){
   // Apply unchanged overlay when filter is 'changes'
   if(_diffFilter==='changes'){
     _diffResults.unchanged.forEach(item=>{
-      const sel=_diffKeyToSelector(item.type,item.key);
+      if(item.sharedKey)return;
+    const sel=_diffKeyToSelector(item.type,item.key);
       const els=g.querySelectorAll(sel);
       els.forEach(el=>d3.select(el).classed('diff-unchanged',true));
     });
   }
-  // For removed resources, try to find them — if not rendered, add ghost markers
+  // For removed resources, try to find them / if not rendered, add ghost markers
   _diffResults.removed.forEach(item=>{
+    if(item.sharedKey)return;
     const sel=_diffKeyToSelector(item.type,item.key);
     const els=g.querySelectorAll(sel);
     if(els.length){
@@ -15070,19 +14730,23 @@ function _diffFmtValFull(v){
 }
 
 // Type-aware property renderer for diff detail panel
-// All values are escaped via esc() before insertion — safe for display
+// All values are escaped via esc() before insertion / safe for display
+function _diffPropertyTable(title,columns,rows){
+  return '<h4>'+esc(title)+'</h4><table class="record-rules"><thead><tr>'+
+    columns.map(c=>'<th scope="col">'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map(row=>'<tr>'+row.map(value=>'<td>'+_detailFactValue(value)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+
 function _diffPropsHtml(type,res){
   if(!res) return '';
-  var h='';
+  const fields=[];
+  let h='';
   function kv(label,val){
-    if(val===undefined||val===null||val==='') return;
-    h+='<div class="dp-kv"><span class="k">'+esc(label)+'</span><span class="v">'+esc(String(val))+'</span></div>';
+    if(val!==undefined&&val!==null&&val!=='')fields.push([label,_detailFactValue(val)]);
   }
   function tags(r){
-    var t=r.Tags||r.TagSet||[];
-    if(!t.length) return;
-    var th=t.map(function(tg){return '<span style="background:rgba(139,92,246,.15);border:1px solid rgba(139,92,246,.3);padding:1px 5px;border-radius:3px;margin:1px;color:#c4b5fd">'+esc(tg.Key)+'<span style="color:#a78bfa">=</span>'+esc(tg.Value)+'</span>'}).join(' ');
-    h+='<div style="margin-top:6px;font-size:calc(9px * var(--txt-scale,1) * var(--dp-txt-scale,1));color:var(--text-muted);display:flex;flex-wrap:wrap;gap:2px;align-items:center"><span style="margin-right:4px;font-weight:600">Tags:</span> '+th+'</div>';
+    const list=r.Tags||r.TagSet||[];
+    if(list.length)h+='<h4>Tags</h4>'+_detailFactList(list.map(tag=>[tag.Key,_detailFactValue(tag.Value)]));
   }
   switch(type){
     case 'vpcs':
@@ -15118,27 +14782,25 @@ function _diffPropsHtml(type,res){
       kv('Description',res.Description);kv('VPC',res.VpcId);
       kv('Inbound Rules',(res.IpPermissions||[]).length);
       kv('Outbound Rules',(res.IpPermissionsEgress||[]).length);
-      if(res.IpPermissions&&res.IpPermissions.length){
-        h+='<div style="margin-top:6px;font-size:calc(9px * var(--txt-scale,1) * var(--dp-txt-scale,1));font-weight:600;color:var(--accent-cyan);text-transform:uppercase;letter-spacing:.5px">Inbound Rules</div>';
-        res.IpPermissions.forEach(function(p){
-          var proto=p.IpProtocol==='-1'?'All':p.IpProtocol;
-          var port=p.FromPort===p.ToPort?(p.FromPort||'All'):((p.FromPort||0)+'-'+(p.ToPort||0));
-          var src=(p.IpRanges||[]).map(function(r){return r.CidrIp}).concat((p.UserIdGroupPairs||[]).map(function(g){return g.GroupId})).join(', ')||'N/A';
-          h+='<div class="dp-row" style="border-left:3px solid var(--accent-green);padding-left:8px;margin:2px 0;font-size:calc(9px * var(--txt-scale,1) * var(--dp-txt-scale,1))"><span class="a">'+esc(proto)+':'+esc(String(port))+'</span> ← '+esc(src)+'</div>';
+      if(res.IpPermissions?.length){
+        const rows=res.IpPermissions.map(rule=>{
+          const ports=rule.FromPort==null?'All':rule.FromPort===rule.ToPort?rule.FromPort:[rule.FromPort,rule.ToPort].join('–');
+          const sources=[...(rule.IpRanges||[]).map(r=>r.CidrIp),...(rule.Ipv6Ranges||[]).map(r=>r.CidrIpv6),
+            ...(rule.UserIdGroupPairs||[]).map(r=>r.GroupId),...(rule.PrefixListIds||[]).map(r=>r.PrefixListId)].filter(Boolean);
+          return [rule.IpProtocol==='-1'?'All':rule.IpProtocol,ports,sources.join(', ')];
         });
+        h+=_diffPropertyTable('Inbound Rules',['Protocol','Ports','Source'],rows);
       }
       tags(res);break;
     case 'rts':
       kv('Route Table ID',res.RouteTableId);kv('VPC',res.VpcId);
       kv('Routes',(res.Routes||[]).length);
       kv('Associations',(res.Associations||[]).length);
-      if(res.Routes&&res.Routes.length){
-        h+='<div style="margin-top:6px;font-size:calc(9px * var(--txt-scale,1) * var(--dp-txt-scale,1));font-weight:600;color:var(--accent-cyan);text-transform:uppercase;letter-spacing:.5px">Routes</div>';
-        res.Routes.forEach(function(r){
-          var dest=r.DestinationCidrBlock||r.DestinationPrefixListId||'?';
-          var tgt=r.GatewayId||r.NatGatewayId||r.VpcPeeringConnectionId||r.NetworkInterfaceId||r.TransitGatewayId||'local';
-          h+='<div class="dp-row" style="border-left:3px solid var(--accent-blue);padding-left:8px;margin:2px 0;font-size:calc(9px * var(--txt-scale,1) * var(--dp-txt-scale,1))">'+esc(dest)+' → '+esc(tgt)+' <span class="k">'+esc(r.State||'')+'</span></div>';
-        });
+      if(res.Routes?.length){
+        const rows=res.Routes.map(r=>[r.DestinationCidrBlock||r.DestinationIpv6CidrBlock||r.DestinationPrefixListId,
+          r.GatewayId||r.NatGatewayId||r.VpcPeeringConnectionId||r.NetworkInterfaceId||r.TransitGatewayId||r.InstanceId||
+          r.VpcEndpointId||r.EgressOnlyInternetGatewayId||r.LocalGatewayId||r.CarrierGatewayId||r.CoreNetworkArn,r.State]);
+        h+=_diffPropertyTable('Routes',['Destination','Target','State'],rows);
       }
       tags(res);break;
     case 'nacls':
@@ -15174,17 +14836,17 @@ function _diffPropsHtml(type,res){
       if(azs) kv('AZs',azs);
       tags(res);break;
     case 'rdsInstances':
-      kv('DB Instance',res.DBInstanceIdentifier);kv('Engine',res.Engine+' '+(res.EngineVersion||''));
-      kv('Class',res.DBInstanceClass);kv('Storage',res.AllocatedStorage+'GB '+(res.StorageType||''));
+      kv('DB Instance',res.DBInstanceIdentifier);kv('Engine',[res.Engine,res.EngineVersion].filter(Boolean).join(' '));
+      kv('Class',res.DBInstanceClass);kv('Storage',[res.AllocatedStorage==null?'':res.AllocatedStorage+' GB',res.StorageType].filter(Boolean).join(' '));
       kv('Multi-AZ',res.MultiAZ);kv('Status',res.DBInstanceStatus);
       kv('AZ',res.AvailabilityZone);
-      if(res.Endpoint) kv('Endpoint',res.Endpoint.Address+':'+(res.Endpoint.Port||''));
+      if(res.Endpoint) kv('Endpoint',[res.Endpoint.Address,res.Endpoint.Port].filter(value=>value!=null).join(':'));
       kv('VPC',res.DBSubnetGroup?res.DBSubnetGroup.VpcId:'');
       tags(res);break;
     case 'lambdaFns':
       kv('Function',res.FunctionName);kv('Runtime',res.Runtime);
-      kv('Memory',res.MemorySize+'MB');kv('Timeout',res.Timeout+'s');
-      kv('Handler',res.Handler);kv('Code Size',Math.round((res.CodeSize||0)/1024)+'KB');
+      kv('Memory',res.MemorySize==null?'':res.MemorySize+' MB');kv('Timeout',res.Timeout==null?'':res.Timeout+' s');
+      kv('Handler',res.Handler);kv('Code Size',res.CodeSize==null?'':Math.round(res.CodeSize/1024)+' KB');
       kv('Last Modified',res.LastModified);
       if(res.VpcConfig&&res.VpcConfig.VpcId) kv('VPC',res.VpcConfig.VpcId);
       tags(res);break;
@@ -15194,7 +14856,7 @@ function _diffPropsHtml(type,res){
       kv('Task Definition',res.taskDefinition);kv('Status',res.status);
       tags(res);break;
     case 'ecacheClusters':
-      kv('Cluster ID',res.CacheClusterId);kv('Engine',res.Engine+' '+(res.EngineVersion||''));
+      kv('Cluster ID',res.CacheClusterId);kv('Engine',[res.Engine,res.EngineVersion].filter(Boolean).join(' '));
       kv('Node Type',res.CacheNodeType);kv('Nodes',res.NumCacheNodes);
       kv('Status',res.CacheClusterStatus);
       kv('AZ',res.PreferredAvailabilityZone);
@@ -15203,16 +14865,16 @@ function _diffPropsHtml(type,res){
       kv('Cluster',res.ClusterIdentifier);kv('Node Type',res.NodeType);
       kv('Nodes',res.NumberOfNodes);kv('Status',res.ClusterStatus);
       kv('DB Name',res.DBName);kv('VPC',res.VpcId);
-      if(res.Endpoint) kv('Endpoint',res.Endpoint.Address+':'+(res.Endpoint.Port||''));
+      if(res.Endpoint) kv('Endpoint',[res.Endpoint.Address,res.Endpoint.Port].filter(value=>value!=null).join(':'));
       tags(res);break;
     case 'peerings':
       kv('Peering ID',res.VpcPeeringConnectionId);
       kv('Status',res.Status?res.Status.Code:'');
-      if(res.RequesterVpcInfo) kv('Requester VPC',res.RequesterVpcInfo.VpcId+' ('+res.RequesterVpcInfo.CidrBlock+')');
-      if(res.AccepterVpcInfo) kv('Accepter VPC',res.AccepterVpcInfo.VpcId+' ('+res.AccepterVpcInfo.CidrBlock+')');
+      if(res.RequesterVpcInfo) kv('Requester VPC',[res.RequesterVpcInfo.VpcId,res.RequesterVpcInfo.CidrBlock].filter(Boolean).join(' · '));
+      if(res.AccepterVpcInfo) kv('Accepter VPC',[res.AccepterVpcInfo.VpcId,res.AccepterVpcInfo.CidrBlock].filter(Boolean).join(' · '));
       tags(res);break;
   }
-  return h;
+  return (fields.length?_detailFactList(fields):'')+h;
 }
 
 function _diffTypeLabel(type){
@@ -15226,88 +14888,50 @@ function _diffTypeLabel(type){
 
 // Opens the detail panel with full diff information for a resource
 // All content is escaped before insertion for safe display
+function _diffChangesSection(fields){
+  if(!fields?.length)return '';
+  const body=fields.map(f=>{
+    const values=[['Baseline',f.old],['Current',f.new]].map(([label,value])=>[label,
+      value===undefined?'<span class="record-unknown">Not present</span>':
+        value===''?'<span class="record-unknown">Empty string</span>':esc(_diffFmtValFull(value))]);
+    return '<div class="record-group"><h4>'+esc(f.field)+' <span class="record-meta">'+esc(f.kind)+'</span></h4>'+_detailFactList(values)+'</div>';
+  }).join('');
+  const structural=fields.filter(f=>f.kind==='structural').length;
+  return _detailSection('Changes',structural+' structural, '+(fields.length-structural)+' metadata',body,true);
+}
+
+function _diffDetailSections(item,category){
+  const sections=[];
+  if(category==='modified')sections.push(_diffChangesSection(item.fields));
+  const records=category==='modified'?[['Current',item.resource],['Baseline',item.baseline]]:
+    [[category==='removed'?'Baseline':'Current',item.resource||item.baseline]];
+  for(const [state,record] of records){
+    if(!record)continue;
+    const properties=_diffPropsHtml(item.type,record);
+    if(properties)sections.push(_detailSection(state+' properties','',properties,category!=='modified'));
+  }
+  for(const [state,record] of records){
+    if(!record)continue;
+    const json='<pre class="record-json" tabindex="0" aria-label="'+state+' JSON">'+esc(JSON.stringify(record,null,2))+'</pre>';
+    sections.push(_detailSection(state+' JSON','',json,false));
+  }
+  return '<div class="resource-detail-sections diff-record">'+sections.join('')+'</div>';
+}
+
 function _openDiffDetail(item,category){
-  var dp=document.getElementById('detailPanel');
-  var dpTitle=document.getElementById('dpTitle');
-  var dpSub=document.getElementById('dpSub');
-  var dpBody=document.getElementById('dpBody');
-  var badgeCls=category;
-  var badgeText=category.toUpperCase();
-  var res=item.resource||item.baseline||null;
-  var typeLabel=_diffTypeLabel(item.type);
-  dpTitle.textContent='';
-  dpTitle.appendChild(document.createTextNode(item.name+' '));
-  var badge=document.createElement('span');badge.className='dp-diff-badge '+badgeCls;badge.textContent=badgeText;
-  dpTitle.appendChild(badge);
-  dpSub.textContent='';
-  var copySpan=document.createElement('span');copySpan.className='copyable';copySpan.dataset.copy=item.key;copySpan.textContent=item.key;
-  dpSub.appendChild(copySpan);dpSub.appendChild(document.createTextNode(' | '+typeLabel));
-  var h='';
-  function sec(title,count,bodyHtml,startOpen){
-    return '<div class="dp-section"><div class="dp-sec-hdr'+(startOpen?'':' collapsed')+'" onclick="this.classList.toggle(\'collapsed\');this.nextElementSibling.classList.toggle(\'hidden\')"><span class="dp-sec-title">'+esc(title)+'</span><span><span class="dp-sec-count">'+esc(count)+'</span><span class="dp-sec-arr">&#9660;</span></span></div><div class="dp-sec-body'+(startOpen?'':' hidden')+'">'+bodyHtml+'</div></div>';
-  }
-  // CHANGES section (modified only)
-  if(category==='modified'&&item.fields&&item.fields.length){
-    var cb='';
-    item.fields.forEach(function(f){
-      cb+='<div class="dp-diff-change">';
-      cb+='<span class="dc-field">'+esc(f.field)+'</span>';
-      cb+='<span class="dc-kind '+f.kind+'">'+f.kind+'</span>';
-      cb+='<div class="dc-vals">';
-      if(typeof f.old==='undefined'){
-        cb+='<span class="dc-new">+ '+esc(_diffFmtValFull(f.new))+'</span>';
-      } else if(typeof f.new==='undefined'){
-        cb+='<span class="dc-old">- '+esc(_diffFmtValFull(f.old))+'</span>';
-      } else {
-        cb+='<span class="dc-old">'+esc(_diffFmtValFull(f.old))+'</span>';
-        cb+='<span class="dc-arrow">→</span>';
-        cb+='<span class="dc-new">'+esc(_diffFmtValFull(f.new))+'</span>';
-      }
-      cb+='</div></div>';
-    });
-    var structCount=item.fields.filter(function(f){return f.kind==='structural'}).length;
-    var metaCount=item.fields.length-structCount;
-    var countLabel=item.fields.length+' change'+(item.fields.length>1?'s':'')+' ('+structCount+' structural, '+metaCount+' metadata)';
-    h+=sec('Changes',countLabel,cb,true);
-  }
-  // PROPERTIES section
-  if(res){
-    var propsHtml=_diffPropsHtml(item.type,res);
-    if(propsHtml){
-      var propLabel=category==='removed'?'Properties (baseline)':'Properties (current)';
-      h+=sec(propLabel,'',propsHtml,category!=='modified');
-    }
-  }
-  // BASELINE PROPERTIES (modified only — show old state)
-  if(category==='modified'&&item.baseline){
-    var baseProps=_diffPropsHtml(item.type,item.baseline);
-    if(baseProps) h+=sec('Baseline Properties','',baseProps,false);
-  }
-  // RAW JSON section
-  if(res){
-    var jsonHtml='';
-    if(category==='modified'&&item.baseline){
-      jsonHtml='<div style="font-size:calc(8px * var(--txt-scale,1) * var(--dp-txt-scale,1));font-weight:600;color:#ef4444;margin-bottom:2px">BASELINE</div>';
-      jsonHtml+='<div class="dp-diff-json" style="max-height:200px;margin-bottom:8px">'+esc(JSON.stringify(item.baseline,null,2))+'</div>';
-      jsonHtml+='<div style="font-size:calc(8px * var(--txt-scale,1) * var(--dp-txt-scale,1));font-weight:600;color:#10b981;margin-bottom:2px">CURRENT</div>';
-      jsonHtml+='<div class="dp-diff-json" style="max-height:200px">'+esc(JSON.stringify(item.resource,null,2))+'</div>';
-    } else {
-      jsonHtml='<div class="dp-diff-json">'+esc(JSON.stringify(res,null,2))+'</div>';
-    }
-    h+=sec('Raw JSON','',jsonHtml,false);
-  }
-  dpBody.textContent='';
-  dpBody.insertAdjacentHTML('beforeend',h);
+  const dp=document.getElementById('detailPanel');
+  document.getElementById('dpTitle').innerHTML=esc(item.name)+' <span class="dp-diff-badge '+esc(category)+'">'+esc(category)+'</span>';
+  document.getElementById('dpSub').innerHTML='<button type="button" class="record-link copyable" data-copy="'+esc(item.key)+
+    '" title="Copy resource ID">'+esc(item.key)+'</button> · '+esc(_diffTypeLabel(item.type));
+  document.getElementById('dpBody').innerHTML=_diffDetailSections(item,category);
+  document.getElementById('dpExpandAll').style.display='';
+  document.getElementById('dpCollapseAll').style.display='';
+  document.getElementById('dpTraceFrom').style.display='none';
+  window._dpTraceCtx=null;
+  _navStack=[];_lastRlType=null;
+  _updateBreadcrumbs(null);
   dp.classList.add('open');
-  if(typeof applyDpScale==='function') applyDpScale();
-  // Copyable elements
-  dpBody.querySelectorAll('.copyable').forEach(function(el){
-    el.addEventListener('click',function(e){
-      e.stopPropagation();navigator.clipboard.writeText(this.dataset.copy);
-      var t=document.querySelector('.copy-toast');
-      if(t){t.textContent='Copied!';t.classList.add('show');setTimeout(function(){t.classList.remove('show')},1200)}
-    });
-  });
+  applyDpScale();
 }
 
 function _toggleDiffFilter(){
@@ -15323,9 +14947,9 @@ function _exportDiffReport(){
   const report={
     generated:new Date().toISOString(),
     summary:{added:_diffResults.total.added,removed:_diffResults.total.removed,modified:_diffResults.total.modified,unchanged:_diffResults.total.unchanged},
-    added:_diffResults.added.map(i=>({type:i.type,key:i.key,name:i.name})),
-    removed:_diffResults.removed.map(i=>({type:i.type,key:i.key,name:i.name})),
-    modified:_diffResults.modified.map(i=>({type:i.type,key:i.key,name:i.name,hasStructural:i.hasStructural,fields:i.fields.map(f=>({field:f.field,kind:f.kind}))}))
+    added:_diffResults.added.map(i=>({type:i.type,key:i.key,name:i.name,scope:i.scopeLabel})),
+    removed:_diffResults.removed.map(i=>({type:i.type,key:i.key,name:i.name,scope:i.scopeLabel})),
+    modified:_diffResults.modified.map(i=>({type:i.type,key:i.key,name:i.name,scope:i.scopeLabel,hasStructural:i.hasStructural,fields:i.fields.map(f=>({field:f.field,kind:f.kind}))}))
   };
   const blob=new Blob([JSON.stringify(report,null,2)],{type:'application/json'});
   downloadBlob(blob,'diff-report-'+new Date().toISOString().slice(0,10)+'.json');
@@ -15337,7 +14961,7 @@ function _exportDiffReport(){
 function _diffResVpc(item){
   var res=item.resource||item.baseline;
   if(!res) return {id:'',name:''};
-  var vid=res.VpcId||'';
+  var vid=res.VpcId||res.VpcConfig?.VpcId||res.DBSubnetGroup?.VpcId||'';
   if(!vid&&item.type==='vpcs') vid=res.VpcId||item.key||'';
   if(!vid) return {id:'',name:''};
   var vn=vid;
@@ -15357,19 +14981,19 @@ function _buildDiffFlatRows(){
   var rows=[];
   _diffResults.added.forEach(function(item){
     var vpc=_diffResVpc(item);
-    rows.push({category:'added',type:item.type,key:item.key,name:item.name,vpcId:vpc.id,vpcName:vpc.name,fields:[],hasStructural:false,resource:item.resource,baseline:null});
+    rows.push({category:'added',type:item.type,key:item.key,scopeLabel:item.scopeLabel,sharedKey:item.sharedKey,name:item.name,vpcId:vpc.id,vpcName:vpc.name,fields:[],hasStructural:false,resource:item.resource,baseline:null});
   });
   _diffResults.removed.forEach(function(item){
     var vpc=_diffResVpc(item);
-    rows.push({category:'removed',type:item.type,key:item.key,name:item.name,vpcId:vpc.id,vpcName:vpc.name,fields:[],hasStructural:false,resource:null,baseline:item.resource});
+    rows.push({category:'removed',type:item.type,key:item.key,scopeLabel:item.scopeLabel,sharedKey:item.sharedKey,name:item.name,vpcId:vpc.id,vpcName:vpc.name,fields:[],hasStructural:false,resource:null,baseline:item.resource});
   });
   _diffResults.modified.forEach(function(item){
     var vpc=_diffResVpc(item);
-    rows.push({category:'modified',type:item.type,key:item.key,name:item.name,vpcId:vpc.id,vpcName:vpc.name,fields:item.fields||[],hasStructural:item.hasStructural,resource:item.resource,baseline:item.baseline});
+    rows.push({category:'modified',type:item.type,key:item.key,scopeLabel:item.scopeLabel,sharedKey:item.sharedKey,name:item.name,vpcId:vpc.id,vpcName:vpc.name,fields:item.fields||[],hasStructural:item.hasStructural,resource:item.resource,baseline:item.baseline});
   });
   _diffResults.unchanged.forEach(function(item){
     var vpc=_diffResVpc(item);
-    rows.push({category:'unchanged',type:item.type,key:item.key,name:item.name,vpcId:vpc.id,vpcName:vpc.name,fields:[],hasStructural:false,resource:null,baseline:null});
+    rows.push({category:'unchanged',type:item.type,key:item.key,scopeLabel:item.scopeLabel,sharedKey:item.sharedKey,name:item.name,vpcId:vpc.id,vpcName:vpc.name,fields:[],hasStructural:false,resource:null,baseline:null});
   });
   return rows;
 }
@@ -15417,12 +15041,12 @@ function _closeDiffDash(){
 
 function _populateDiffSnapPicker(){
   var sel=document.getElementById('diffSnapPicker');
-  sel.innerHTML='<option value="">— pick snapshot —</option>';
+  sel.innerHTML='<option value="">Select a snapshot</option>';
   _snapshots.forEach(function(snap,i){
     var opt=document.createElement('option');
     opt.value=i;
     var d=new Date(snap.timestamp);
-    opt.textContent=(snap.label||snap.accountLabel||'Snap '+(i+1))+' — '+d.toLocaleDateString()+' '+d.toLocaleTimeString();
+    opt.textContent=(snap.label||snap.accountLabel||'Snap '+(i+1))+' / '+d.toLocaleDateString()+' '+d.toLocaleTimeString();
     sel.appendChild(opt);
   });
 }
@@ -15451,7 +15075,7 @@ function _renderDiffDash(){
   // --- Row count ---
   document.getElementById('diffDashRowCount').textContent=filtered.length+' of '+_diffFlatRows.length;
   // --- Paginate ---
-  var perPage=st.perPage<=0?filtered.length:st.perPage;
+  var perPage=st.perPage<=0?Math.max(1,filtered.length):st.perPage;
   var totalPages=Math.max(1,Math.ceil(filtered.length/perPage));
   st.page=Math.min(st.page,totalPages);
   var start=(st.page-1)*perPage;
@@ -15488,9 +15112,9 @@ function _renderDiffDash(){
       // Name
       h+='<td class="dd-name">'+esc(row.name)+'</td>';
       // Key
-      h+='<td class="dd-key">'+esc(row.key)+'</td>';
+      h+='<td class="dd-key">'+esc(row.key)+(row.scopeLabel?'<br>'+esc(row.scopeLabel):'')+'</td>';
       // VPC
-      h+='<td class="dd-key">'+esc(row.vpcName||'—')+'</td>';
+      h+='<td class="dd-key">'+esc(row.vpcName||'Unknown')+'</td>';
       // Changes
       if(isModified){
         var sc=row.fields.filter(function(f){return f.kind==='structural'}).length;
@@ -15500,11 +15124,11 @@ function _renderDiffDash(){
         if(mc) parts.push('<span class="dd-changes-meta">'+mc+' metadata</span>');
         h+='<td class="dd-changes">'+parts.join(', ')+'</td>';
       } else {
-        h+='<td class="dd-changes" style="color:var(--text-muted)">—</td>';
+        h+='<td class="dd-changes" style="color:var(--text-muted)">Not available</td>';
       }
       // Actions
       h+='<td class="dd-actions">';
-      if(row.category!=='unchanged') h+='<button class="dd-jump-btn" data-dd-jump="'+esc(row.key)+'">Jump</button>';
+      if(row.category!=='unchanged'&&!row.sharedKey) h+='<button class="dd-jump-btn" data-dd-jump="'+esc(row.key)+'">Jump</button>';
       if(row.category!=='unchanged') h+='<button class="dd-detail-btn" data-dd-detail="'+globalIdx+'">Detail</button>';
       h+='</td></tr>';
       // Expandable row for field diffs
@@ -15618,7 +15242,7 @@ function _getDiffFilteredRows(){
   if(st.sort!=='none'){
     filtered.sort(function(a,b){
       var cmp=0;
-      if(st.sort==='status') cmp=(_CAT_ORDER[a.category]||9)-(_CAT_ORDER[b.category]||9);
+      if(st.sort==='status') cmp=(_CAT_ORDER[a.category]??9)-(_CAT_ORDER[b.category]??9);
       else if(st.sort==='type') cmp=_diffTypeLabel(a.type).localeCompare(_diffTypeLabel(b.type));
       else if(st.sort==='name') cmp=(a.name||'').localeCompare(b.name||'');
       else if(st.sort==='key') cmp=(a.key||'').localeCompare(b.key||'');
@@ -15654,9 +15278,11 @@ async function _exportDiffXlsx(){
     if(ws1['A4']) ws1['A4'].s=window._core.xlsxHeaderStyle();
     if(ws1['B4']) ws1['B4'].s=window._core.xlsxHeaderStyle();
     XLSX.utils.book_append_sheet(wb,ws1,'Summary');
-    // Details sheet — all resources
+    // Details sheet / all resources
     var detailRows=[['Status','Type','Name','Key','VPC','Changes','Fields Changed']];
     var rows=_diffFlatRows||_buildDiffFlatRows();
+    const withScopes=rows.some(row=>row.sharedKey);
+    if(withScopes)detailRows[0].push('Resource scope');
     rows.forEach(function(r){
       var fieldStr='';
       if(r.fields.length){
@@ -15667,12 +15293,15 @@ async function _exportDiffXlsx(){
           return parts.join(' ');
         }).join('\n');
       }
-      detailRows.push([r.category.toUpperCase(),_diffTypeLabel(r.type),r.name,r.key,r.vpcName||'',r.fields.length||'',fieldStr]);
+      const cells=[r.category.toUpperCase(),_diffTypeLabel(r.type),r.name,r.key,r.vpcName||'',r.fields.length||'',fieldStr];
+      if(withScopes)cells.push(r.scopeLabel||'');
+      detailRows.push(cells);
     });
     var ws2=XLSX.utils.aoa_to_sheet(detailRows);
     ws2['!cols']=[{wch:12},{wch:18},{wch:28},{wch:28},{wch:20},{wch:10},{wch:60}];
     // Style header row
-    var headerCols='ABCDEFG';
+    if(withScopes)ws2['!cols'].push({wch:40});
+    var headerCols=withScopes?'ABCDEFGH':'ABCDEFG';
     for(let i=0;i<headerCols.length;i++){
       var addr=headerCols[i]+'1';
       if(ws2[addr]) ws2[addr].s=window._core.xlsxHeaderStyle();
@@ -15722,7 +15351,7 @@ document.getElementById('diffFileInput').addEventListener('change',async functio
     _showToast('Diff import is too large (max '+_formatBytes(_MAX_IMPORT_BYTES)+')','warn');
     return;
   }
-  // Single .awsmap file — use directly
+  // Single .awsmap file / use directly
   if(files.length===1&&/\.awsmap$/i.test(files[0].name)){
     try{
       var text=await files[0].text();
@@ -15745,7 +15374,7 @@ document.getElementById('diffFileInput').addEventListener('change',async functio
       }
     }catch(ex){/* fall through to multi-file handling */}
   }
-  // Multiple JSON files — match each to a textarea slot and build diff context
+  // Multiple JSON files / match each to a textarea slot and build diff context
   var textareas={};
   var matched=0,skipped=[];
   for(let i=0;i<files.length;i++){
@@ -15779,7 +15408,7 @@ document.getElementById('diffDashSearch').addEventListener('input',function(){_d
 document.getElementById('diffTypeFilter').addEventListener('change',function(){_diffDashState.typeFilter=this.value;_diffDashState.page=1;_renderDiffDash()});
 document.getElementById('diffVpcFilter').addEventListener('change',function(){_diffDashState.vpcFilter=this.value;_diffDashState.page=1;_renderDiffDash()});
 document.getElementById('diffKindFilter').addEventListener('change',function(){_diffDashState.kindFilter=this.value;_diffDashState.page=1;_renderDiffDash()});
-document.getElementById('diffPerPage').addEventListener('change',function(){_diffDashState.perPage=parseInt(this.value)||50;_diffDashState.page=1;_renderDiffDash()});
+document.getElementById('diffPerPage').addEventListener('change',function(){_diffDashState.perPage=Number(this.value);_diffDashState.page=1;_renderDiffDash()});
 document.getElementById('diffPagePrev').addEventListener('click',function(){if(_diffDashState.page>1){_diffDashState.page--;_renderDiffDash()}});
 document.getElementById('diffPageNext').addEventListener('click',function(){
   var pp=_diffDashState.perPage<=0?(_diffFlatRows?_diffFlatRows.length:1):_diffDashState.perPage;
@@ -15846,7 +15475,7 @@ const _UDASH_TABS = [
     return true;
   }, render:function(){ _renderIAMTab(); }},
   {id:'compliance', label:'Compliance', color:'#22d3ee', icon:'', prereq:function(){
-    if(_importedReportData&&_complianceFindings.length) return true;
+    if(_importedReportData && (_importedReportData.findingsCount>0 || _importedReportData.enabledModules?.includes('compliance')))return true;
     if(!_rlCtx){_showToast('Render map data first','warn');return false}
     return true;
   }, render:function(){ _renderCompDash(); }},
@@ -15868,6 +15497,7 @@ const _UDASH_TABS = [
     return _inventoryData.length>0;
   }, render:function(){ _renderInventoryTab(); }},
   {id:'posture', label:'Security Posture', color:'#14b8a6', icon:'', prereq:function(){
+    if(_importedReportData?.postureSnapshots?.length)return true;
     if(!_rlCtx){_showToast('Render map data first','warn');return false}
     return true;
   }, render:function(){ _renderPostureDash(); }},
@@ -15878,134 +15508,36 @@ const _UDASH_TABS = [
 // All content is derived from parsed AWS API responses (not user-provided HTML).
 // Values are escaped via esc() before insertion.
 function _renderPostureDash(){
-  const body=document.getElementById('udashBody');if(!body)return;
-  const ctx=_rlCtx;if(!ctx)return;
-  const _pRegion=_detectRegionFromCtx(ctx);
-  function svcLink(type,label){var url=_awsConsoleUrl(type,'_',_pRegion);if(!url)return esc(label);return '<a href="'+esc(url)+'" target="_blank" rel="noopener" class="posture-svc-link" title="Open in AWS Console">'+esc(label)+' <span class="posture-ext-icon">&#8599;</span></a>'}
-  const trails=ctx.cloudtrailTrails||[];
-  const gd=ctx.guarddutyDetectors||[];
-  const fl=ctx.flowLogs||[];
-  const cwa=ctx.cwAlarms||[];
-  const rec=ctx.configRecorders||[];
-  const rules=ctx.configRules||[];
-  const sh=ctx.securityHubStds||[];
-  const aa=ctx.accessAnalyzers||[];
-  const keys=ctx.kmsKeys||[];
-  const secs=ctx.secrets||[];
-  const ssm=ctx.ssmParams||[];
-  const ecr=ctx.ecrRepos||[];
-  const logs=ctx.logGroups||[];
-  const apis=ctx.apiGateways||[];
-  const sns=ctx.snsTopics||[];
-  const sqs=ctx.sqsQueues||[];
-  const vpcs=ctx.vpcs||[];
-
-  function status(ok,partial,label){
-    if(ok)return '<span class="posture-badge posture-green">PASS</span>';
-    if(partial)return '<span class="posture-badge posture-yellow">PARTIAL</span>';
-    if(label==='gray')return '<span class="posture-badge posture-gray">N/A</span>';
-    return '<span class="posture-badge posture-red">FAIL</span>';
+  const body=document.getElementById('udashBody');
+  const account=_udashAcctFilter||'all';
+  const rows=reportPostureRows(_rlCtx,account);
+  if(!rows.length){body.textContent='No posture assessment available for this scope.';return}
+  const scoped=key=>_rptFilterByAccount(_rlCtx?.[key]||[],account);
+  const region=_detectRegionFromCtx({subnets:scoped('subnets')});
+  function svcLink(type,label){
+    const url=_rlCtx && _awsConsoleUrl(type,'_',region);
+    return url?'<a href="'+esc(url)+'" target="_blank" rel="noopener" class="posture-svc-link" title="Open in AWS Console">'+
+      esc(label)+' <span class="posture-ext-icon">&#8599;</span></a>':esc(label);
   }
-
-  // Detection & Monitoring
-  var configuredTrails=trails.filter(function(t){return t.IsMultiRegionTrail&&t.LogFileValidationEnabled&&t.KmsKeyId&&t.CloudWatchLogsLogGroupArn});
-  var loggingTrails=trails.filter(function(t){return t.IsLogging===true});
-  var stoppedTrails=trails.filter(function(t){return t.IsLogging===false});
-  var unknownTrails=trails.length-loggingTrails.length-stoppedTrails.length;
-  var trailOk=configuredTrails.some(function(t){return t.IsLogging===true});
-  var trailPartial=trails.some(function(t){return t.IsLogging!==false})&&!trailOk;
-  var trailDetail=trails.length?trails.length+' trail(s); '+configuredTrails.length+' with multi-region, validation, KMS and CloudWatch configured; '+loggingTrails.length+' logging, '+stoppedTrails.length+' stopped'+(unknownTrails?', '+unknownTrails+' logging status unknown':''):'No trails';
-
-  var gdOk=gd.some(function(d){return d.Status==='ENABLED'});
-  var gdDisabled=gd.length>0?(gd[0].Features||[]).filter(function(f){return f.Status==='DISABLED'}).length:0;
-  var gdDetail=gd.length?gd.length+' detector(s)':'No detectors';
-  if(gdOk&&gdDisabled>0)gdDetail+=', '+gdDisabled+' feature(s) disabled';
-
-  var flVpcs=new Set(fl.filter(function(f){return f.ResourceId&&f.ResourceId.startsWith('vpc-')}).map(function(f){return f.ResourceId}));
-  var flCov=vpcs.length?vpcs.filter(function(v){return flVpcs.has(v.VpcId)}).length:0;
-  var flOk=vpcs.length>0&&flCov===vpcs.length;
-  var flDetail=vpcs.length?flCov+' of '+vpcs.length+' VPCs covered':'No VPCs';
-
-  var cwOk=cwa.filter(function(a){return a.StateValue==='OK'}).length;
-  var cwAlarm=cwa.filter(function(a){return a.StateValue==='ALARM'}).length;
-  var cwDetail=cwa.length?cwa.length+' alarm(s): '+cwOk+' OK, '+cwAlarm+' ALARM':'No alarms';
-
-  // Configuration & Compliance
-  var cfgOk=rec.some(function(r){return(r.recordingGroup||{}).allSupported});
-  var cfgDetail=rec.length?rec.length+' recorder(s)':'No recorder';
-  if(cfgOk)cfgDetail+=', all-supported';
-
-  var shOk=sh.length>0;
-  var shDetail=sh.length?sh.length+' standard(s) enabled':'Not enabled';
-
-  var aaOk=aa.some(function(a){return a.status==='ACTIVE'});
-  var aaDetail=aa.length?aa.length+' analyzer(s)':'Not configured';
-
-  var rulesAws=rules.filter(function(r){return(r.Source||{}).Owner==='AWS'}).length;
-  var rulesCust=rules.length-rulesAws;
-  var rulesDetail=rules.length?rules.length+' rule(s): '+rulesAws+' AWS, '+rulesCust+' custom':'No rules';
-
-  // Encryption & Secrets
-  var custKeys=keys.filter(function(k){return k.KeyManager==='CUSTOMER'&&k.KeyState==='Enabled'});
-  var rotKeys=custKeys.filter(function(k){return k.RotationEnabled}).length;
-  var kmsOk=custKeys.length>0&&rotKeys===custKeys.length;
-  var kmsDetail=custKeys.length?rotKeys+' of '+custKeys.length+' customer keys with rotation':'No customer keys';
-
-  var secRot=secs.filter(function(s){return s.RotationEnabled}).length;
-  var secOk=secs.length>0&&secRot===secs.length;
-  var secDetail=secs.length?secRot+' of '+secs.length+' secrets with rotation':'No secrets';
-
-  var ssmSecure=ssm.filter(function(p){return p.Type==='SecureString'}).length;
-  var ssmDetail=ssm.length?ssm.length+' param(s): '+ssmSecure+' SecureString':'No parameters';
-
-  var ecrScan=ecr.filter(function(r){return(r.imageScanningConfiguration||{}).scanOnPush}).length;
-  var ecrImm=ecr.filter(function(r){return r.imageTagMutability==='IMMUTABLE'}).length;
-  var ecrOk=ecr.length>0&&ecrScan===ecr.length&&ecrImm===ecr.length;
-  var ecrPartial=ecr.length>0&&!ecrOk&&(ecrScan>0||ecrImm>0);
-  var ecrDetail=ecr.length?ecr.length+' repo(s): '+ecrScan+' scan, '+ecrImm+' immutable':'No repos';
-
-  var logRet=logs.filter(function(l){return l.retentionInDays}).length;
-  var logOk=logs.length>0&&logRet===logs.length;
-  var logDetail=logs.length?logRet+' of '+logs.length+' with retention policy':'No log groups';
-
-  var h='<div class="posture-grid">';
-  // Column 1
-  h+='<div class="posture-col"><div class="posture-col-title">Detection &amp; Monitoring</div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(trailOk,trailPartial)+' '+svcLink('CloudTrail','CloudTrail')+'</div><div class="posture-card-body">'+esc(trailDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(gdOk,gd.length>0&&!gdOk)+' '+svcLink('GuardDuty','GuardDuty')+'</div><div class="posture-card-body">'+esc(gdDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(flOk,flCov>0&&!flOk)+' '+svcLink('Flow Logs','VPC Flow Logs')+'</div><div class="posture-card-body">'+esc(flDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(cwa.length>0&&cwAlarm===0,cwa.length>0&&cwAlarm>0,cwa.length?'':'gray')+' '+svcLink('CloudWatch Alarms','CloudWatch Alarms')+'</div><div class="posture-card-body">'+esc(cwDetail)+'</div></div>';
-  h+='</div>';
-  // Column 2
-  h+='<div class="posture-col"><div class="posture-col-title">Configuration &amp; Compliance</div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(cfgOk,rec.length>0&&!cfgOk)+' '+svcLink('Config','AWS Config')+'</div><div class="posture-card-body">'+esc(cfgDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(shOk,false)+' '+svcLink('Security Hub','Security Hub')+'</div><div class="posture-card-body">'+esc(shDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(aaOk,aa.length>0&&!aaOk)+' '+svcLink('Access Analyzer','IAM Access Analyzer')+'</div><div class="posture-card-body">'+esc(aaDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(rules.length>0,false,rules.length?'':'gray')+' '+svcLink('Config Rules','Config Rules')+'</div><div class="posture-card-body">'+esc(rulesDetail)+'</div></div>';
-  h+='</div>';
-  // Column 3
-  h+='<div class="posture-col"><div class="posture-col-title">Encryption &amp; Secrets</div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(kmsOk,custKeys.length>0&&!kmsOk,custKeys.length?'':'gray')+' '+svcLink('KMS','KMS Keys')+'</div><div class="posture-card-body">'+esc(kmsDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(secOk,secs.length>0&&!secOk,secs.length?'':'gray')+' '+svcLink('Secrets Manager','Secrets Manager')+'</div><div class="posture-card-body">'+esc(secDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(true,false,ssm.length?'':'gray')+' '+svcLink('SSM Parameters','SSM Parameters')+'</div><div class="posture-card-body">'+esc(ssmDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(ecrOk,ecrPartial,ecr.length?'':'gray')+' '+svcLink('ECR','ECR Repositories')+'</div><div class="posture-card-body">'+esc(ecrDetail)+'</div></div>';
-  h+='<div class="posture-card"><div class="posture-card-hdr">'+status(logOk,logs.length>0&&!logOk,logs.length?'':'gray')+' '+svcLink('CloudWatch Logs','Log Groups')+'</div><div class="posture-card-body">'+esc(logDetail)+'</div></div>';
-  h+='</div></div>';
-  // Footer: integration counts
-  h+='<div class="posture-footer">';
-  if(apis.length)h+='<span class="posture-footer-chip">'+svcLink('API Gateway','API Gateway: '+apis.length)+'</span>';
-  if(sns.length)h+='<span class="posture-footer-chip">'+svcLink('SNS','SNS Topics: '+sns.length)+'</span>';
-  if(sqs.length)h+='<span class="posture-footer-chip">'+svcLink('SQS','SQS Queues: '+sqs.length)+'</span>';
-  h+='</div>';
-  body.innerHTML=h; // Safe: all values escaped via esc(), content from parsed AWS API responses only
+  function card(row){
+    const color={PASS:'green',PARTIAL:'yellow',FAIL:'red'}[row.status]||'gray';
+    const details=row.key==='flowLogs'?row.details.replace(/(\d+ of \d+ VPCs)\b/,'$1 covered'):row.details;
+    return '<div class="posture-card"><div class="posture-card-hdr"><span class="posture-service">'+svcLink(row.type,row.label)+
+      '</span><span class="posture-badge posture-'+color+'">'+esc(row.status)+'</span></div><div class="posture-card-body">'+esc(details)+'</div></div>';
+  }
+  const columns=POSTURE_GROUPS.map(([id,label],i)=>'<section class="posture-col" aria-labelledby="'+id+'"><h2 class="posture-col-title" id="'+id+'">'+
+    esc(label)+'</h2>'+rows.filter(r=>r.group===i).map(card).join('')+'</section>');
+  const integrations=[['apiGateways','API Gateway','API Gateway'],['snsTopics','SNS','SNS Topics'],['sqsQueues','SQS','SQS Queues']];
+  const footer=integrations.map(([key,type,label])=>{const n=scoped(key).length;return n?'<span class="posture-footer-chip">'+svcLink(type,label+': '+n)+'</span>':''});
+  body.innerHTML='<div class="posture-grid">'+columns.join('')+'</div><div class="posture-footer">'+footer.join('')+'</div>';
 }
-function openUnifiedDash(tabId){
+function openUnifiedDash(tabId,refresh=false){
   var tab=_UDASH_TABS.find(function(t){return t.id===tabId});
   if(!tab) return;
   if(!tab.prereq()) return;
   var el=document.getElementById('udash');
   var wasOpen=el.classList.contains('open');
-  if(wasOpen&&tabId===_udashTab) return;
+  if(wasOpen&&tabId===_udashTab&&!refresh) return;
   _udashTab=tabId;
   // Clean shared areas (prevents stale layout classes, hidden toolbars, wrong footers)
   document.getElementById('udashToolbar').textContent='';
@@ -16023,6 +15555,7 @@ function openUnifiedDash(tabId){
 }
 
 function _switchUdashTab(tabId){
+  _stopCardBatches();
   if(tabId===_udashTab) return;
   var tab=_UDASH_TABS.find(function(t){return t.id===tabId});
   if(!tab||!tab.prereq()) return;
@@ -16045,28 +15578,48 @@ function _switchUdashTab(tabId){
   tab.render();
 }
 
+function _renderDashboardViews(){
+  const views=document.getElementById('udashTabs');
+  if(!views.children.length){
+    _UDASH_TABS.forEach(tab=>{
+      const button=document.createElement('button');
+      button.className='udash-tab';
+      button.dataset.view=tab.id;
+      button.style.setProperty('--tab-color',tab.color);
+      button.textContent=tab.label;
+      button.addEventListener('click',()=>_switchUdashTab(tab.id));
+      views.appendChild(button);
+    });
+  }
+  for(const button of views.children){
+    const selected=button.dataset.view===_udashTab;
+    button.classList.toggle('active',selected);
+    button.setAttribute('aria-pressed',String(selected));
+    if(!selected) continue;
+    const viewport=views.getBoundingClientRect(),target=button.getBoundingClientRect();
+    if(target.left<viewport.left) views.scrollLeft+=target.left-viewport.left;
+    else if(target.right>viewport.right) views.scrollLeft+=target.right-viewport.right;
+  }
+}
 function _renderUdashTabs(){
-  _stopCardBatches();
-  var c=document.getElementById('udashTabs');
-  c.textContent='';
-  _UDASH_TABS.forEach(function(t){
-    var btn=document.createElement('button');
-    btn.className='udash-tab'+(t.id===_udashTab?' active':'');
-    btn.style.setProperty('--tab-color',t.color);
-    btn.textContent=t.label;
-    btn.addEventListener('click',function(){_switchUdashTab(t.id)});
-    c.appendChild(btn);
-  });
+  const current = _UDASH_TABS.find(tab => tab.id === _udashTab);
+  document.getElementById('udash').dataset.view = current.id;
+  document.getElementById('udashTitle').textContent = current.label;
+  _renderDashboardViews();
   // Account filter bar
   var bar=document.getElementById('udashAcctBar');
-  var accts=typeof _rptUniqueAccounts==='function'?_rptUniqueAccounts():[];
+  const accts=_rptAccountOptions();
+  if(!accts.some(account=>account.id===_udashAcctFilter))_udashAcctFilter='all';
   if(accts.length<2){bar.style.display='none';_udashAcctFilter='all';return}
+  const focused=bar.contains(document.activeElement)?document.activeElement.dataset.account:null;
   bar.style.display='flex';
   bar.textContent='';
   // "All" button
   var allBtn=document.createElement('button');
   allBtn.className='udash-acct-btn'+(_udashAcctFilter==='all'?' active':'');
   allBtn.textContent='All';
+  allBtn.dataset.account='all';
+  allBtn.setAttribute('aria-pressed',String(_udashAcctFilter==='all'));
   allBtn.addEventListener('click',function(){
     if(_udashAcctFilter==='all') return;
     _udashAcctFilter='all';_renderUdashTabs();_refreshCurrentTab();
@@ -16077,6 +15630,8 @@ function _renderUdashTabs(){
     var btn=document.createElement('button');
     var color=typeof getAccountColor==='function'?getAccountColor(a.id):'';
     btn.className='udash-acct-btn'+(_udashAcctFilter===a.id?' active':'');
+    btn.dataset.account=a.id;
+    btn.setAttribute('aria-pressed',String(_udashAcctFilter===a.id));
     if(color){
       btn.style.setProperty('--acct-bg',color+'22');
       btn.style.setProperty('--acct-fg',color);
@@ -16084,14 +15639,18 @@ function _renderUdashTabs(){
     var dot=document.createElement('span');
     dot.className='acct-dot';
     dot.style.background=color||'var(--text-muted)';
-    btn.appendChild(dot);
-    btn.appendChild(document.createTextNode(a.label||a.id));
+    dot.setAttribute('aria-hidden','true');
+    const label=document.createElement('span');
+    label.className='acct-name';
+    label.textContent=a.label||a.id;
+    btn.append(dot,label);
     btn.addEventListener('click',function(){
       _udashAcctFilter=_udashAcctFilter===a.id?'all':a.id;
       _renderUdashTabs();_refreshCurrentTab();
     });
     bar.appendChild(btn);
   });
+  if(focused) Array.from(bar.children).find(btn=>btn.dataset.account===focused)?.focus();
 }
 
 function _refreshCurrentTab(){
@@ -16106,7 +15665,7 @@ function _refreshCurrentTab(){
 }
 
 function closeUnifiedDash(){
-  _stopCardBatches();
+  if(_compDashState.mapScope){delete _compDashState.mapScope;_compDashState._cachedView=null}
   document.getElementById('udash').classList.remove('open');
   document.getElementById('fwFullPanel').classList.remove('open');
   _udashTab=null;
@@ -16130,11 +15689,11 @@ function _budrScopeIdentity(row){
   if(ids.size===1)scope[0]=Array.from(ids)[0];
   return scope;
 }
-function _budrFindingMatchesAssessment(f,a,assessments=_budrAssessments){
+function _budrFindingMatchesAssessment(f,a){
   if(f.resource!==a.id)return false;
   var declared=_budrScopeIdentity(f);
   var exact=typeof f.overrideKey==='string';
-  var candidates=assessments.filter(function(row){
+  var candidates=_budrAssessments.filter(function(row){
     if(row.id!==f.resource)return false;
     var scope=_budrScopeIdentity(row);
     if(exact)return JSON.stringify(scope)===JSON.stringify(declared);
@@ -16146,21 +15705,6 @@ function _budrFindingMatchesAssessment(f,a,assessments=_budrAssessments){
   // remaining metadata identifies one resource, never every same-name card.
   var keys=new Set(candidates.map(function(row){return JSON.stringify(_budrScopeIdentity(row))}));
   return keys.size===1&&keys.has(JSON.stringify(_budrScopeIdentity(a)));
-}
-function _budrCardFindings(){
-  const resources=new Map();
-  for(const row of _budrAssessments){
-    if(!resources.has(row.id))resources.set(row.id,{rows:[],findings:[]});
-    resources.get(row.id).rows.push(row);
-  }
-  for(const finding of _budrFindings){
-    const group=resources.get(finding.resource);
-    if(group)group.findings.push(finding);
-  }
-  return row=>{
-    const group=resources.get(row.id);
-    return group.findings.filter(f=>_budrFindingMatchesAssessment(f,row,group.rows));
-  };
 }
 function _budrExportData(){
   var assessments=_udashFilterByAccount(_budrAssessments);
@@ -16185,38 +15729,35 @@ function openBUDRDash(){
   _budrDashState={tierFilter:'all',search:'',sort:'tier'};
   openUnifiedDash('budr');
 }
-function _onBUDRResourceClick(event) {
-  const card = event.target.closest('.budr-res');
-  if (!card) return;
-  const form = card.querySelector('.budr-override-form');
-  const button = event.target.closest('button');
-  if (button?.matches('.budr-cfg-btn')) {
-    form.style.display = form.style.display === 'none' ? '' : 'none';
-    card.classList.add('expanded');
-  } else if (button?.matches('.budr-ov-save')) {
-    _saveBUDRCard(form);
-  } else if (button?.matches('.budr-ov-reset')) {
-    resetBUDROverride(form.dataset.overrideKey);
-    _renderBUDRDash();
-    _showToast('Override removed for ' + form.dataset.rid);
-  } else if (event.target.closest('.budr-res-hdr')) {
-    card.classList.toggle('expanded');
+function _renderRecoveryFilters(tb,st,counts,total){
+  const options=[['tier','Recovery tier'],['compliance','Compliance'],['name','Name'],['type','Type']];
+  const sortOptions=options.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('');
+  tb.innerHTML='<div class="ops-filter-fields"><label>Search<input id="budrSearch" type="text" placeholder="Name, ID or type" value="'+esc(st.search)+'"></label>'+
+    '<label>Sort<select id="budrSort">'+sortOptions+'</select></label>'+
+    '<div id="budrPills" class="ops-pills" role="group" aria-label="Recovery tier"></div></div>';
+  const pills=tb.querySelector('#budrPills');
+  const tierOptions=[['all','All'],['protected','Protected'],['partial','Partial'],['at_risk','At Risk']];
+  if(counts.unknown)tierOptions.push(['unknown','Unknown']);
+  for(const [tier,label] of tierOptions){
+    const button=document.createElement('button');
+    button.type='button';button.dataset.tier=tier;
+    button.className='budr-pill'+(st.tierFilter===tier?' active':'');
+    button.setAttribute('aria-pressed',String(st.tierFilter===tier));
+    button.textContent=label+' ('+(tier==='all'?total:counts[tier])+')';
+    button.addEventListener('click',()=>{
+      st.tierFilter=tier;
+      for(const item of pills.children){item.classList.toggle('active',item===button);item.setAttribute('aria-pressed',String(item===button))}
+      _renderBUDRDash(false);
+    });
+    pills.appendChild(button);
   }
+  const sort=tb.querySelector('#budrSort');
+  sort.value=st.sort;
+  sort.onchange=()=>{st.sort=sort.value;_renderBUDRDash(false)};
+  tb.querySelector('#budrSearch').oninput=event=>{st.search=event.target.value;_renderBUDRDash(false)};
 }
 
-function _saveBUDRCard(form) {
-  const key = form.dataset.overrideKey;
-  if (!_budrAssessments.some(a => (a.overrideKey || resourceOverrideKey(a,a.type,a.id)) === key)) return;
-  const strategy = form.querySelector('.budr-ov-strategy').value;
-  const rto = form.querySelector('.budr-ov-rto').value.trim();
-  const rpo = form.querySelector('.budr-ov-rpo').value.trim();
-  _budrOverrides[key] = { strategy, rto: rto || undefined, rpo: rpo || undefined };
-  _reapplyBUDROverrides();
-  _renderBUDRDash();
-  _showToast('Override saved for ' + form.dataset.rid);
-}
-
-function _renderBUDRDash(){
+function _renderBUDRDash(refreshToolbar = true){
   var tb=document.getElementById('udashToolbar');
   var body=document.getElementById('udashBody');
   var footer=document.getElementById('udashFooter');
@@ -16225,28 +15766,9 @@ function _renderBUDRDash(){
   var counts={protected:0,partial:0,at_risk:0};
   _budrFiltered.forEach(function(a){if(a.profile)counts[a.profile.tier]=(counts[a.profile.tier]||0)+1});
   var total=_budrFiltered.length;
-  // Toolbar: search + sort + tier pills
-  var th='<input id="budrSearch" type="text" placeholder="Filter by name, ID, type..." value="'+esc(st.search)+'" style="background:var(--bg-tertiary);border:1px solid var(--border);color:var(--text-primary);padding:4px 10px;border-radius:4px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif;width:200px">';
-  th+='<select id="budrSort" style="background:var(--bg-tertiary);border:1px solid var(--border);color:var(--text-secondary);padding:4px 8px;border-radius:4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif">';
-  th+='<option value="tier"'+(st.sort==='tier'?' selected':'')+'>Sort: Tier</option>';
-  th+='<option value="compliance"'+(st.sort==='compliance'?' selected':'')+'>Sort: Compliance</option>';
-  th+='<option value="name"'+(st.sort==='name'?' selected':'')+'>Sort: Name</option>';
-  th+='<option value="type"'+(st.sort==='type'?' selected':'')+'>Sort: Type</option>';
-  th+='</select>';
-  th+='<div id="budrPills" style="display:flex;gap:4px;margin-left:8px"></div>';
-  tb.innerHTML=th;
-  // Build tier pills
-  var pillBox=document.getElementById('budrPills');
-  [{tier:'all',label:'All ('+total+')'},{tier:'protected',label:'Protected ('+counts.protected+')'},{tier:'partial',label:'Partial ('+counts.partial+')'},{tier:'at_risk',label:'At Risk ('+counts.at_risk+')'}].forEach(function(p){
-    var btn=document.createElement('span');btn.className='budr-pill'+(st.tierFilter===p.tier?' active':'');
-    btn.dataset.tier=p.tier;btn.textContent=p.label;
-    btn.addEventListener('click',function(){st.tierFilter=p.tier;_renderBUDRDash()});pillBox.appendChild(btn);
-  });
-  // Wire toolbar listeners
-  document.getElementById('budrSearch').addEventListener('input',function(){st.search=this.value;_renderBUDRDash()});
-  document.getElementById('budrSort').addEventListener('change',function(){st.sort=this.value;_renderBUDRDash()});
+  if(refreshToolbar) _renderRecoveryFilters(tb,st,counts,total);
   // Filter assessments (account filter first)
-  var items=_budrFiltered.slice();
+  var items=_udashFilterByAccount(_budrAssessments).slice();
   if(st.tierFilter!=='all')items=items.filter(function(a){return a.profile&&a.profile.tier===st.tierFilter});
   if(st.search){var q=st.search.toLowerCase();items=items.filter(function(a){return(a.name||'').toLowerCase().includes(q)||(a.id||'').toLowerCase().includes(q)||(a.type||'').toLowerCase().includes(q)})}
   if(st.sort==='name')items.sort(function(a,b){return(a.name||a.id||'').localeCompare(b.name||b.id||'')});
@@ -16256,54 +15778,55 @@ function _renderBUDRDash(){
   var compCounts={pass:0,warn:0,fail:0,unknown:0};
   _budrFiltered.forEach(function(a){var s=a.compliance?a.compliance.status:'unknown';compCounts[s]=(compCounts[s]||0)+1});
   var h='<div class="budr-summary">';
-  ['protected','partial','at_risk'].forEach(function(tier){
+  const summaryTiers=['protected','partial','at_risk'];
+  if(counts.unknown)summaryTiers.push('unknown');
+  summaryTiers.forEach(function(tier){
     var meta=_BUDR_TIER_META[tier];var c=counts[tier]||0;
     var pct=total>0?Math.round(c/total*100):0;
-    h+='<div class="budr-card '+tier+'" data-tier="'+tier+'">';
-    h+='<div class="bc-count">'+c+'</div>';
-    h+='<div class="bc-label">'+esc(meta.name)+'</div>';
-    h+='<div class="bc-rto">'+pct+'% of resources</div>';
-    h+='</div>';
+    h+='<button type="button" class="budr-card '+tier+'" data-tier="'+tier+'" aria-pressed="'+String(st.tierFilter===tier)+'">';
+    h+='<span class="bc-count">'+c+'</span>';
+    h+='<span class="bc-label">'+esc(meta.name)+'</span>';
+    h+='<span class="bc-rto">'+pct+'% of resources</span>';
+    h+='</button>';
   });
   h+='</div>';
   // Tier compliance summary bar
   if(compCounts.fail||compCounts.warn){
-    h+='<div style="display:flex;gap:8px;padding:6px 12px;margin:0 0 8px;background:var(--bg-tertiary);border-radius:6px;font-family:Segoe UI,system-ui,sans-serif;font-size:10px;align-items:center">';
+    h+='<div class="recovery-coverage">';
     h+='<span style="color:var(--text-muted);font-weight:600">Tier Compliance:</span>';
-    if(compCounts.pass)h+='<span style="color:#22c55e">'+compCounts.pass+' meet target</span>';
-    if(compCounts.warn)h+='<span style="color:#f59e0b">'+compCounts.warn+' warnings</span>';
-    if(compCounts.fail)h+='<span style="color:#ef4444">'+compCounts.fail+' gaps</span>';
+    if(compCounts.pass)h+='<span style="color:var(--success-ink)">'+compCounts.pass+' meet target</span>';
+    if(compCounts.warn)h+='<span style="color:var(--warning-ink)">'+compCounts.warn+' warnings</span>';
+    if(compCounts.fail)h+='<span style="color:var(--critical-ink)">'+compCounts.fail+' gaps</span>';
     h+='</div>';
   }
   // Strategy legend
   h+=_rptBUDRStrategyLegend();
   // Group by tier
-  var groups={protected:[],partial:[],at_risk:[]};
-  const findingsFor=_budrCardFindings();
   const pending=[];
+  var groups={protected:[],partial:[],at_risk:[],unknown:[]};
   items.forEach(function(a){if(a.profile)groups[a.profile.tier].push(a)});
   // Render sections
-  ['at_risk','partial','protected'].forEach(function(tier){
+  ['at_risk','unknown','partial','protected'].forEach(function(tier){
     var grp=groups[tier];if(!grp.length)return;
     var meta=_BUDR_TIER_META[tier];
     var collapsed=tier==='protected';
     h+='<div class="budr-section" data-tier="'+tier+'">';
     h+='<div class="budr-section-hdr'+(collapsed?' collapsed':'')+'">';
     h+='<span class="bs-chevron">\u25BC</span>';
-    h+='<h3 style="color:'+meta.color+'">'+meta.icon+' '+esc(meta.name)+'</h3>';
+    h+='<h3 style="color:'+meta.color+'">'+'<button type="button" class="budr-section-name" aria-expanded="'+String(!collapsed)+'">'+meta.icon+' '+esc(meta.name)+'</button></h3>';
     h+='<span class="bs-count">'+grp.length+' resource'+(grp.length!==1?'s':'')+'</span>';
     h+='</div>';
     h+='<div class="budr-section-body"'+(collapsed?' style="display:none"':'')+'>';
     h+=_cardBatches(grp,tier==='at_risk'?320:50,pending,function(a,i){
-      var h='';
+      let h='';
       var overrideKey=a.overrideKey||resourceOverrideKey(a,a.type,a.id);
-      var findings=findingsFor(a);
+      var findings=_budrFindings.filter(function(f){return _budrFindingMatchesAssessment(f,a)});
       var expanded=tier==='at_risk';
       h+='<div class="budr-res'+(expanded?' expanded':'')+'" data-idx="'+tier+'-'+i+'">';
       h+='<div class="budr-res-hdr">';
       h+='<span class="br-dot '+tier+'"></span>';
       h+='<span class="br-type">'+esc(a.type)+'</span>';
-      h+='<span class="br-name">'+esc(a.name)+'</span>';
+      h+='<button type="button" class="br-name" aria-expanded="'+String(expanded)+'">'+esc(a.name||a.id)+'</button>';
       if(a._accountId||a.account)h+=_acctPill(a._accountId||a.account);
       // Classification tier badge + compliance indicator
       var ct=a.classTier||'low';var cc=a.compliance||{status:'unknown'};
@@ -16312,8 +15835,9 @@ function _renderBUDRDash(){
       var compColor=cc.status==='pass'?'#22c55e':cc.status==='warn'?'#f59e0b':cc.status==='fail'?'#ef4444':'#64748b';
       h+='<span style="font-size:9px;padding:1px 5px;border-radius:3px;background:'+tierColors[ct]+'22;color:'+tierColors[ct]+';border:1px solid '+tierColors[ct]+'44;margin-left:auto">'+ct.toUpperCase()+'</span>';
       h+='<span style="font-size:9px;color:'+compColor+';margin-left:4px" title="'+esc(cc.issues?cc.issues.map(function(i){return i.msg}).join('; '):'')+'">'+compIcon+'</span>';
-      h+='<span class="br-rto" style="margin-left:6px">RTO: '+esc(a.profile.rto)+' | RPO: '+esc(a.profile.rpo)+'</span>';
-      if(a.overridden)h+='<span style="font-size:8px;padding:1px 4px;border-radius:3px;background:rgba(99,102,241,.15);color:#818cf8;margin-left:4px;font-weight:600">✎ OVERRIDE</span>';
+      h+='<span class="br-rto"><span title="Recovery time objective">RTO <strong>'+esc(a.profile.rto)+'</strong></span> '+
+        '<span title="Recovery point objective">RPO <strong>'+esc(a.profile.rpo)+'</strong></span></span>';
+      if(a.overridden)h+='<span class="br-ov-badge">Override</span>';
       h+='<button class="budr-cfg-btn" data-rid="'+esc(a.id)+'" title="Configure strategy override" style="margin-left:4px;background:none;border:1px solid var(--border);border-radius:4px;cursor:pointer;padding:2px 7px;font-size:15px;color:var(--text-muted);line-height:1">⚙</button>';
       h+='</div>';
       h+='<div class="budr-res-body">';
@@ -16345,15 +15869,15 @@ function _renderBUDRDash(){
       var estM=_BUDR_EST_MINUTES[a.profileKey]||{};
       if(estM.rtoWhy||estM.rpoWhy){
         h+='<div style="margin-bottom:6px;padding:4px 8px;background:rgba(99,102,241,.06);border:1px solid rgba(99,102,241,.15);border-radius:4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif">';
-        h+='<div style="color:#818cf8;font-weight:600;margin-bottom:2px">Est. RTO/RPO Justification</div>';
-        if(estM.rtoWhy)h+='<div style="color:var(--text-secondary)"><b>RTO '+esc(a.profile.rto)+'</b> — '+esc(estM.rtoWhy)+'</div>';
-        if(estM.rpoWhy)h+='<div style="color:var(--text-secondary)"><b>RPO '+esc(a.profile.rpo)+'</b> — '+esc(estM.rpoWhy)+'</div>';
+        h+='<div class="budr-estimate-heading" style="font-weight:600;margin-bottom:2px">Est. RTO/RPO Justification</div>';
+        if(estM.rtoWhy)h+='<div style="color:var(--text-secondary)"><b>RTO '+esc(a.profile.rto)+'</b> / '+esc(estM.rtoWhy)+'</div>';
+        if(estM.rpoWhy)h+='<div style="color:var(--text-secondary)"><b>RPO '+esc(a.profile.rpo)+'</b> / '+esc(estM.rpoWhy)+'</div>';
         h+='</div>';
       }
       // Tier compliance details
       if(cc.issues&&cc.issues.length){
         h+='<div style="margin-bottom:6px;padding:4px 8px;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2);border-radius:4px;font-size:10px;font-family:Segoe UI,system-ui,sans-serif">';
-        h+='<div style="color:#ef4444;font-weight:600;margin-bottom:2px">Tier Compliance Gap — '+ct.toUpperCase()+' tier</div>';
+        h+='<div class="budr-gap-heading" style="font-weight:600;margin-bottom:2px">Recovery target gap for '+ct.toUpperCase()+' tier</div>';
         cc.issues.forEach(function(issue){
           h+='<div style="color:var(--text-secondary)">'+esc(issue.msg)+'</div>';
         });
@@ -16370,7 +15894,7 @@ function _renderBUDRDash(){
           var bad=v===false||v===0;
           var cls=good?'good':bad?'bad':'warn';
           var icon=good?'✓':bad?'✗':'!';
-          h+='<span class="budr-sig-badge '+cls+'">'+icon+' '+esc(k)+': '+esc(String(v))+'</span>';
+          h+='<span class="budr-sig-badge '+cls+'">'+icon+' '+esc(k)+': '+esc(v==null?'Unknown':String(v))+'</span>';
         });
         h+='</div>';
       }
@@ -16400,17 +15924,69 @@ function _renderBUDRDash(){
       var bd=hdr.nextElementSibling;
       if(hdr.classList.contains('collapsed')){hdr.classList.remove('collapsed');bd.style.display=''}
       else{hdr.classList.add('collapsed');bd.style.display='none'}
+      hdr.querySelector('.budr-section-name').setAttribute('aria-expanded',String(!hdr.classList.contains('collapsed')));
     });
   });
-  body.querySelectorAll('.budr-section-body').forEach(section =>
-    section.addEventListener('click', _onBUDRResourceClick));
-  _watchCardBatches(body,pending);
+  wireRecoveryCards(body);
+  _watchCardBatches(body, pending, wireRecoveryCards);
+  function wireRecoveryCards(container){
+    // Event: resource card expand
+    container.querySelectorAll('.budr-res-hdr').forEach(function(hdr){
+      hdr.addEventListener('click',function(e){
+        if(e.target.closest('.budr-cfg-btn'))return; // don't toggle when clicking gear
+        const open=hdr.closest('.budr-res').classList.toggle('expanded');
+        hdr.querySelector('.br-name').setAttribute('aria-expanded',String(open));
+      });
+    });
+    // Event: gear button toggles override form
+    container.querySelectorAll('.budr-cfg-btn').forEach(function(btn){
+      btn.addEventListener('click',function(e){
+        e.stopPropagation();
+        var card=btn.closest('.budr-res');
+        var form=card?card.querySelector('.budr-override-form'):null;
+        if(form)form.style.display=form.style.display==='none'?'':'none';
+        // Expand card if not already
+        if(card){card.classList.add('expanded');card.querySelector('.br-name').setAttribute('aria-expanded','true')}
+      });
+    });
+    // Event: save override
+    container.querySelectorAll('.budr-ov-save').forEach(function(btn){
+      btn.addEventListener('click',function(e){
+        e.stopPropagation();
+        var rid=btn.dataset.rid;
+        var form=btn.closest('.budr-override-form');
+        var key=form.dataset.overrideKey;
+        var item=_budrAssessments.find(function(a){return (a.overrideKey||resourceOverrideKey(a,a.type,a.id))===key});
+        if(!item)return;
+        var strategy=form.querySelector('.budr-ov-strategy').value;
+        var rto=form.querySelector('.budr-ov-rto').value.trim();
+        var rpo=form.querySelector('.budr-ov-rpo').value.trim();
+        _budrOverrides[key]={strategy:strategy,rto:rto||undefined,rpo:rpo||undefined};
+        // Re-run enrichment to apply override
+        _reapplyBUDROverrides();
+        _renderBUDRDash();
+        _showToast('Override saved for '+rid);
+      });
+    });
+    // Event: reset override
+    container.querySelectorAll('.budr-ov-reset').forEach(function(btn){
+      btn.addEventListener('click',function(e){
+        e.stopPropagation();
+        var rid=btn.dataset.rid;
+        var form=btn.closest('.budr-override-form');
+        resetBUDROverride(form.dataset.overrideKey);
+        _renderBUDRDash();
+        _showToast('Override removed for '+rid);
+      });
+    });
+  }
   // Event: summary card click = filter
   body.querySelectorAll('.budr-card').forEach(function(card){
     card.addEventListener('click',function(){
       var t=card.dataset.tier;
       st.tierFilter=st.tierFilter===t?'all':t;
       _renderBUDRDash();
+      body.querySelector('.budr-card[data-tier="'+t+'"]')?.focus({preventScroll:true});
     });
   });
   // Footer: item count + export buttons
@@ -16444,13 +16020,10 @@ function _renderBUDRDash(){
   if(xlsxBtn) xlsxBtn.addEventListener('click',async function(){
     var data=_budrExportData();
     if(!data.assessments.length){_showToast('No BUDR data');return}
-    var jsonStr=JSON.stringify(data,null,2);
     _showToast('Generating XLSX report\u2026');
     try{
-      var result=await window.electronAPI.exportBUDRXlsx(jsonStr);
-      if(!result){_showToast('Export cancelled');return}
-      if(result.error){_showToast('Error: '+result.error,'error');return}
-      _showToast('Saved: '+result.path);
+      var savedPath=await window._core.exportBudrWorkbook(data);
+      _showToast(savedPath?'Saved: '+savedPath:'Export cancelled');
     }catch(e){_showToast('XLSX export failed: '+e.message,'error')}
   });
 }
@@ -16470,21 +16043,39 @@ function openGovernanceDashboard(tab){
 var _govToolbarTab=null;
 var _compToolbarTab=null;
 
+function _analysisColumnHeading(column,state){
+  if(column.nosort) return '<th scope="col">'+column.label+'</th>';
+  const selected=state.sort===column.key;
+  const direction=state.sortDir==='asc'?'ascending':'descending';
+  return '<th scope="col" data-sort-col="'+column.key+'"'+(selected?' class="sort-'+state.sortDir+'" aria-sort="'+direction+'"':'')+'>'+
+    '<button class="analysis-sort" type="button">'+column.label+'</button></th>';
+}
+
+function _analysisMetric(label,count,color,detail,filterTier,selected){
+  const content='<h3>'+label+'</h3><span class="gov-tier-count">'+count+'</span>'+
+    (detail?'<span class="gov-tier-meta">'+detail+'</span>':'');
+  const attrs=' class="gov-tier-card" style="--metric-accent:'+color+'"';
+  if(!filterTier) return '<div'+attrs+'>'+content+'</div>';
+  return '<div'+attrs+' data-selected="'+selected+'"><h3><button type="button" class="analysis-metric-filter" data-gov-tier="'+filterTier+
+    '" aria-label="Filter by '+label+' tier" aria-pressed="'+selected+'">'+label+'</button></h3>'+
+    '<span class="gov-tier-count">'+count+'</span><span class="gov-tier-meta">'+detail+'</span></div>';
+}
+
 function _renderClassificationTab(){
   var tb=document.getElementById('udashToolbar');
   var body=document.getElementById('udashBody');
   var footer=document.getElementById('udashFooter');
   var st=_govDashState;
-  // Toolbar — only rebuild on tab switch
+  // Toolbar / only rebuild on tab switch
   if(_govToolbarTab!=='classification'){
     _govToolbarTab='classification';
-    var th='<label>Search</label>';
+    var th='<label for="govSearch">Search</label>';
     th+='<input id="govSearch" type="text" placeholder="Filter by name, type, VPC..." value="'+esc(st.search)+'">';
-    th+='<label>Tier</label>';
+    th+='<label for="govFilter">Tier</label>';
     th+='<select id="govFilter">';
     ['all','critical','high','medium','low'].forEach(function(v){th+='<option value="'+v+'"'+(st.filter===v?' selected':'')+'>'+v.charAt(0).toUpperCase()+v.slice(1)+'</option>'});
     th+='</select>';
-    th+='<label>Per page</label>';
+    th+='<label for="govPerPage">Per page</label>';
     th+='<select id="govPerPage">';
     [25,50,100,0].forEach(function(v){th+='<option value="'+v+'"'+(st.perPage===v?' selected':'')+'>'+(v||'All')+'</option>'});
     th+='</select>';
@@ -16499,14 +16090,11 @@ function _renderClassificationTab(){
   var _clasFiltered=_udashFilterByAccount(_classificationData);
   var counts={critical:0,high:0,medium:0,low:0};
   _clasFiltered.forEach(function(r){counts[r.tier]=(counts[r.tier]||0)+1});
-  var bh='<div class="gov-tier-cards">';
+  var bh='<div class="gov-tier-cards analysis-metrics">';
   [{t:'critical',l:'Critical'},{t:'high',l:'High'},{t:'medium',l:'Medium'},{t:'low',l:'Low'}].forEach(function(d){
     var meta=_TIER_RPO_RTO[d.t];
-    bh+='<div class="gov-tier-card" data-gov-tier="'+d.t+'" style="border-color:'+meta.color+'">';
-    bh+='<h3 style="color:'+meta.color+'">'+d.l+'</h3>';
-    bh+='<div class="gov-tier-count" style="color:'+meta.color+'">'+(counts[d.t]||0)+'</div>';
-    bh+='<div class="gov-tier-meta">RPO: '+meta.rpo+' · RTO: '+meta.rto+'</div>';
-    bh+='</div>';
+    const objectives='RPO '+meta.rpo+' · RTO '+meta.rto;
+    bh+=_analysisMetric(d.l,counts[d.t]||0,meta.color,objectives,d.t,st.filter===d.t);
   });
   bh+='</div>';
   // Build resource→app lookup from registry
@@ -16541,41 +16129,38 @@ function _renderClassificationTab(){
   var hasMultiAcct=items.some(function(r){return!!r._accountId})&&new Set(items.map(function(r){return r._accountId}).filter(Boolean)).size>1;
   var cols=[{key:'name',label:'Resource'},{key:'type',label:'Type'}];
   if(hasMultiAcct) cols.push({key:'_accountId',label:'Account'});
-  cols.push({key:'app',label:'App'},{key:'tier',label:'Tier'},{key:'rpo',label:'RPO',nosort:true},{key:'rto',label:'RTO',nosort:true},{key:'vpcName',label:'VPC'},{key:'auto',label:'Source',nosort:true},{key:'actions',label:'',nosort:true});
-  bh+='<table class="gov-table"><thead><tr>';
-  cols.forEach(function(c){
-    var cls='';if(!c.nosort&&st.sort===c.key) cls=st.sortDir==='asc'?' sort-asc':' sort-desc';
-    bh+='<th'+(c.nosort?'':' data-sort-col="'+c.key+'"')+' class="'+cls+'">'+c.label+'</th>';
-  });
+  cols.push({key:'app',label:'App'},{key:'tier',label:'Tier'},{key:'rpo',label:'RPO',nosort:true},{key:'rto',label:'RTO',nosort:true},{key:'vpcName',label:'VPC'},{key:'auto',label:'Source',nosort:true},{key:'actions',label:'Override tier',nosort:true});
+  bh+='<div class="udash-table-scroll" tabindex="0" role="region" aria-label="Classified resources"><table class="gov-table analysis-table"><caption>Classified resources</caption><thead><tr>';
+  cols.forEach(c=>{bh+=_analysisColumnHeading(c,st)});
   bh+='</tr></thead><tbody>';
-  if(!pageItems.length) bh+='<tr><td colspan="'+cols.length+'" style="text-align:center;padding:30px;color:var(--text-muted)">No resources match filters</td></tr>';
+  if(!pageItems.length) bh+='<tr><td colspan="'+cols.length+'" class="analysis-empty">No resources match filters</td></tr>';
   pageItems.forEach(function(r){
     bh+='<tr>';
-    bh+='<td><span class="gov-res-link" data-rid="'+esc(r.id)+'" style="color:var(--accent-cyan);cursor:pointer">'+esc(r.name)+'</span></td>';
+    bh+='<td><button type="button" class="gov-res-link" data-rid="'+esc(r.id)+'" >'+esc(r.name||r.id)+'</button></td>';
     bh+='<td>'+esc(r.type)+'</td>';
     if(hasMultiAcct) bh+='<td>'+_acctPill(r._accountId)+'</td>';
     var appName=_resAppMap[r.id]||'';
-    bh+='<td style="font-size:10px">'+(appName?'<span style="background:rgba(52,211,153,.12);color:#34d399;padding:1px 6px;border-radius:3px;font-size:9px">'+esc(appName)+'</span>':'<span style="color:var(--text-muted)">—</span>')+'</td>';
+    bh+='<td>'+(appName?'<span style="background:rgba(52,211,153,.12);color:#34d399;padding:2px 6px;border-radius:3px">'+esc(appName)+'</span>':'<span style="color:var(--text-muted)">Not available</span>')+'</td>';
     bh+='<td><span class="gov-tier-badge '+r.tier+'">'+r.tier+'</span></td>';
     bh+='<td>'+esc(r.rpo)+'</td>';
     bh+='<td>'+esc(r.rto)+'</td>';
-    bh+='<td style="font-size:10px;color:var(--text-muted)">'+esc(r.vpcName||'—')+'</td>';
-    bh+='<td style="font-size:9px;color:var(--text-muted)">'+(r.auto?'Auto':'<span style="color:#8b5cf6">Manual</span>')+'</td>';
-    bh+='<td><select class="gov-override-select" data-res-id="'+esc(r.id)+'" data-override-key="'+esc(r.overrideKey||resourceOverrideKey(r,r.type,r.id))+'">';
+    bh+='<td class="analysis-secondary">'+esc(r.vpcName||'Unknown')+'</td>';
+    bh+='<td class="analysis-secondary">'+(r.auto?'Auto':'<span style="color:#8b5cf6">Manual</span>')+'</td>';
+    bh+='<td><select class="gov-override-select" aria-label="Override tier for '+esc(r.name||r.id)+'" data-res-id="'+esc(r.id)+'" data-override-key="'+esc(r.overrideKey||resourceOverrideKey(r,r.type,r.id))+'">';
     ['critical','high','medium','low'].forEach(function(t){bh+='<option value="'+t+'"'+(r.tier===t?' selected':'')+'>'+t+'</option>'});
     bh+='</select></td>';
     bh+='</tr>';
   });
-  bh+='</tbody></table>';
+  bh+='</tbody></table></div>';
   body.innerHTML=bh;
   body.scrollTop=0;
   // Footer
   var fh='<button id="govExportCSV">Export CSV</button>';
   fh+='<button id="govExportJSON">Export JSON</button>';
-  fh+='<span style="margin-left:auto;font-size:10px;color:var(--text-muted)">'+items.length+' of '+_classificationData.length+'</span>';
+  fh+='<span class="analysis-total">'+items.length+' of '+_classificationData.length+'</span>';
   if(totalPages>1){
     fh+='<button id="govPrev"'+(st.page<=1?' disabled':'')+'>← Prev</button>';
-    fh+='<span style="font-size:10px;color:var(--text-muted)">Page '+st.page+' of '+totalPages+'</span>';
+    fh+='<span style="font-size:12px;color:var(--text-muted)">Page '+st.page+' of '+totalPages+'</span>';
     fh+='<button id="govNext"'+(st.page>=totalPages?' disabled':'')+'>Next →</button>';
   }
   footer.innerHTML=fh;
@@ -16584,20 +16169,22 @@ function _renderClassificationTab(){
   if(document.getElementById('govNext')) document.getElementById('govNext').addEventListener('click',function(){st.page++;_renderClassificationTab()});
   // Sort headers
   body.querySelectorAll('th[data-sort-col]').forEach(function(th){
-    th.addEventListener('click',function(){
+    th.addEventListener('click',function(event){
       var col=this.dataset.sortCol;
       if(st.sort===col) st.sortDir=st.sortDir==='asc'?'desc':'asc';
       else{st.sort=col;st.sortDir='asc'}
       st.page=1;_renderClassificationTab();
+      if(event.detail===0) body.querySelector('th[data-sort-col="'+col+'"] button').focus();
     });
   });
   // Tier card clicks
-  body.querySelectorAll('.gov-tier-card[data-gov-tier]').forEach(function(card){
-    card.addEventListener('click',function(){
+  body.querySelectorAll('button[data-gov-tier]').forEach(function(card){
+    card.addEventListener('click',function(event){
       var tier=this.dataset.govTier;
       st.filter=st.filter===tier?'all':tier;
       document.getElementById('govFilter').value=st.filter;
       st.page=1;_renderClassificationTab();
+      if(event.detail===0) body.querySelector('[data-gov-tier="'+tier+'"]').focus();
     });
   });
   // Override selects
@@ -16619,7 +16206,9 @@ function _renderClassificationTab(){
     });
   });
   // Resource name clicks → jump to resource on map and open detail panel
-  body.addEventListener('click',function(e){var el=e.target.closest('.gov-res-link');if(!el)return;e.stopPropagation();var rid=el.dataset.rid;if(!rid)return;closeUnifiedDash();setTimeout(function(){_zoomAndShowDetail(rid)},250)});
+  body.querySelectorAll('.gov-res-link').forEach(button=>button.addEventListener('click',()=>{
+    _zoomAndShowDetail(button.dataset.rid);
+  }));
   // Export
   document.getElementById('govExportCSV').addEventListener('click',function(){
     var rows=[['Resource','Type','App','Tier','RPO','RTO','Classification','VPC']];
@@ -16633,11 +16222,15 @@ function _renderClassificationTab(){
 }
 
 // === APP SUMMARY TAB ===
+let _appDiscoverySource=null;
+const _appDiscoveryTags=new Set();
 function _autoDiscoverApps(){
-  if(_appAutoDiscovered) return;
-  if(!_classificationData.length) return;
+  if (_appAutoDiscovered && _appDiscoverySource === _classificationData) return;
+  if(!_classificationData.length)return;
+  if(!_appAutoDiscovered)_appDiscoveryTags.clear();
   _appAutoDiscovered=true;
-  var seen={};
+  _appDiscoverySource=_classificationData;
+  _appRegistry.forEach(app=>_appDiscoveryTags.add(app.name.toLowerCase()));
   var candidates=['Application','app','App','Service','service','Product','product','Component','component','Project','project'];
   _classificationData.forEach(function(r){
     if(!r.tags) return;
@@ -16645,8 +16238,8 @@ function _autoDiscoverApps(){
       var val=r.tags[tk];
       if(!val) return;
       var key=val.toLowerCase();
-      if(seen[key]) return;
-      seen[key]=true;
+      if(_appDiscoveryTags.has(key))return;
+      _appDiscoveryTags.add(key);
       _appRegistry.push({name:val,pattern:val.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[\s_-]+/g,'[\\s_-]+'),type:'',tier:'',auto:true});
     });
   });
@@ -16664,6 +16257,7 @@ function _matchAppResources(app){
 }
 
 function _buildAppRows(){
+  const limited=_udashAcctFilter!=='all'||_loadedContexts.some(c=>c.visible===false);
   var tierPri={critical:1,high:2,medium:3,low:4};
   return _appRegistry.map(function(app,idx){
     var matched=_udashFilterByAccount(_matchAppResources(app));
@@ -16678,7 +16272,7 @@ function _buildAppRows(){
     var tier=app.tier||bestTier;
     var meta=_TIER_RPO_RTO[tier]||_TIER_RPO_RTO.low;
     return{idx:idx,name:app.name,pattern:app.pattern,type:app.type||'',tier:tier,autoTier:!app.tier,rpo:meta.rpo,rto:meta.rto,count:matched.length,types:Object.keys(types).join(', '),vpcs:Object.keys(vpcs).join(', '),accounts:Object.keys(accts),auto:app.auto};
-  });
+  }).filter(row=>!limited||row.count>0);
 }
 
 function _renderAppSummaryTab(){
@@ -16688,19 +16282,23 @@ function _renderAppSummaryTab(){
   var st=_appSummaryState;
   _autoDiscoverApps();
   // Toolbar
-  var th='<label>Search</label>';
-  th+='<input id="appSearch" type="text" placeholder="Filter apps..." value="'+esc(st.search)+'">';
-  th+='<span style="margin-left:auto;display:flex;gap:6px">';
-  th+='<button id="appDelSelBtn" style="background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);color:#ef4444;padding:4px 12px;border-radius:4px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer;display:none">Delete Selected</button>';
-  th+='<button id="appClearAutoBtn" style="background:none;border:1px solid var(--border);color:var(--text-muted);padding:4px 12px;border-radius:4px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer">Clear Auto</button>';
-  th+='<button id="appAddBtn" style="background:rgba(52,211,153,.15);border:1px solid #34d399;color:#34d399;padding:4px 14px;border-radius:4px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer">+ Add App</button>';
-  th+='</span>';
-  tb.innerHTML=th;
-  document.getElementById('appSearch').addEventListener('input',function(){st.search=this.value;_renderAppSummaryTab()});
-  document.getElementById('appAddBtn').addEventListener('click',function(){st.adding=true;st.editing=-1;_renderAppSummaryTab()});
-  document.getElementById('appClearAutoBtn').addEventListener('click',function(){_appRegistry=_appRegistry.filter(function(a){return!a.auto});_renderAppSummaryTab()});
+  if(_govToolbarTab!=='appsummary'){
+    _govToolbarTab='appsummary';
+    var th='<label for="appSearch">Search</label>';
+    th+='<input id="appSearch" type="text" placeholder="Filter apps..." value="'+esc(st.search)+'">';
+    th+='<span style="margin-left:auto;display:flex;gap:6px">';
+    th+='<button id="appDelSelBtn" style="background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);color:#ef4444;padding:4px 12px;border-radius:4px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer;display:none">Delete Selected</button>';
+    th+='<button id="appClearAutoBtn" style="background:none;border:1px solid var(--border);color:var(--text-muted);padding:4px 12px;border-radius:4px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer">Clear Auto</button>';
+    th+='<button id="appAddBtn" style="background:rgba(52,211,153,.15);border:1px solid #34d399;color:#34d399;padding:4px 14px;border-radius:4px;font-size:11px;font-family:Segoe UI,system-ui,sans-serif;cursor:pointer">+ Add App</button>';
+    th+='</span>';
+    tb.innerHTML=th;
+    document.getElementById('appSearch').addEventListener('input',function(){st.search=this.value;_renderAppSummaryTab()});
+    document.getElementById('appAddBtn').addEventListener('click',function(){st.adding=true;st.editing=-1;_renderAppSummaryTab();document.getElementById('appFormName').focus()});
+    document.getElementById('appClearAutoBtn').addEventListener('click',function(){_appRegistry=_appRegistry.filter(function(a){return!a.auto});_renderAppSummaryTab()});
+  }
   // Build rows
-  var apps=_buildAppRows();
+  var scopedApps=_buildAppRows();
+  var apps=scopedApps;
   if(st.search){var q=st.search.toLowerCase();apps=apps.filter(function(a){return a.name.toLowerCase().indexOf(q)!==-1||(a.type||'').toLowerCase().indexOf(q)!==-1||a.types.toLowerCase().indexOf(q)!==-1})}
   // Sort
   var tierPri={critical:1,high:2,medium:3,low:4};
@@ -16714,76 +16312,68 @@ function _renderAppSummaryTab(){
   // Tier summary cards
   var tierCounts={critical:0,high:0,medium:0,low:0};
   apps.forEach(function(a){tierCounts[a.tier]=(tierCounts[a.tier]||0)+1});
-  var bh='<div class="gov-tier-cards">';
+  var bh='<div class="gov-tier-cards analysis-metrics">';
   [{t:'critical',l:'Critical'},{t:'high',l:'High'},{t:'medium',l:'Medium'},{t:'low',l:'Low'}].forEach(function(d){
     var meta=_TIER_RPO_RTO[d.t];
-    bh+='<div class="gov-tier-card" style="border-color:'+meta.color+'">';
-    bh+='<h3 style="color:'+meta.color+'">'+d.l+'</h3>';
-    bh+='<div class="gov-tier-count" style="color:'+meta.color+'">'+(tierCounts[d.t]||0)+'</div>';
-    bh+='</div>';
+    bh+=_analysisMetric(d.l,tierCounts[d.t]||0,meta.color);
   });
   bh+='</div>';
   // Add/Edit form
   if(st.adding||st.editing>=0){
     var ed=st.editing>=0?_appRegistry[st.editing]:null;
-    bh+='<div style="background:rgba(52,211,153,.06);border:1px solid rgba(52,211,153,.25);border-radius:8px;padding:12px 16px;margin-bottom:12px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">';
-    bh+='<div style="display:flex;flex-direction:column;gap:2px"><label style="font-size:9px;color:var(--text-muted);font-family:Segoe UI,system-ui,sans-serif">App Name</label>';
-    bh+='<input id="appFormName" type="text" placeholder="e.g. Quark" value="'+esc(ed?ed.name:'')+'" style="width:140px;padding:4px 8px;font-size:11px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);font-family:Segoe UI,system-ui,sans-serif"></div>';
-    bh+='<div style="display:flex;flex-direction:column;gap:2px"><label style="font-size:9px;color:var(--text-muted);font-family:Segoe UI,system-ui,sans-serif">Match Pattern <span style="opacity:.5">(regex)</span></label>';
-    bh+='<input id="appFormPattern" type="text" placeholder="auto from name" value="'+esc(ed?ed.pattern:'')+'" style="width:140px;padding:4px 8px;font-size:11px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);font-family:monospace"></div>';
-    bh+='<div style="display:flex;flex-direction:column;gap:2px"><label style="font-size:9px;color:var(--text-muted);font-family:Segoe UI,system-ui,sans-serif">Type</label>';
-    bh+='<input id="appFormType" list="appTypeSuggestions" type="text" placeholder="e.g. Web App" value="'+esc(ed?ed.type:'')+'" style="width:120px;padding:4px 8px;font-size:11px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);font-family:Segoe UI,system-ui,sans-serif">';
+    bh+='<form id="appEditForm" class="analysis-editor"><h3>'+(ed?'Edit application':'Add application')+'</h3>';
+    bh+='<label for="appFormName">App name<input id="appFormName" placeholder="Application name" value="'+esc(ed?ed.name:'')+'" required></label>';
+    bh+='<label for="appFormPattern">Match pattern (regex)<input id="appFormPattern" placeholder="Defaults to app name" value="'+esc(ed?ed.pattern:'')+'"></label>';
+    bh+='<label for="appFormType">Type<input id="appFormType" list="appTypeSuggestions" placeholder="e.g. Web app" value="'+esc(ed?ed.type:'')+'"></label>';
     bh+='<datalist id="appTypeSuggestions">';
-    _APP_TYPE_SUGGESTIONS.forEach(function(t){bh+='<option value="'+t+'">'});
-    bh+='</datalist></div>';
-    bh+='<div style="display:flex;flex-direction:column;gap:2px"><label style="font-size:9px;color:var(--text-muted);font-family:Segoe UI,system-ui,sans-serif">Criticality</label>';
-    bh+='<select id="appFormTier" style="width:110px;padding:4px 8px;font-size:11px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:4px;color:var(--text-primary);font-family:Segoe UI,system-ui,sans-serif">';
-    bh+='<option value=""'+((!ed||!ed.tier)?' selected':'')+'>(auto)</option>';
+    _APP_TYPE_SUGGESTIONS.forEach(function(t){bh+='<option value="'+esc(t)+'">'});
+    bh+='</datalist><label for="appFormTier">Criticality<select id="appFormTier">';
+    bh+='<option value=""'+((!ed||!ed.tier)?' selected':'')+'>Automatic</option>';
     ['critical','high','medium','low'].forEach(function(t){bh+='<option value="'+t+'"'+((ed&&ed.tier===t)?' selected':'')+'>'+t.charAt(0).toUpperCase()+t.slice(1)+'</option>'});
-    bh+='</select></div>';
-    bh+='<button id="appFormSave" style="padding:4px 16px;font-size:11px;background:#34d399;border:none;border-radius:4px;color:#000;cursor:pointer;font-weight:600;font-family:Segoe UI,system-ui,sans-serif">'+(ed?'Update':'Add')+'</button>';
-    bh+='<button id="appFormCancel" style="padding:4px 12px;font-size:11px;background:none;border:1px solid var(--border);border-radius:4px;color:var(--text-muted);cursor:pointer;font-family:Segoe UI,system-ui,sans-serif">Cancel</button>';
-    bh+='</div>';
+    bh+='</select></label><div class="analysis-editor-actions"><button id="appFormSave" type="submit">'+(ed?'Update':'Add')+'</button>';
+    bh+='<button id="appFormCancel" type="button">Cancel</button></div></form>';
   }
   // Table
   var appHasMultiAcct=apps.some(function(a){return a.accounts&&a.accounts.length>0})&&new Set(apps.reduce(function(s,a){return s.concat(a.accounts||[])},[]).filter(Boolean)).size>1;
   var cols=[{key:'name',label:'Application'},{key:'type',label:'Type'}];
   if(appHasMultiAcct) cols.push({key:'accounts',label:'Accounts',nosort:true});
   cols.push({key:'tier',label:'Criticality'},{key:'count',label:'Resources'},{key:'rpo',label:'RPO',nosort:true},{key:'rto',label:'RTO',nosort:true},{key:'actions',label:'',nosort:true});
-  bh+='<table class="gov-table"><thead><tr>';
-  bh+='<th style="width:28px"><input type="checkbox" id="appSelAll" style="cursor:pointer"></th>';
-  cols.forEach(function(c){
-    var cls='';if(!c.nosort&&st.sort===c.key) cls=st.sortDir==='asc'?' sort-asc':' sort-desc';
-    bh+='<th'+(c.nosort?'':' data-sort-col="'+c.key+'"')+' class="'+cls+'">'+c.label+'</th>';
-  });
-  bh+='</tr></thead><tbody>';
-  if(!apps.length) bh+='<tr><td colspan="'+(cols.length+1)+'" style="text-align:center;padding:30px;color:var(--text-muted)">No apps defined — click <b>+ Add App</b> to get started</td></tr>';
-  apps.forEach(function(a){
-    bh+='<tr data-app-idx="'+a.idx+'">';
-    bh+='<td><input type="checkbox" class="app-sel-cb" data-idx="'+a.idx+'" style="cursor:pointer"></td>';
-    bh+='<td><span style="font-weight:500">'+esc(a.name)+'</span>'+(a.auto?' <span style="font-size:8px;color:var(--text-muted);opacity:.6">auto</span>':'')+'<br><span style="font-size:9px;color:var(--text-muted);font-family:monospace">'+esc(a.pattern)+'</span></td>';
-    bh+='<td style="font-size:10px">'+esc(a.type||'—')+'</td>';
-    if(appHasMultiAcct) bh+='<td>'+(a.accounts||[]).map(function(id){return _acctPill(id)}).join(' ')+'</td>';
-    bh+='<td><span class="gov-tier-badge '+a.tier+'">'+a.tier+'</span>'+(a.autoTier&&a.auto?' <span style="font-size:8px;color:var(--text-muted)">auto</span>':'')+'</td>';
-    bh+='<td style="text-align:center">'+a.count+'</td>';
-    bh+='<td style="font-size:10px;color:var(--text-muted)">'+a.rpo+'</td>';
-    bh+='<td style="font-size:10px;color:var(--text-muted)">'+a.rto+'</td>';
-    bh+='<td><button class="app-edit-btn" data-idx="'+a.idx+'" style="font-size:9px;padding:2px 8px;cursor:pointer;background:none;border:1px solid var(--border);border-radius:3px;color:var(--text-muted);font-family:Segoe UI,system-ui,sans-serif;margin-right:4px">Edit</button>';
-    bh+='<button class="app-del-btn" data-idx="'+a.idx+'" style="font-size:9px;padding:2px 8px;cursor:pointer;background:none;border:1px solid rgba(239,68,68,.3);border-radius:3px;color:#ef4444;font-family:Segoe UI,system-ui,sans-serif">Del</button></td>';
-    bh+='</tr>';
-  });
-  bh+='</tbody></table>';
+  if(!apps.length){
+    bh+=st.search?'<div class="analysis-empty"><h3>No matching applications</h3><p>Change the search to see other applications.</p></div>':
+      (!st.adding&&st.editing<0?'<div class="analysis-empty"><h3>No applications added</h3><p>Use Add App to group matching resources by name or tag.</p></div>':'');
+  }else{
+    bh+='<div class="udash-table-scroll" tabindex="0" role="region" aria-label="Applications"><table class="gov-table analysis-table"><caption>Applications</caption><thead><tr>';
+    bh+='<th style="width:28px"><input type="checkbox" id="appSelAll" aria-label="Select all displayed applications" style="cursor:pointer"></th>';
+    cols.forEach(c=>{bh+=_analysisColumnHeading(c,st)});
+    bh+='</tr></thead><tbody>';
+    apps.forEach(function(a){
+      bh+='<tr data-app-idx="'+a.idx+'">';
+      bh+='<td><input type="checkbox" class="app-sel-cb" aria-label="Select '+esc(a.name)+'" data-idx="'+a.idx+'" style="cursor:pointer"></td>';
+      bh+='<td><span class="analysis-name">'+esc(a.name)+'</span>'+(a.auto?' <span class="analysis-secondary">auto</span>':'')+'<br><code class="analysis-pattern">'+esc(a.pattern)+'</code></td>';
+      bh+='<td>'+esc(a.type||'Unknown')+'</td>';
+      if(appHasMultiAcct) bh+='<td>'+(a.accounts||[]).map(function(id){return _acctPill(id)}).join(' ')+'</td>';
+      bh+='<td><span class="gov-tier-badge '+a.tier+'">'+a.tier+'</span>'+(a.autoTier&&a.auto?' <span class="analysis-secondary">auto</span>':'')+'</td>';
+      bh+='<td style="text-align:center">'+a.count+'</td>';
+      bh+='<td class="analysis-secondary">'+a.rpo+'</td>';
+      bh+='<td class="analysis-secondary">'+a.rto+'</td>';
+      bh+='<td><button class="app-edit-btn" data-idx="'+a.idx+'" style="font-size:9px;padding:2px 8px;cursor:pointer;background:none;border:1px solid var(--border);border-radius:3px;color:var(--text-muted);font-family:Segoe UI,system-ui,sans-serif;margin-right:4px">Edit</button>';
+      bh+='<button class="app-del-btn" data-idx="'+a.idx+'" style="font-size:9px;padding:2px 8px;cursor:pointer;background:none;border:1px solid rgba(239,68,68,.3);border-radius:3px;color:#ef4444;font-family:Segoe UI,system-ui,sans-serif">Delete</button></td>';
+      bh+='</tr>';
+    });
+    bh+='</tbody></table></div>';
+  }
   body.innerHTML=bh;
   body.scrollTop=0;
   // Footer
   var fh='<button id="appExportCSV">Export CSV</button>';
   fh+='<button id="appExportJSON">Export JSON</button>';
-  fh+='<span style="margin-left:auto;font-size:10px;color:var(--text-muted)">'+_appRegistry.length+' apps · '+_classificationData.length+' total resources</span>';
+  fh+='<span class="analysis-total">'+scopedApps.length+(scopedApps.length===1?' app':' apps')+' · '+_udashFilterByAccount(_classificationData).length+' total resources</span>';
   footer.innerHTML=fh;
   // Wire form events
   if(st.adding||st.editing>=0){
-    document.getElementById('appFormCancel').addEventListener('click',function(){st.adding=false;st.editing=-1;_renderAppSummaryTab()});
-    document.getElementById('appFormSave').addEventListener('click',function(){
+    document.getElementById('appFormCancel').addEventListener('click',function(){st.adding=false;st.editing=-1;_renderAppSummaryTab();document.getElementById('appAddBtn').focus()});
+    document.getElementById('appEditForm').addEventListener('submit',function(event){
+      event.preventDefault();
       var name=document.getElementById('appFormName').value.trim();
       if(!name){_showToast('App name is required','warn');return}
       var pattern=document.getElementById('appFormPattern').value.trim()||name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[\s_-]+/g,'[\\s_-]+');
@@ -16804,15 +16394,16 @@ function _renderAppSummaryTab(){
   }
   // Wire table events
   body.querySelectorAll('th[data-sort-col]').forEach(function(hdr){
-    hdr.addEventListener('click',function(){
+    hdr.addEventListener('click',function(event){
       var col=this.dataset.sortCol;
       if(st.sort===col) st.sortDir=st.sortDir==='asc'?'desc':'asc';
       else{st.sort=col;st.sortDir='asc'}
       _renderAppSummaryTab();
+      if(event.detail===0) body.querySelector('th[data-sort-col="'+col+'"] button').focus();
     });
   });
   body.querySelectorAll('.app-edit-btn').forEach(function(btn){
-    btn.addEventListener('click',function(){st.editing=parseInt(this.dataset.idx);st.adding=false;_renderAppSummaryTab()});
+    btn.addEventListener('click',function(){st.editing=parseInt(this.dataset.idx);st.adding=false;_renderAppSummaryTab();document.getElementById('appFormName').focus()});
   });
   body.querySelectorAll('.app-del-btn').forEach(function(btn){
     btn.addEventListener('click',function(){
@@ -16835,14 +16426,15 @@ function _renderAppSummaryTab(){
     body.querySelectorAll('.app-sel-cb').forEach(function(cb){cb.checked=checked});
     _updateDelBtn();
   });
-  body.addEventListener('change',function(e){if(e.target.classList.contains('app-sel-cb'))_updateDelBtn()});
-  delSelBtn.addEventListener('click',function(){
+  body.querySelectorAll('.app-sel-cb').forEach(cb=>cb.addEventListener('change',_updateDelBtn));
+  _updateDelBtn();
+  delSelBtn.onclick=function(){
     var toDelete={};
     body.querySelectorAll('.app-sel-cb:checked').forEach(function(cb){toDelete[cb.dataset.idx]=true});
     _appRegistry=_appRegistry.filter(function(_,i){return!toDelete[i]});
     st.editing=-1;
     _renderAppSummaryTab();
-  });
+  };
   document.getElementById('appExportCSV').addEventListener('click',function(){
     var rows=[['Application','Type','Criticality','RPO','RTO','Resources','Resource Types','VPCs']];
     apps.forEach(function(a){rows.push([a.name,a.type,a.tier,a.rpo,a.rto,a.count,a.types,a.vpcs])});
@@ -16859,18 +16451,18 @@ function _renderIAMTab(){
   var body=document.getElementById('udashBody');
   var footer=document.getElementById('udashFooter');
   var st=_iamDashState;
-  // Toolbar — only rebuild on tab switch
+  // Toolbar / only rebuild on tab switch
   if(_govToolbarTab!=='iam'){
     _govToolbarTab='iam';
-    var th='<label>Search</label>';
+    var th='<label for="govSearch">Search</label>';
     th+='<input id="govSearch" type="text" placeholder="Filter by name, ARN, type..." value="'+esc(st.search)+'">';
-    th+='<label>Filter</label>';
+    th+='<label for="govFilter">Filter</label>';
     th+='<select id="govFilter">';
     [{v:'all',l:'All'},{v:'roles',l:'Roles Only'},{v:'users',l:'Users Only'},{v:'admin',l:'Admin Access'},{v:'findings',l:'With Findings'}].forEach(function(o){
       th+='<option value="'+o.v+'"'+(st.filter===o.v?' selected':'')+'>'+o.l+'</option>';
     });
     th+='</select>';
-    th+='<label>Per page</label>';
+    th+='<label for="govPerPage">Per page</label>';
     th+='<select id="govPerPage">';
     [25,50,100,0].forEach(function(v){th+='<option value="'+v+'"'+(st.perPage===v?' selected':'')+'>'+(v||'All')+'</option>'});
     th+='</select>';
@@ -16909,67 +16501,65 @@ function _renderIAMTab(){
   var userCt=_iamAll.filter(function(r){return r.type==='User'}).length;
   var adminCt=_iamAll.filter(function(r){return r.isAdmin}).length;
   var findCt=_iamAll.filter(function(r){return r.findings.length>0}).length;
-  var bh='<div class="gov-tier-cards" style="margin-bottom:16px">';
+  var bh='<div class="gov-tier-cards analysis-metrics">';
   [{l:'Roles',c:roleCt,color:'#8b5cf6'},{l:'Users',c:userCt,color:'#22d3ee'},{l:'Admin',c:adminCt,color:'#ef4444'},{l:'With Findings',c:findCt,color:'#f59e0b'}].forEach(function(d){
-    bh+='<div class="gov-tier-card" style="border-color:'+d.color+'"><h3 style="color:'+d.color+'">'+d.l+'</h3><div class="gov-tier-count" style="color:'+d.color+'">'+d.c+'</div></div>';
+    bh+=_analysisMetric(d.l,d.c,d.color);
   });
   bh+='</div>';
   // Table
   var iamHasMultiAcct=new Set(items.map(function(r){return r._accountId}).filter(Boolean)).size>1;
   var cols=[{key:'name',label:'Name'},{key:'type',label:'Type'}];
   if(iamHasMultiAcct) cols.push({key:'_accountId',label:'Account'});
-  cols.push({key:'created',label:'Created'},{key:'lastUsed',label:'Last Used'},{key:'policies',label:'Policies',nosort:true},{key:'admin',label:'Admin',nosort:true},{key:'findings',label:'Findings',nosort:true},{key:'cross',label:'Cross-Acct',nosort:true});
-  bh+='<table class="gov-table"><thead><tr>';
-  cols.forEach(function(c){
-    var cls='';if(!c.nosort&&st.sort===c.key) cls=st.sortDir==='asc'?' sort-asc':' sort-desc';
-    bh+='<th'+(c.nosort?'':' data-sort-col="'+c.key+'"')+' class="'+cls+'">'+c.label+'</th>';
-  });
+  cols.push({key:'created',label:'Created'},{key:'lastUsed',label:'Last Used'},{key:'policies',label:'Policies',nosort:true},{key:'admin',label:'Admin',nosort:true},{key:'findings',label:'Findings',nosort:true},{key:'cross',label:'Cross-account',nosort:true});
+  bh+='<div class="udash-table-scroll" tabindex="0" role="region" aria-label="IAM identities"><table class="gov-table analysis-table"><caption>IAM identities</caption><thead><tr>';
+  cols.forEach(c=>{bh+=_analysisColumnHeading(c,st)});
   bh+='</tr></thead><tbody>';
-  if(!pageItems.length) bh+='<tr><td colspan="'+cols.length+'" style="text-align:center;padding:30px;color:var(--text-muted)">No IAM entities match filters</td></tr>';
+  if(!pageItems.length) bh+='<tr><td colspan="'+cols.length+'" class="analysis-empty">No IAM entities match filters</td></tr>';
   pageItems.forEach(function(r,idx){
     var rowId='iam-r-'+idx;
     bh+='<tr data-iam-row="'+rowId+'" style="cursor:pointer">';
-    bh+='<td style="color:var(--accent-cyan)">'+esc(r.name)+'</td>';
+    bh+='<td><button type="button" class="analysis-entity-button" aria-expanded="false" aria-controls="'+rowId+'-exp">'+esc(r.name)+'</button></td>';
     bh+='<td>'+esc(r.type)+'</td>';
     if(iamHasMultiAcct) bh+='<td>'+_acctPill(r._accountId)+'</td>';
-    bh+='<td style="font-size:10px">'+(r.created?r.created.toISOString().split('T')[0]:'—')+'</td>';
-    bh+='<td style="font-size:10px">'+(r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Never')+'</td>';
+    bh+='<td class="iam-date">'+(r.created?r.created.toISOString().split('T')[0]:'Unknown')+'</td>';
+    bh+='<td class="iam-date">'+(r.lastUsed?r.lastUsed.toISOString().split('T')[0]:'Never')+'</td>';
     bh+='<td style="text-align:center">'+r.policies+'</td>';
-    bh+='<td>'+(r.isAdmin?'<span class="gov-admin-badge">Admin</span>':'—')+'</td>';
-    bh+='<td>'+(r.findings.length>0?'<span class="gov-finding-badge">'+r.findings.length+'</span>':'—')+'</td>';
-    bh+='<td>'+(r.crossAccounts.length>0?'<span style="color:#f59e0b">'+r.crossAccounts.length+'</span>':'—')+'</td>';
+    bh+='<td>'+(r.isAdmin?'<span class="gov-admin-badge">Admin</span>':'No')+'</td>';
+    bh+='<td>'+(r.findings.length>0?'<span class="gov-finding-badge">'+r.findings.length+'</span>':'0')+'</td>';
+    bh+='<td>'+(r.crossAccounts.length>0?'<span style="color:#f59e0b">'+r.crossAccounts.length+'</span>':'0')+'</td>';
     bh+='</tr>';
     // Expandable detail row
     bh+='<tr><td colspan="'+cols.length+'" class="gov-iam-expand" id="'+rowId+'-exp">';
-    bh+='<div style="margin-bottom:6px"><b>ARN:</b> <code style="font-size:10px;background:var(--bg-input);padding:2px 6px;border-radius:3px">'+esc(r.arn)+'</code></div>';
-    if(r.policyNames&&r.policyNames.length) bh+='<div style="margin-bottom:6px"><b>Policies:</b> '+r.policyNames.map(function(p){return '<code style="font-size:9px;background:var(--bg-input);padding:1px 4px;border-radius:2px;margin-right:3px">'+esc(p)+'</code>'}).join('')+'</div>';
-    if(r.permBoundary) bh+='<div style="margin-bottom:6px"><b>Permission Boundary:</b> <code style="font-size:9px">'+esc(r.permBoundary)+'</code></div>';
-    if(r.crossAccounts.length) bh+='<div style="margin-bottom:6px"><b>Cross-Account Trusts:</b> '+r.crossAccounts.map(function(a){return '<code style="font-size:10px;background:rgba(245,158,11,.1);padding:1px 4px;border-radius:2px;margin-right:3px">'+esc(a)+'</code>'}).join('')+'</div>';
+    const field=(label,value)=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>';
+    const code=value=>'<code>'+esc(value)+'</code>';
+    bh+='<div class="analysis-iam-detail"><dl>'+field('ARN',code(r.arn));
+    if(r.policyNames&&r.policyNames.length) bh+=field('Policies',r.policyNames.map(code).join(' '));
+    if(r.permBoundary) bh+=field('Permission boundary',code(r.permBoundary));
+    if(r.crossAccounts.length) bh+=field('Cross-account trusts',r.crossAccounts.map(code).join(' '));
     if(r.type==='User'){
-      bh+='<div style="margin-bottom:6px"><b>MFA:</b> '+(r.hasMFA?'<span style="color:#10b981">✓ Enabled</span>':'<span style="color:#ef4444">✗ Disabled</span>')+'</div>';
-      if(r.hasConsole) bh+='<div style="margin-bottom:6px"><b>Console Access:</b> <span style="color:#f59e0b">Enabled</span></div>';
-      if(r.activeKeys) bh+='<div style="margin-bottom:6px"><b>Active Access Keys:</b> '+r.activeKeys+'</div>';
+      bh+=field('MFA',r.hasMFA?'Enabled':'Disabled');
+      if(r.hasConsole) bh+=field('Console access','Enabled');
+      if(r.activeKeys) bh+=field('Active access keys',esc(r.activeKeys));
     }
+    bh+='</dl>';
     if(r.findings.length){
-      bh+='<div><b>Findings ('+r.findings.length+'):</b><ul style="margin:4px 0 0;padding-left:20px;list-style:none">';
-      r.findings.forEach(function(f){
-        var sColor=f.severity==='CRITICAL'?'#ef4444':f.severity==='HIGH'?'#f97316':f.severity==='MEDIUM'?'#eab308':'#3b82f6';
-        bh+='<li style="font-size:10px;color:var(--text-secondary);margin:3px 0"><span style="font-size:8px;font-weight:700;padding:1px 4px;border-radius:2px;background:rgba(0,0,0,.2);color:'+sColor+';margin-right:4px">'+f.severity+'</span>'+esc(f.message)+'</li>';
-      });
-      bh+='</ul></div>';
+      bh+='<h4>Findings ('+r.findings.length+')</h4><ul>';
+      r.findings.forEach(f=>{bh+='<li><strong class="analysis-finding-severity '+esc(f.severity)+'">'+esc(f.severity)+'</strong><span>'+esc(f.message)+'</span></li>'});
+      bh+='</ul>';
     }
+    bh+='</div>';
     bh+='</td></tr>';
   });
-  bh+='</tbody></table>';
+  bh+='</tbody></table></div>';
   body.innerHTML=bh;
   body.scrollTop=0;
   // Footer
   var fh='<button id="govExportCSV">Export CSV</button>';
   fh+='<button id="govExportJSON">Export JSON</button>';
-  fh+='<span style="margin-left:auto;font-size:10px;color:var(--text-muted)">'+items.length+' of '+_iamReviewData.length+'</span>';
+  fh+='<span class="analysis-total">'+items.length+' of '+_iamReviewData.length+'</span>';
   if(totalPages>1){
     fh+='<button id="govPrev"'+(st.page<=1?' disabled':'')+'>← Prev</button>';
-    fh+='<span style="font-size:10px;color:var(--text-muted)">Page '+st.page+' of '+totalPages+'</span>';
+    fh+='<span style="font-size:12px;color:var(--text-muted)">Page '+st.page+' of '+totalPages+'</span>';
     fh+='<button id="govNext"'+(st.page>=totalPages?' disabled':'')+'>Next →</button>';
   }
   footer.innerHTML=fh;
@@ -16978,11 +16568,12 @@ function _renderIAMTab(){
   if(document.getElementById('govNext')) document.getElementById('govNext').addEventListener('click',function(){st.page++;_renderIAMTab()});
   // Sort headers
   body.querySelectorAll('th[data-sort-col]').forEach(function(th){
-    th.addEventListener('click',function(){
+    th.addEventListener('click',function(event){
       var col=this.dataset.sortCol;
       if(st.sort===col) st.sortDir=st.sortDir==='asc'?'desc':'asc';
       else{st.sort=col;st.sortDir='asc'}
       st.page=1;_renderIAMTab();
+      if(event.detail===0) body.querySelector('th[data-sort-col="'+col+'"] button').focus();
     });
   });
   // Row expand/collapse
@@ -16993,8 +16584,8 @@ function _renderIAMTab(){
       if(!exp)return;
       var isOpen=exp.classList.contains('open');
       body.querySelectorAll('.gov-iam-expand').forEach(function(e){e.classList.remove('open')});
-      body.querySelectorAll('tr[data-iam-row]').forEach(function(r){r.classList.remove('expanded')});
-      if(!isOpen){exp.classList.add('open');this.classList.add('expanded')}
+      body.querySelectorAll('tr[data-iam-row].expanded').forEach(function(r){r.classList.remove('expanded');r.querySelector('button').setAttribute('aria-expanded','false')});
+      if(!isOpen){exp.classList.add('open');this.classList.add('expanded');this.querySelector('button').setAttribute('aria-expanded','true')}
     });
   });
   // Export
@@ -17161,7 +16752,7 @@ function _openRulesEditor(){
           h+='<div class="gov-tag-vals" style="display:flex;flex-wrap:wrap;gap:3px;padding:6px 10px 8px 34px;border-bottom:1px solid var(--border)">';
           h+='<span style="font-size:10px;color:var(--text-muted);margin-right:4px">Values:</span>';
           tagVals.slice(0,16).forEach(function(tv){
-            h+='<span class="gov-tag-val-chip" data-val="'+esc(tv.val)+'" style="font-size:10px;background:rgba(139,92,246,.1);border:1px solid rgba(139,92,246,.25);padding:2px 6px;border-radius:3px;color:#a78bfa;cursor:pointer" title="Click to add: '+esc(tv.val)+' ('+tv.ct+' resources)">'+esc(tv.val.length>25?tv.val.substring(0,23)+'..':tv.val)+' <span style="color:var(--text-muted)">'+tv.ct+'</span></span>';
+            h+='<button type="button" class="gov-tag-val-chip" data-val="'+esc(tv.val)+'" style="font-size:10px;background:rgba(139,92,246,.1);border:1px solid rgba(139,92,246,.25);padding:2px 6px;border-radius:3px;color:#a78bfa;cursor:pointer" title="Click to add: '+esc(tv.val)+' ('+tv.ct+' resources)">'+esc(tv.val.length>25?tv.val.substring(0,23)+'..':tv.val)+' <span style="color:var(--text-muted)">'+tv.ct+'</span></button>';
           });
           if(tagVals.length>16) h+='<span style="font-size:10px;color:var(--text-muted)">+'+(tagVals.length-16)+' more</span>';
           h+='</div>';
@@ -17172,10 +16763,10 @@ function _openRulesEditor(){
         var isValid=true;try{if(r.pattern) new RegExp(r.pattern,'i')}catch(e){isValid=false}
         var mc=countMatches(r);
         h+='<div class="gov-rule-row'+(r.enabled===false?' disabled':'')+((!isValid)?' invalid':'')+'" data-rule-idx="'+i+'">';
-        h+='<span class="gov-rule-drag" title="Drag to reorder">⠿</span>';
-        h+='<div class="gov-rule-toggle'+(r.enabled!==false?' on':'')+'" data-toggle-idx="'+i+'" title="'+(r.enabled!==false?'Enabled — click to disable':'Disabled — click to enable')+'"></div>';
+        h+='<span class="gov-rule-drag" draggable="true" title="Drag to reorder within this group">⠿</span>';
+        h+='<div class="gov-rule-toggle'+(r.enabled!==false?' on':'')+'" data-toggle-idx="'+i+'" title="'+(r.enabled!==false?'Enabled. Click to disable.':'Disabled. Click to enable.')+'"></div>';
         h+='<input class="pattern'+((!isValid)?' invalid-pattern':'')+'" type="text" value="'+esc(r.pattern)+'" data-field="pattern" placeholder="regex pattern…" title="'+((!isValid)?'Invalid regex!':'Regex pattern')+'">';
-        h+='<select data-field="scope" class="gov-scope-sel" title="Match scope — what this pattern is tested against"><option value="any"'+(r.scope==='any'?' selected':'')+'>Any</option><option value="vpc"'+(r.scope==='vpc'?' selected':'')+'>VPC</option><option value="type"'+(r.scope==='type'?' selected':'')+'>Type</option><option value="name"'+(r.scope==='name'?' selected':'')+'>Name</option>';
+        h+='<select data-field="scope" class="gov-scope-sel" title="Choose which field the pattern matches."><option value="any"'+(r.scope==='any'?' selected':'')+'>Any</option><option value="vpc"'+(r.scope==='vpc'?' selected':'')+'>VPC</option><option value="type"'+(r.scope==='type'?' selected':'')+'>Type</option><option value="name"'+(r.scope==='name'?' selected':'')+'>Name</option>';
         sortedTagScopes.forEach(function(ts){h+='<option value="'+ts+'"'+(r.scope===ts?' selected':'')+'>tag:'+ts.substring(4)+'</option>'});
         h+='</select>';
         h+='<select data-field="tier"><option value="critical"'+(r.tier==='critical'?' selected':'')+'>Critical</option><option value="high"'+(r.tier==='high'?' selected':'')+'>High</option><option value="medium"'+(r.tier==='medium'?' selected':'')+'>Medium</option><option value="low"'+(r.tier==='low'?' selected':'')+'>Low</option></select>';
@@ -17191,6 +16782,27 @@ function _openRulesEditor(){
     wireRuleEvents();
   }
   function wireRuleEvents(){
+    let dragging;
+    overlay.querySelectorAll('.gov-rule-row').forEach(row=>{
+      const index=Number(row.dataset.ruleIdx);
+      const grip=row.querySelector('.gov-rule-drag');
+      row.querySelector('.pattern').addEventListener('focus',()=>{
+        row.closest('.gov-rule-group').dataset.activeRule=String(index);
+      });
+      grip.addEventListener('dragstart',event=>{
+        dragging=index;event.dataTransfer.effectAllowed='move';
+        event.dataTransfer.setData('text/plain',String(index));
+      });
+      grip.addEventListener('dragend',()=>{dragging=undefined});
+      const accepts=()=>dragging!==undefined && dragging!==index && workRules[dragging].scope===workRules[index].scope;
+      row.addEventListener('dragover',event=>{if(accepts())event.preventDefault()});
+      row.addEventListener('drop',event=>{
+        if(!accepts())return;
+        event.preventDefault();readRulesFromDom();
+        workRules.splice(index,0,workRules.splice(dragging,1)[0]);
+        dragging=undefined;renderRules();renderPreview();
+      });
+    });
     // Toggle enable/disable
     overlay.querySelectorAll('[data-toggle-idx]').forEach(function(el){
       el.addEventListener('click',function(){
@@ -17268,15 +16880,15 @@ function _openRulesEditor(){
       chip.addEventListener('click',function(e){
         e.stopPropagation();
         var val=this.dataset.val;
-        var row=this.closest('.gov-rule-row');
-        if(row){
-          var inp=row.querySelector('input.pattern');
-          if(inp){
-            var cur=inp.value;
-            inp.value=cur?(cur+'|'+val):val;
-            inp.dispatchEvent(new Event('input',{bubbles:true}));
-          }
-        }
+        const group=this.closest('.gov-rule-group');
+        const rows=Array.from(group.querySelectorAll('.gov-rule-row'));
+        const row=rows.find(item=>item.dataset.ruleIdx===group.dataset.activeRule)||rows[0];
+        if(!row)return;
+        const input=row.querySelector('input.pattern');
+        const literal=val.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+        input.value=input.value?input.value+'|'+literal:literal;
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        input.focus();
       });
     });
   }
@@ -17317,7 +16929,7 @@ function _openRulesEditor(){
   // Shell events
   document.getElementById('govRulesClose').addEventListener('click',function(){overlay.remove()});
   overlay.addEventListener('click',function(e){if(e.target===overlay) overlay.remove()});
-  // Tag chip clicks — create starter rule for tag scope
+  // Tag chip clicks / create starter rule for tag scope
   overlay.querySelectorAll('.gov-tag-chip').forEach(function(chip){
     chip.addEventListener('click',function(){
       var chip=this;var tk=chip.dataset.tagKey;var scope='tag:'+tk;
@@ -17376,7 +16988,7 @@ function _openRulesEditor(){
     _govToolbarTab=null;
     overlay.remove();
     _renderClassificationTab();
-    _showToast('Rules applied — '+_classificationData.length+' resources re-classified');
+    _showToast('Reclassified '+_classificationData.length+' resources.');
   });
 }
 
@@ -17394,24 +17006,25 @@ function _renderReportsTab(){
   body.innerHTML=
     '<div class="rpt-picker">'+
       '<div class="rpt-meta">'+
-        '<label>Report Date</label>'+
-        '<input type="date" id="rptDate">'+
-        '<label>Report Title</label>'+
-        '<input type="text" id="rptTitle" placeholder="AWS Infrastructure Assessment">'+
-        '<label>Author</label>'+
-        '<input type="text" id="rptAuthor" placeholder="Author name">'+
-        '<label>Logo</label>'+
+        '<div class="rpt-section-heading"><h2>Report details</h2><button class="udash-btn" id="rptImportReport">Load Report</button></div>'+
+        '<div class="rpt-meta-fields">'+
+          '<label class="rpt-title-field" for="rptTitle">Report title<input type="text" id="rptTitle" placeholder="AWS Infrastructure Assessment"></label>'+
+          '<label for="rptAuthor">Author<input type="text" id="rptAuthor" placeholder="Author name"></label>'+
+          '<label for="rptDate">Report date<input type="date" id="rptDate"></label>'+
+        '</div>'+
         '<div class="rpt-logo-upload">'+
-          '<button class="rpt-logo-btn" id="rptLogoBtn">Upload Logo</button>'+
-          '<input type="file" id="rptLogoInput" accept="image/*" style="display:none">'+
-          '<button class="rpt-logo-clear" id="rptLogoClear" style="display:none">\u2715</button>'+
+          '<button class="rpt-logo-btn" id="rptLogoBtn">Upload logo</button>'+
+          '<input type="file" id="rptLogoInput" accept="image/*" hidden>'+
+          '<button class="rpt-logo-clear" id="rptLogoClear" aria-label="Remove logo" style="display:none">&times;</button>'+
           '<div class="rpt-logo-preview" id="rptLogoPreview" style="display:none"></div>'+
         '</div>'+
       '</div>'+
-      '<div class="rpt-presets" id="rptPresets"></div>'+
-      '<div class="rpt-modules" id="rptModules"></div>'+
+      '<h2 class="rpt-sections-heading">Report sections</h2>'+
+      '<div class="rpt-presets" id="rptPresets" role="group" aria-label="Section presets"></div>'+
+      '<div class="rpt-modules" id="rptModules" role="group" aria-label="Included sections"></div>'+
     '</div>'+
-    '<div class="rpt-preview" id="rptPreview">'+
+    '<div class="rpt-preview" id="rptPreview" role="region" aria-labelledby="rptPreviewHeading">'+
+      '<h2 class="rpt-preview-heading" id="rptPreviewHeading">Preview</h2>'+
       '<div class="rpt-preview-frame">'+
         '<div class="rpt-preview-content" id="rptPreviewContent"></div>'+
       '</div>'+
@@ -17420,27 +17033,25 @@ function _renderReportsTab(){
   var footer=document.getElementById('udashFooter');
   // Build account dropdown options
   var acctOpts='<option value="all">All Accounts</option>';
-  _loadedContexts.forEach(function(c){
-    var lbl=c.accountLabel||c.accountId;
-    // Only show abbreviated ID if label differs from accountId (real AWS IDs)
-    if(lbl!==c.accountId&&/^\d{12}$/.test(c.accountId)){
-      acctOpts+='<option value="'+esc(c.accountId)+'">'+esc(lbl)+' ('+c.accountId.slice(-4)+')</option>';
-    } else {
-      acctOpts+='<option value="'+esc(c.accountId)+'">'+esc(lbl)+'</option>';
-    }
+  var accountOptions=_rptAccountOptions();
+  accountOptions.forEach(function({id,label}){
+    var suffix=label!==id&&/^\d{12}$/.test(id)?' ('+id.slice(-4)+')':'';
+    acctOpts+='<option value="'+esc(id)+'">'+esc(label)+suffix+'</option>';
   });
-  var acctSelect=_loadedContexts.length>1?
-    '<select id="rptAccountFilter" style="background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border);border-radius:4px;padding:4px 8px;font-size:11px;margin-right:8px">'+acctOpts+'</select>':'';
+  var acctSelect=accountOptions.length>1?
+    '<label class="rpt-footer-field" for="rptAccountFilter">Account <select id="rptAccountFilter">'+acctOpts+'</select></label>':'';
   footer.innerHTML=
-    '<span id="rptFooterStats" style="font-size:11px;color:var(--text-muted);margin-right:auto"></span>'+
-    '<button class="udash-btn" id="rptImportReport" style="margin-right:8px;opacity:.8">Load Report</button>'+
-    acctSelect+
-    '<button class="udash-btn rpt-generate" id="rptExportHTML">Generate HTML Report</button>'+
-    '<button class="udash-btn" id="rptExportXLSX">Export XLSX</button>'+
-    '<select id="rptDocxTone" style="background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border);border-radius:4px;padding:4px 8px;font-size:11px;margin-left:4px">'+
-      '<option value="executive">Executive</option><option value="technical">Technical</option>'+
-    '</select>'+
-    '<button class="udash-btn" id="rptExportDOCX">Export DOCX</button>';
+    '<span id="rptFooterStats"></span>'+acctSelect+
+    '<div class="rpt-downloads">'+
+      '<button class="udash-btn rpt-generate" id="rptExportHTML">Generate HTML Report</button>'+
+      '<button class="udash-btn" id="rptExportXLSX">Export XLSX</button>'+
+      '<div class="rpt-word-actions">'+
+        '<label class="rpt-footer-field" for="rptDocxTone">Word style <select id="rptDocxTone" aria-label="Word report style">'+
+          '<option value="executive">Executive</option><option value="technical">Technical</option>'+
+        '</select></label>'+
+        '<button class="udash-btn" id="rptExportDOCX">Export DOCX</button>'+
+      '</div>'+
+    '</div>';
   // Set default values
   document.getElementById('rptDate').value=_rptState.date;
   if(_rptState.title) document.getElementById('rptTitle').value=_rptState.title;
@@ -17461,17 +17072,23 @@ function _renderReportsTab(){
   document.getElementById('rptAuthor').addEventListener('input',function(){_rptState.author=this.value;_rptDebouncedPreview()});
   document.getElementById('rptDate').addEventListener('change',function(){_rptState.date=this.value;_renderRptPreview()});
   var acctEl=document.getElementById('rptAccountFilter');
-  if(acctEl) acctEl.addEventListener('change',function(){_renderRptPicker();_renderRptPreview()});
+  if(acctEl) acctEl.addEventListener('change',function(){
+    _udashAcctFilter=this.value;
+    _renderUdashTabs();
+    _renderRptPicker();_renderRptPreview();
+  });
   // Logo handlers
   document.getElementById('rptLogoBtn').addEventListener('click',function(){document.getElementById('rptLogoInput').click()});
   document.getElementById('rptLogoInput').addEventListener('change',function(e){
     var file=e.target.files[0];
     if(!file) return;
     if(file.size>500000){_showToast('Logo too large (max 500 KB)');this.value='';return;}
+    var selectedReport=_rptState;
     var reader=new FileReader();
     reader.onload=function(ev){
       var img=new Image();
       img.onload=function(){
+        if(selectedReport!==_rptState)return;
         var ext=file.type.split('/')[1]||'png';
         _rptState.logo={dataUri:ev.target.result,ext:ext,width:img.width,height:img.height};
         _updateLogoPreview();
@@ -17508,6 +17125,12 @@ function _renderRptPicker(){
     {id:'budr',label:'BUDR Only',modules:['exec-summary','budr','action-plan']},
     {id:'diagram',label:'Diagram + Inventory',modules:['architecture','inventory']}
   ];
+  function syncPresets(){
+    for(const [i,button] of Array.from(presetsEl.children).entries()){
+      const selected=_RPT_MODULES.every(m=>Boolean(m.enabled)===presets[i].modules.includes(m.id));
+      button.setAttribute('aria-pressed',String(selected));
+    }
+  }
   presetsEl.textContent='';
   presets.forEach(function(p){
     var btn=document.createElement('button');
@@ -17518,14 +17141,14 @@ function _renderRptPicker(){
       _RPT_MODULES.forEach(function(m){m.enabled=p.modules.indexOf(m.id)>=0});
       _rptState.order=p.modules.slice();
       _renderRptPicker();
+      presetsEl.querySelector('[data-preset="'+p.id+'"]').focus({preventScroll:true});
       _renderRptPreview();
     });
     presetsEl.appendChild(btn);
   });
+  syncPresets();
   var container=document.getElementById('rptModules');
-  var order=_rptState.order||_RPT_MODULES.map(function(m){return m.id});
-  var sorted=order.map(function(id){return _RPT_MODULES.find(function(m){return m.id===id})}).filter(Boolean);
-  _RPT_MODULES.forEach(function(m){if(order.indexOf(m.id)<0)sorted.push(m)});
+  var sorted=_orderedRptModules();
   container.textContent='';
   var dragId=null;
   sorted.forEach(function(m){
@@ -17537,15 +17160,16 @@ function _renderRptPicker(){
     var grip=document.createElement('span');
     grip.className='rm-grip';grip.textContent='\u2630';
     var cb=document.createElement('input');
-    cb.className='rm-check';cb.type='checkbox';
+    cb.className='rm-check';cb.type='checkbox';cb.id='rpt-section-'+m.id;
+    cb.setAttribute('aria-describedby',cb.id+'-desc');
     cb.checked=m.enabled&&avail;cb.disabled=!avail;
     var info=document.createElement('div');
     info.className='rm-info';
-    var nm=document.createElement('div');nm.className='rm-name';nm.textContent=m.name;
-    var ds=document.createElement('div');ds.className='rm-desc';ds.textContent=m.desc();
+    var nm=document.createElement('label');nm.htmlFor=cb.id;nm.className='rm-name';nm.textContent=m.name;
+    var ds=document.createElement('div');ds.id=cb.id+'-desc';ds.className='rm-desc';ds.textContent=m.desc();
     info.appendChild(nm);info.appendChild(ds);
     card.appendChild(grip);card.appendChild(cb);card.appendChild(info);
-    cb.addEventListener('change',function(){m.enabled=this.checked;_renderRptPreview()});
+    cb.addEventListener('change',function(){m.enabled=this.checked;syncPresets();_renderRptPreview()});
     if(avail){
       card.addEventListener('dragstart',function(e){
         dragId=this.dataset.mod;this.classList.add('dragging');e.dataTransfer.effectAllowed='move';
@@ -17579,12 +17203,14 @@ function _renderRptPicker(){
 }
 async function _renderRptPreview(){
   var container=document.getElementById('rptPreviewContent');
+  if(!container)return;
+  const renderToken=Symbol();container._activeRender=renderToken;
   var enabled=_rptEnabledModules();
   if(!enabled.length){
     container.textContent='';
     var p=document.createElement('p');
     p.style.cssText='color:var(--text-muted);text-align:center;padding:60px 20px;font-family:Segoe UI,system-ui,sans-serif';
-    p.textContent='Toggle sections on the left to build your report';
+    p.textContent='Select a report section to see its preview.';
     container.appendChild(p);
     return;
   }
@@ -17592,6 +17218,7 @@ async function _renderRptPreview(){
   html+=_rptBuildHeader();
   html+=_rptBuildTOC(enabled);
   html+=await _rptBuildSections(enabled);
+  if(!container.isConnected || container._activeRender!==renderToken)return;
   html+=_rptBuildFooter();
   var wrapper=document.createElement('div');
   wrapper.innerHTML=html;
@@ -17602,24 +17229,19 @@ async function _renderRptPreview(){
   var scrollBox=document.getElementById('rptPreview');
   wrapper.addEventListener('click',function(e){
     var link=e.target.closest('a[href^="#"]');
-    if(!link) return;
+    if(!link || link.classList.contains('rpt-res-link')) return;
     var hash=link.getAttribute('href');
     if(!hash||hash.length<2) return;
     e.preventDefault();
     var target=wrapper.querySelector(hash)||wrapper.querySelector('[id="'+hash.slice(1)+'"]');
     if(!target||!scrollBox) return;
-    var boxTop=scrollBox.getBoundingClientRect().top;
-    var elTop=target.getBoundingClientRect().top;
-    scrollBox.scrollTop+=elTop-boxTop-12;
+    target.scrollIntoView({block:'start',inline:'nearest'});
   });
   /* ── Wire up interactive JS for preview (innerHTML doesn't execute <script>) ── */
   _rptInitInteractive(wrapper);
 }
 
 function _rptInitInteractive(root){
-  var SEV_ORD={CRITICAL:0,HIGH:1,MEDIUM:2,LOW:3};
-  var TIER_ORD={at_risk:0,partial:1,protected:2};
-  var STRAT_ORD={hot:0,warm:1,pilot:2,cold:3};
 
   function rptPaginate(tableId){
     var wrap=root.querySelector('#'+CSS.escape(tableId))||document.getElementById(tableId);
@@ -17630,7 +17252,7 @@ function _rptInitInteractive(root){
     if(!tbody)return;
     var allRows=[].slice.call(tbody.querySelectorAll(':scope > tr:not(.rpt-ctrl-detail)'));
     var visible=allRows.filter(function(r){return r.dataset.filtered!=='0'});
-    var perPage=parseInt(wrap.dataset.perPage)||50;
+    var perPage=Number(wrap.dataset.perPage || 50);
     if(perPage<=0)perPage=visible.length||1;
     var totalPages=Math.max(1,Math.ceil(visible.length/perPage));
     var page=Math.min(parseInt(wrap.dataset.page)||1,totalPages);
@@ -17685,39 +17307,7 @@ function _rptInitInteractive(root){
     rptPaginate(tableId);
   }
 
-  function rptSort(th){
-    var table=th.closest('table');
-    if(!table)return;
-    var idx=[].indexOf.call(th.parentElement.children,th);
-    var type=th.dataset.sortType||'text';
-    var dir=th.classList.contains('rpt-sort-asc')?'desc':th.classList.contains('rpt-sort-desc')?'none':'asc';
-    th.parentElement.querySelectorAll('th').forEach(function(h){h.classList.remove('rpt-sort-asc','rpt-sort-desc')});
-    if(dir!=='none')th.classList.add('rpt-sort-'+dir);
-    var tbody=table.querySelector('tbody');
-    var rows=[].slice.call(tbody.querySelectorAll(':scope > tr:not(.rpt-ctrl-detail)'));
-    if(dir==='none')return;
-    rows.sort(function(a,b){
-      var av=a.children[idx]?a.children[idx].textContent.trim():'';
-      var bv=b.children[idx]?b.children[idx].textContent.trim():'';
-      var cmp=0;
-      if(type==='severity')cmp=(SEV_ORD[av]===undefined?9:SEV_ORD[av])-(SEV_ORD[bv]===undefined?9:SEV_ORD[bv]);
-      else if(type==='tier')cmp=(TIER_ORD[av]===undefined?9:TIER_ORD[av])-(TIER_ORD[bv]===undefined?9:TIER_ORD[bv]);
-      else if(type==='strategy')cmp=(STRAT_ORD[av.toLowerCase()]===undefined?9:STRAT_ORD[av.toLowerCase()])-(STRAT_ORD[bv.toLowerCase()]===undefined?9:STRAT_ORD[bv.toLowerCase()]);
-      else cmp=av.localeCompare(bv);
-      return dir==='desc'?-cmp:cmp;
-    });
-    /* Collect control-detail pairs before moving */
-    var pairs=rows.map(function(r){
-      var detail=r.nextElementSibling;
-      return {row:r,detail:(detail&&detail.classList.contains('rpt-ctrl-detail'))?detail:null};
-    });
-    pairs.forEach(function(p){
-      tbody.appendChild(p.row);
-      if(p.detail)tbody.appendChild(p.detail);
-    });
-    var wrap=th.closest('.rpt-table-wrap');
-    if(wrap){wrap.dataset.page='1';rptPaginate(wrap.id)}
-  }
+  function rptSort(th){_rptSortTable(th,rptPaginate)}
 
   /* Event delegation on the preview wrapper */
   var _searchTimer=0;
@@ -17765,15 +17355,11 @@ function _rptInitInteractive(root){
       e.target.textContent=expand?'Collapse All':'Expand All';
       return;
     }
-    /* Resource link — scroll within report preview */
+    /* Resource link / scroll within report preview */
     var resLink=e.target.closest('.rpt-res-link');
     if(resLink){
       e.preventDefault();
-      var href=resLink.getAttribute('href');
-      if(href&&href.charAt(0)==='#'){
-        var target=root.querySelector(href)||document.querySelector(href);
-        if(target){target.scrollIntoView({behavior:'smooth',block:'center'});target.style.outline='2px solid #67e8f9';setTimeout(function(){target.style.outline=''},2000)}
-      }
+      _rptRevealInventoryRow(root,resLink,rptFilter,rptPaginate);
       return;
     }
     /* Section toggle */
@@ -17804,12 +17390,13 @@ function _rptInitInteractive(root){
   });
 }
 
+function _orderedRptModules(){
+  const modules=new Map(_RPT_MODULES.map(module=>[module.id,module]));
+  const ids=new Set([...(_rptState.order||[]),...modules.keys()]);
+  return Array.from(ids,id=>modules.get(id)).filter(Boolean);
+}
 function _rptEnabledModules(){
-  var order=_rptState.order||_RPT_MODULES.map(function(m){return m.id});
-  return order.filter(function(id){
-    var m=_RPT_MODULES.find(function(x){return x.id===id});
-    return m&&m.enabled&&m.available();
-  });
+  return _orderedRptModules().filter(module=>module.enabled&&module.available()).map(module=>module.id);
 }
 
 function _rptBuildHeader(){
@@ -17817,14 +17404,14 @@ function _rptBuildHeader(){
   var author=esc(_rptState.author||'');
   var date=esc(_rptState.date||'');
   var sub=[];
-  if(author) sub.push(author);
-  if(date) sub.push(date);
+  if(author)sub.push('<span data-rpt-author>'+author+'</span>');
+  if(date)sub.push('<span data-rpt-date>'+date+'</span>');
   var logoHtml='';
   if(_rptState.logo&&_rptState.logo.dataUri){
     logoHtml='<div class="rpt-logo"><img src="'+_rptState.logo.dataUri+'" alt="Logo" style="max-height:60px;max-width:200px;object-fit:contain"></div>';
   }
   return '<div class="rpt-header">'+logoHtml+'<h1>'+title+'</h1>'+
-    (sub.length?'<div class="subtitle">'+sub.join(' &mdash; ')+'</div>':'')+
+    (sub.length?'<div class="subtitle">'+sub.join(' | ')+'</div>':'')+
     '</div>';
 }
 
@@ -17840,10 +17427,11 @@ function _rptBuildTOC(enabled){
 
 async function _rptBuildSections(enabled){
   var h='';
+  const options={inventoryLinks:_rptInventoryLinks(enabled)};
   for(var si=0;si<enabled.length;si++){
     var id=enabled[si];
     var m=_RPT_MODULES.find(function(x){return x.id===id});
-    try{h+=await m.render(_rlCtx,{});}catch(e){
+    try{h+=await m.render(_rlCtx,options);}catch(e){
       h+='<section class="rpt-section" id="s-'+esc(id)+'"><h2>'+esc(m.name)+'</h2>';
       h+='<p>Error rendering section: '+esc(e.message)+'</p></section>';
     }
@@ -17854,7 +17442,7 @@ async function _rptBuildSections(enabled){
 
 function _rptBuildFooter(){
   var ts=new Date().toLocaleString();
-  return '<div class="rpt-footer-bar">Generated by AWS Mapper &mdash; '+esc(ts)+'</div>';
+  return '<div class="rpt-footer-bar">Generated by AWS Mapper on '+esc(ts)+'</div>';
 }
 
 function _rptSlugify(str){
@@ -17862,27 +17450,28 @@ function _rptSlugify(str){
     .replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60);
 }
 
-function _rptEmbedDataBlob(enabled){
-  var acctFilter=_rptGetAccountFilter();
+function _rptEmbedDataBlob(enabled,acctFilter=_rptGetAccountFilter(),ruleRows){
   var findings=_rptFilterByAccount(_complianceFindings||[],acctFilter);
   var budrA=_rptFilterByAccount(_budrAssessments||[],acctFilter);
   var budrF=_rptFilterByAccount(_budrFindings||[],acctFilter);
   if(!_inventoryData.length&&_rlCtx)_buildInventoryDataSync();
   var inv=_rptFilterByAccount(_inventoryData||[],acctFilter).map(function(r){
-    var c={};Object.keys(r).forEach(function(k){if(k!=='_raw'&&k!=='_related')c[k]=r[k]});return c;
+    var c={};Object.keys(r).forEach(function(k){if(k!=='_raw'&&k!=='_related')c[k]=r[k]});
+    if(r._raw && r._raw._accountId) c._accountId=r._raw._accountId;
+    return c;
   });
   var contexts;
   if(_loadedContexts.length){
-    contexts=_loadedContexts.map(function(c){
+    contexts=_rptVisibleContexts().filter(c => acctFilter==='all' || !acctFilter || c.accountId===acctFilter).map(function(c){
       return {accountId:c.accountId,accountLabel:c.accountLabel,region:c.region};
     });
   }else{
     // Single-account: synthesize contexts from render data
     var acctSet={};
     if(_rlCtx&&_rlCtx._accounts)_rlCtx._accounts.forEach(function(id){acctSet[id]=1});
-    inv.forEach(function(r){if(r.account&&r.account!=='default'&&r.account!=='—')acctSet[r.account]=1});
-    findings.forEach(function(f){if(f._accountId&&f._accountId!=='default'&&f._accountId!=='—')acctSet[f._accountId]=1});
-    budrA.forEach(function(a){if(a.account&&a.account!=='default'&&a.account!=='—')acctSet[a.account]=1});
+    inv.forEach(function(r){if(r.account&&r.account!=='default'&&r.account!=='Unknown'&&!_isLegacyBlank(r.account))acctSet[r.account]=1});
+    findings.forEach(function(f){if(f._accountId&&f._accountId!=='default'&&f._accountId!=='Unknown'&&!_isLegacyBlank(f._accountId))acctSet[f._accountId]=1});
+    budrA.forEach(function(a){if(a.account&&a.account!=='default'&&a.account!=='Unknown'&&!_isLegacyBlank(a.account))acctSet[a.account]=1});
     var acctKeys=Object.keys(acctSet);
     if(acctKeys.length){
       var _region=(_rlCtx&&typeof _detectRegionFromCtx==='function')?_detectRegionFromCtx(_rlCtx):'';
@@ -17890,20 +17479,22 @@ function _rptEmbedDataBlob(enabled){
       contexts=acctKeys.map(function(id){return{accountId:id,accountLabel:_label||id,region:_region}});
     }else{contexts=[]}
   }
-  // IAM review data — serialize with date strings instead of Date objects
-  var iamData=_iamReviewData.map(function(r){
+  // IAM review data / serialize with date strings instead of Date objects
+  var iamData=_rptFilterByAccount(_iamReviewData,acctFilter).map(function(r){
     var c={};for(let k in r){if(k==='_raw')continue;c[k]=r[k]}
-    if(c.created instanceof Date)c.created=c.created.toISOString().split('T')[0];
-    if(c.lastUsed instanceof Date)c.lastUsed=c.lastUsed.toISOString().split('T')[0];
+    if(c.created instanceof Date)c.created=Number.isFinite(c.created.getTime())?c.created.toISOString().split('T')[0]:null;
+    if(c.lastUsed instanceof Date)c.lastUsed=Number.isFinite(c.lastUsed.getTime())?c.lastUsed.toISOString().split('T')[0]:null;
     return c;
   });
   var blob={_rptFormat:'awsmapper-report',_rptVersion:'1.0',
     title:_rptState.title||'AWS Infrastructure Assessment',
     author:_rptState.author||'',date:_rptState.date||'',
     enabledModules:enabled,contexts:contexts,
+    ruleResults:enabled.includes('compliance')?(ruleRows ?? _getRuleResults(acctFilter)):undefined,
+    postureSnapshots:enabled.includes('security-posture')?captureReportPosture(_rlCtx,acctFilter,contexts):undefined,
     findings:findings,budrAssessments:budrA,budrFindings:budrF,inventoryData:inv,
-    iamReviewData:iamData,appRegistry:_appRegistry};
-  return '\n<script type="application/json" id="rpt-embedded-data">\n'+JSON.stringify(blob)+'\n<\/script>\n';
+    iamReviewData:iamData,appRegistry:_rptScopedAppRows(acctFilter).map(row=>row.app)};
+  return '\n<script type="application/json" id="rpt-embedded-data">\n'+JSON.stringify(blob).replace(/</g,'\\u003c')+'\n<\/script>\n';
 }
 
 async function _rptFullHTML(enabled,pngDataUrl){
@@ -17934,8 +17525,8 @@ async function _rptFullHTML(enabled,pngDataUrl){
 
 function _rptSwapArchPng(html,pngDataUrl){
   return html.replace(
-    /src="data:image\/svg\+xml;base64,[^"]+"/,
-    'src="'+pngDataUrl+'"'
+    /(<img class="diagram-img" src=")data:image\/svg\+xml;base64,[^"]+(")/,
+    (_,start,end)=>start+pngDataUrl+end
   );
 }
 
@@ -18009,7 +17600,7 @@ async function _generateReport(){
     var slug=_rptSlugify(_rptState.title);
     var date=_rptState.date||new Date().toISOString().slice(0,10);
     var filename=slug+'-'+date+'.html';
-    downloadBlob(new Blob([html],{type:'text/html'}),filename);
+    await downloadBlob(new Blob([html],{type:'text/html'}),filename);
   }catch(e){
     console.error('Report generation failed:',e);
     _showToast('Report generation failed: '+e.message);
@@ -18029,6 +17620,7 @@ async function _exportFullHTML(){
   var now=new Date().toISOString().slice(0,19).replace('T',' ');
   var c=_rlCtx;
   // Collect tabs with data
+  const ruleRows=_getRuleResults('all');
   var tabs=[];
   if(c) tabs.push({id:'summary',label:'Summary'});
   if(!_classificationData.length&&c) runClassificationEngine(c);
@@ -18036,7 +17628,7 @@ async function _exportFullHTML(){
   if(typeof _autoDiscoverApps==='function') _autoDiscoverApps();
   if(_appRegistry&&_appRegistry.length) tabs.push({id:'appsummary',label:'App Summary'});
   if(_iamReviewData&&_iamReviewData.length) tabs.push({id:'iam',label:'IAM Review'});
-  if(_complianceFindings&&_complianceFindings.length) tabs.push({id:'compliance',label:'Compliance'});
+  if(_complianceFindings?.length || ruleRows.length) tabs.push({id:'compliance',label:'Compliance'});
   if(c&&((c.sgs&&c.sgs.length)||(c.nacls&&c.nacls.length)||(c.rts&&c.rts.length))) tabs.push({id:'firewall',label:'Firewall'});
   if(_budrAssessments&&_budrAssessments.length) tabs.push({id:'budr',label:'BUDR'});
   if(_inventoryData&&_inventoryData.length) tabs.push({id:'inventory',label:'Inventory'});
@@ -18109,7 +17701,7 @@ async function _exportFullHTML(){
     if(_complianceFindings&&_complianceFindings.length){
       var view=_buildComplianceView({});
       h+='<h3 style="font-size:14px;margin:20px 0 10px">Compliance Summary</h3><div class="stat-grid">';
-      h+='<div class="stat-card"><div class="val" style="color:'+view.score.color+'">'+view.score.score+'</div><div class="lbl">Score ('+view.score.grade+')</div></div>';
+      h+='<div class="stat-card"><div class="val" style="color:'+view.score.color+'">'+(view.score.score??'Not scored')+'</div><div class="lbl">Finding severity ('+(view.score.grade||'Not scored')+')</div></div>';
       ['CRITICAL','HIGH','MEDIUM','LOW'].forEach(function(s){
         var clr=sevClr[s];
         h+='<div class="stat-card"><div class="val" style="color:'+clr.fg+'">'+view.sevCounts[s]+'</div><div class="lbl">'+s+'</div></div>';
@@ -18164,7 +17756,7 @@ async function _exportFullHTML(){
   }
   await new Promise(function(r){setTimeout(r,0)});
   // Compliance tab
-  if(_complianceFindings&&_complianceFindings.length){
+  if(_complianceFindings?.length || ruleRows.length){
     var cv=_buildComplianceView({});
     var compRows=cv.filtered.slice().sort(function(a,b){
       var ta=_classifyTier(a),tb=_classifyTier(b);
@@ -18177,6 +17769,7 @@ async function _exportFullHTML(){
     h+='<div class="tab-content" id="tab-compliance"><h2 style="font-size:18px;margin-bottom:8px">Compliance Findings</h2>';
     h+='<p style="color:#64748b;font-size:12px;margin-bottom:12px">'+cv.filtered.length+' findings</p>';
     h+=await tbl('tblComp',['Priority','Severity','Framework','Control','Resource','Finding'],compRows,{sevCol:1,tierCol:0});
+    if(ruleRows.length)h+='<section id="s-rule-results"><h2>Rule results</h2>'+ruleResultTable(ruleRows,true)+'</section>';
     h+='</div>';
   }
   await new Promise(function(r){setTimeout(r,0)});
@@ -18249,10 +17842,11 @@ async function _exportFullHTML(){
   h+='    if(panel)panel.classList.add("active");';
   h+='  });';
   h+='});';
+  h+='document.querySelector(".tab-btn.active").click();';
   // Sort on header click
   h+='document.querySelectorAll("thead th").forEach(function(th){';
   h+='  th.addEventListener("click",function(){';
-  h+='    var table=th.closest("table"),idx=+th.dataset.col,tbody=table.querySelector("tbody");';
+  h+='    var table=th.closest("table"),idx=th.cellIndex,tbody=table.querySelector("tbody");';
   h+='    var rows=Array.from(tbody.querySelectorAll("tr"));';
   h+='    var asc=th.dataset.sort!=="asc";th.dataset.sort=asc?"asc":"desc";';
   h+='    rows.sort(function(a,b){';
@@ -18276,7 +17870,7 @@ async function _exportFullHTML(){
   h+='});';
   h+='<\/script>';
   h+='<p style="text-align:center;color:#94a3b8;font-size:11px;margin:32px 0;padding-top:16px;border-top:1px solid #e2e8f0">AWS Mapper &bull; Full Assessment Report &bull; '+esc(now)+'</p>';
-  h+=_rptEmbedDataBlob(tabs.map(function(t){return t.id}));
+  h+=_rptEmbedDataBlob(tabs.map(function(t){return t.id}),'all',ruleRows);
   h+='</body></html>';
   downloadBlob(new Blob([h],{type:'text/html'}),'full-assessment-report.html');
   _showToast('HTML report exported');
@@ -18284,6 +17878,8 @@ async function _exportFullHTML(){
 
 function _exportFullCSV(){
   var csvFiles=[];
+  const ruleRows=_getRuleResults('all');
+  if(ruleRows.length)csvFiles.push({name:'rule-results.csv',text:_formatRuleResultsCsv(ruleRows)});
   // Classification
   if(_classificationData&&_classificationData.length){
     var rows=[['Resource ID','Name','Type','Tier','RPO','RTO','VPC','Auto']];
@@ -18331,23 +17927,24 @@ function _exportFullCSV(){
   }
   if(!csvFiles.length){_showToast('No data to export','error');return}
   // Single CSV if only one, else zip
-  function toCsv(rows){
-    return rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\n');
+  function toCsv(file){
+    if(file.text!==undefined)return file.text;
+    return file.data.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\n');
   }
   if(csvFiles.length===1){
-    downloadBlob(new Blob([toCsv(csvFiles[0].data)],{type:'text/csv'}),csvFiles[0].name);
+    downloadBlob(new Blob([toCsv(csvFiles[0])],{type:'text/csv'}),csvFiles[0].name);
     return;
   }
   // Use JSZip if available, else fall back to individual downloads
   if(typeof JSZip!=='undefined'){
     var zip=new JSZip();
-    csvFiles.forEach(function(f){zip.file(f.name,toCsv(f.data))});
+    csvFiles.forEach(function(f){zip.file(f.name,toCsv(f))});
     zip.generateAsync({type:'blob'}).then(function(blob){
       downloadBlob(blob,'full-assessment-csvs.zip');
       _showToast('CSV bundle exported');
     });
   }else{
-    csvFiles.forEach(function(f){downloadBlob(new Blob([toCsv(f.data)],{type:'text/csv'}),f.name)});
+    csvFiles.forEach(function(f){downloadBlob(new Blob([toCsv(f)],{type:'text/csv'}),f.name)});
     _showToast(csvFiles.length+' CSV files exported');
   }
 }
@@ -18365,18 +17962,11 @@ function _rptUpdateFooterStats(){
   if(!el) return;
   var acct=_rptGetAccountFilter();
   var parts=[];
-  var comp=_rptFilterByAccount(_complianceFindings||[],acct);
-  var budr=_rptFilterByAccount(_budrFindings||[],acct);
-  var fLen=comp.length+budr.length;
+  var all=_rptFilterByAccount(_rptConfirmedFindings(),acct);
+  var fLen=all.length;
   if(fLen) parts.push(fLen+' findings');
-  if(_rlCtx){
-    var rCount=0;
-    ['vpcs','subnets','instances','rdsInstances','albs','ecsServices','lambdaFns'].forEach(function(k){
-      rCount+=(_rlCtx[k]||[]).length;
-    });
-    if(rCount) parts.push(rCount+' resources');
-  }
-  var all=comp.concat(budr);
+  if(_rlCtx && !_inventoryData.length) _buildInventoryDataSync();
+  if(_rlCtx || _inventoryData.length) parts.push(_rptFilterByAccount(_inventoryData,acct).length+' resources');
   if(all.length) parts.push(all.length+' action items');
   el.textContent=parts.length?parts.join('  |  '):'';
 }
@@ -18388,6 +17978,7 @@ function _updateLogoPreview(){
   var preview=document.getElementById('rptLogoPreview');
   var clearBtn=document.getElementById('rptLogoClear');
   var uploadBtn=document.getElementById('rptLogoBtn');
+  if(!preview||!clearBtn||!uploadBtn)return;
   if(_rptState.logo){
     preview.textContent='';
     var img=document.createElement('img');
@@ -18411,21 +18002,43 @@ function _updateLogoPreview(){
 const _SAVE_KEY='aws_mapper_session';const _SAVE_INTERVAL=30000;
 var _autoSaveDisabled=false;
 var _sessionDirty=false;
-function _autoSaveSession(){if(_autoSaveDisabled||!_sessionDirty)return;_sessionDirty=false;try{const data={};document.querySelectorAll('.ji').forEach(el=>{if(!el.value.trim()||el.value.length>100000)return;data[el.id]=el.value});
-  data._accountLabel=(document.getElementById('accountLabel')||{}).value||'';data._layout=(document.getElementById('layoutMode')||{}).value||'grid';
-  data._classificationOverrides=_classificationOverrides;
-  if(_rptState.logo)data._rptLogo=_rptState.logo;data._ts=Date.now();
-  sessionStorage.setItem(_SAVE_KEY,JSON.stringify(data))}catch(e){if(e.name==='QuotaExceededError'){_autoSaveDisabled=true;console.warn('[auto-save] disabled: session too large for storage')}else{console.warn('[auto-save] failed:',e)}}}
-function _restoreSession(){try{const raw=sessionStorage.getItem(_SAVE_KEY);if(!raw)return false;const data=JSON.parse(raw);if(!data._ts)return false;
-  if(Date.now()-data._ts>7*24*60*60*1000){sessionStorage.removeItem(_SAVE_KEY);return false}
-  let hasData=false;Object.entries(data).forEach(([k,v])=>{if(k.startsWith('_'))return;const el=document.getElementById(k);if(el){el.value=v;el.className='ji valid';hasData=true}});
-  if(data._accountLabel){const al=document.getElementById('accountLabel');if(al)al.value=data._accountLabel}
-  if(data._layout){const lm=document.getElementById('layoutMode');if(lm)lm.value=data._layout}
-  if(data._rptLogo){_rptState.logo=data._rptLogo}
-  _classificationOverrides=Object.assign(Object.create(null),data._classificationOverrides||{});
-  return hasData}catch(e){console.warn('[session-restore] failed:',e);return false}}
+var _sessionStorageWarned=false;
+function _autoSaveSession(){
+  if(_autoSaveDisabled||_viewingHistory||!_sessionDirty)return;
+  try{
+    // Account records already hold all inputs, including hidden scopes and failed collections.
+    const project=getWorkspaceProject(_multiViewMode?{}:getSavedWorkspaceInputs());
+    const data={_project:project,_ts:Date.now(),_rptLogo:_rptState.logo||undefined,
+      _singleInputs:_multiViewMode?_singleWorkspaceInputs:undefined};
+    sessionStorage.setItem(_SAVE_KEY,JSON.stringify(data));
+    _sessionStorageWarned=false;
+  }catch(error){
+    try{sessionStorage.removeItem(_SAVE_KEY)}catch(cleanupError){console.warn('[auto-save] could not remove old session:',cleanupError.name)}
+    if(!_sessionStorageWarned)_showToast('Session recovery is unavailable. Use Save to keep this project.');
+    _sessionStorageWarned=true;
+    console.warn('[auto-save] could not save complete project:',error.name);
+  }
+  _sessionDirty=false;
+}
+function _restoreSession(onReady){
+  try{
+    const raw=sessionStorage.getItem(_SAVE_KEY);if(!raw)return;
+    const data=JSON.parse(raw);if(!data._ts)return;
+    if(Date.now()-data._ts>7*24*60*60*1000){sessionStorage.removeItem(_SAVE_KEY);return}
+    const textareas=Object.fromEntries(Object.entries(data).filter(([key])=>key.startsWith('in_')));
+    const project=data._project||{textareas,accountLabel:data._accountLabel,layout:data._layout,
+      collectionIssues:data._collectionIssues,classificationOverrides:data._classificationOverrides,annotations:_annotations};
+    if(!data._project && !Object.keys(textareas).length)return;
+    _loadProjectData(project,()=>{
+      if(_multiViewMode)_singleWorkspaceInputs=data._singleInputs||null;
+      if(data._rptLogo)_rptState.logo=data._rptLogo;
+      _sessionDirty=true;_autoSaveSession();onReady();
+    },true);
+  }catch(error){console.warn('[session-restore] failed:',error.name);_showToast('Could not restore the saved session.')}
+}
 if(_isElectron){_autoSaveDisabled=true}
 function _clearPersistedWorkspaceState(){
+  _flatCollectionIssues=undefined;_collectorEditPending=false;
   _snapshots=[];
   _annotations={};
   _annotationAuthor='';
@@ -18433,16 +18046,23 @@ function _clearPersistedWorkspaceState(){
   try{localStorage.removeItem(_SNAP_KEY);localStorage.removeItem(_NOTES_KEY);localStorage.removeItem('aws_mapper_note_author')}catch(e){console.warn('[clear] failed to clear local storage:',e)}
   try{sessionStorage.removeItem(_SAVE_KEY)}catch(e){console.warn('[clear] failed to clear session storage:',e)}
 }
+window.addEventListener('pagehide',()=>{if(_rlCtx||_loadedContexts.length)_autoSaveSession()});
 var _autoSaveTimer=setInterval(()=>{if(_rlCtx)_autoSaveSession()},_SAVE_INTERVAL);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){clearInterval(_autoSaveTimer)}else{_autoSaveTimer=setInterval(()=>{if(_rlCtx)_autoSaveSession()},_SAVE_INTERVAL)}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){clearInterval(_autoSaveTimer);if(_rlCtx||_loadedContexts.length)_autoSaveSession()}else{_autoSaveTimer=setInterval(()=>{if(_rlCtx)_autoSaveSession()},_SAVE_INTERVAL)}});
 (function(){try{const raw=sessionStorage.getItem(_SAVE_KEY);if(!raw)return;const data=JSON.parse(raw);if(!data._ts||Date.now()-data._ts>7*24*60*60*1000)return;
-  let count=Object.keys(data).filter(k=>!k.startsWith('_')).length;if(count===0)return;
+  const accounts=data._project?.accounts?.length||0;
+  const count=data._project?Object.keys(data._project.textareas||{}).length:Object.keys(data).filter(k=>!k.startsWith('_')).length;
+  if(!accounts && !count)return;
+  const scope=accounts?accounts+(accounts===1?' account':' accounts'):count+(count===1?' input':' inputs');
   const banner=document.createElement('div');banner.id='restoreBanner';
   banner.style.cssText='position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:200;background:var(--bg-tertiary);border:1px solid var(--accent-cyan);border-radius:8px;padding:12px 20px;display:flex;align-items:center;gap:12px;box-shadow:0 4px 20px rgba(0,0,0,.5)';
   const age=Math.round((Date.now()-data._ts)/60000);const ageStr=age<60?age+'m ago':Math.round(age/60)+'h ago';
-  banner.innerHTML='<span style="font-size:12px;color:var(--text-primary)">Recover previous session? ('+count+' inputs, '+ageStr+')</span><button id="restoreYes" style="background:var(--accent-cyan);color:#000;border:none;border-radius:4px;padding:6px 14px;font-size:11px;font-weight:600;cursor:pointer">Restore</button><button id="restoreNo" style="background:none;border:1px solid var(--border);border-radius:4px;color:var(--text-muted);padding:6px 14px;font-size:11px;cursor:pointer">Dismiss</button>';
+  banner.innerHTML='<span style="font-size:12px;color:var(--text-primary)">Recover previous session? ('+scope+', '+ageStr+')</span><button id="restoreYes" style="background:var(--accent-cyan);color:#000;border:none;border-radius:4px;padding:6px 14px;font-size:11px;font-weight:600;cursor:pointer">Restore</button><button id="restoreNo" style="background:none;border:1px solid var(--border);border-radius:4px;color:var(--text-muted);padding:6px 14px;font-size:11px;cursor:pointer">Dismiss</button>';
   document.body.appendChild(banner);
-  document.getElementById('restoreYes').addEventListener('click',()=>{if(_restoreSession()){renderMap(()=>{_autoSaveSession()})}banner.remove()});
+  document.getElementById('restoreYes').addEventListener('click',()=>{
+    _restoreSession(_collapseRestoredMapSidebar);
+    banner.remove();
+  });
   document.getElementById('restoreNo').addEventListener('click',()=>{banner.remove()});
   setTimeout(()=>{if(banner.parentNode)banner.remove()},15000);
 }catch(e){console.warn('[session-restore] banner failed:',e)}})();
@@ -18477,7 +18097,7 @@ document.getElementById('ebToggle').addEventListener('click',function(){
   const eb=document.getElementById('exportBar');
   eb.classList.toggle('collapsed');
   var isCollapsed=eb.classList.contains('collapsed');
-  this.innerHTML=isCollapsed?'Export &#9654;':'Export &#9660;';
+  this.setAttribute('aria-expanded',String(!isCollapsed));
   try{localStorage.setItem('aws_mapper_eb_collapsed',isCollapsed?'1':'0')}catch(e){}
 });
 
@@ -18486,9 +18106,11 @@ document.getElementById('hlLockInd').addEventListener('click',function(){
   document.dispatchEvent(new CustomEvent('hl-unlock'));
 });
 
-// Fullscreen icon helper — expand arrows vs collapse arrows
+// Fullscreen icon helper / expand arrows vs collapse arrows
 function _setDpFullscreenIcon(isFs){
   var el=document.getElementById('dpFullscreen');
+  el.title=isFs?'Return to side panel':'Open full screen';
+  el.setAttribute('aria-pressed',String(isFs));
   while(el.firstChild)el.removeChild(el.firstChild);
   var svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 16 16');svg.setAttribute('width','12');svg.setAttribute('height','12');
@@ -18498,7 +18120,8 @@ function _setDpFullscreenIcon(isFs){
   svg.appendChild(p);el.appendChild(svg);
 }
 // detail panel close handlers
-document.getElementById('dpClose').addEventListener('click',()=>{
+function closeResourceDetails(){
+  selectMapCard(null);
   var dp=document.getElementById('detailPanel');
   dp.classList.remove('open','fullscreen');
   _setDpFullscreenIcon(false);
@@ -18506,12 +18129,32 @@ document.getElementById('dpClose').addEventListener('click',()=>{
   document.getElementById('dpCollapseAll').style.display='none';
   document.getElementById('dpTraceFrom').style.display='none';
   _updateBreadcrumbs(null);
+}
+document.getElementById('dpClose').addEventListener('click',closeResourceDetails);
+function resetScopedMapSelection(){
+  _onScopeRendered=null;
+  _navStack=[];
+  _lastRlType=null;
+  window._dpTraceCtx=null;
+  if(document.getElementById('detailPanel').classList.contains('open'))closeResourceDetails();
+  document.dispatchEvent(new CustomEvent('hl-unlock'));
+}
+function _setDetailSectionExpanded(button,expanded){
+  button.setAttribute('aria-expanded',String(expanded));
+  button.classList.toggle('collapsed',!expanded);
+  document.getElementById(button.getAttribute('aria-controls')).classList.toggle('hidden',!expanded);
+}
+document.getElementById('dpBody').addEventListener('click',event=>{
+  const button=event.target.closest('button.dp-sec-hdr');
+  if(button)_setDetailSectionExpanded(button,button.getAttribute('aria-expanded')!=='true');
 });
 document.getElementById('dpExpandAll').addEventListener('click',()=>{
-  document.getElementById('dpBody').querySelectorAll('.dp-sec-hdr.collapsed').forEach(el=>{el.classList.remove('collapsed');el.nextElementSibling.classList.remove('hidden')});
+  document.querySelectorAll('#dpBody .ec2-record details,#dpBody details.subnet-path').forEach(section=>{section.open=true});
+  document.querySelectorAll('#dpBody .dp-sec-hdr.collapsed').forEach(button=>_setDetailSectionExpanded(button,true));
 });
 document.getElementById('dpCollapseAll').addEventListener('click',()=>{
-  document.getElementById('dpBody').querySelectorAll('.dp-sec-hdr:not(.collapsed)').forEach(el=>{el.classList.add('collapsed');el.nextElementSibling.classList.add('hidden')});
+  document.querySelectorAll('#dpBody .ec2-record details,#dpBody details.subnet-path').forEach(section=>{section.open=false});
+  document.querySelectorAll('#dpBody .dp-sec-hdr:not(.collapsed)').forEach(button=>_setDetailSectionExpanded(button,false));
 });
 document.getElementById('dpTraceFrom').addEventListener('click',()=>{
   if(!window._dpTraceCtx) return;
@@ -18519,12 +18162,13 @@ document.getElementById('dpTraceFrom').addEventListener('click',()=>{
   document.getElementById('detailPanel').classList.remove('open');
   enterFlowMode(window._dpTraceCtx);
 });
-document.getElementById('dpFullscreen').addEventListener('click',()=>{
+document.getElementById('dpFullscreen').addEventListener('click',event=>{
+  event.stopPropagation();
   var dp=document.getElementById('detailPanel');
   dp.classList.toggle('fullscreen');
   _setDpFullscreenIcon(dp.classList.contains('fullscreen'));
 });
-document.getElementById('dpBody').addEventListener('click',function(e){
+document.getElementById('detailPanel').addEventListener('click',function(e){
   const c=e.target.closest('.copyable');
   if(c){e.stopPropagation();copyText(c.dataset.copy||c.textContent.trim());return}
   const v=e.target.closest('.dp-kv .v');
@@ -18560,7 +18204,7 @@ document.getElementById('fwFpCopy').addEventListener('click',function(){
   }
 });
 _getMain().addEventListener('click',function(e){
-  if(!e.target.closest('.detail-panel')&&!e.target.closest('.fw-full-panel')&&!e.target.closest('.subnet-node')&&!e.target.closest('.gw-node')&&!e.target.closest('.lz-gw-node')&&!e.target.closest('.lz-tgw-node')&&!e.target.closest('.export-bar')&&!e.target.closest('.zoom-controls')&&!e.target.closest('.stats-bar')&&!e.target.closest('.diff-summary')&&!e.target.closest('.diff-banner')){
+  if(!e.composedPath().includes(document.getElementById('detailPanel'))&&!e.target.closest('.fw-full-panel')&&!e.target.closest('.subnet-node')&&!e.target.closest('.gw-node')&&!e.target.closest('.lz-gw-node')&&!e.target.closest('.lz-tgw-node')&&!e.target.closest('.export-bar')&&!e.target.closest('.zoom-controls')&&!e.target.closest('.stats-bar')&&!e.target.closest('.diff-summary')&&!e.target.closest('.diff-banner')){
     document.getElementById('detailPanel').classList.remove('open');
     _clearBlastRadius();
   }
@@ -18589,10 +18233,11 @@ _getMain().addEventListener('click',function(e){
   const dp=document.getElementById('detailPanel');
   if(!rh||!dp)return;
   let resizing=false,startX=0,startW=0;
-  const minW=280,maxW=Math.min(900,window.innerWidth*0.7);
+  const minW=280;
+  const setDetailWidth=width=>document.body.style.setProperty('--preferred-detail-width',width+'px');
   // Restore saved width
   const savedW=_prefs.dpWidth;
-  if(savedW&&savedW>=minW&&savedW<=maxW){dp.style.width=savedW+'px';}
+  if(Number.isFinite(savedW)&&savedW>=minW) setDetailWidth(Math.min(savedW,900));
   rh.addEventListener('mousedown',function(e){
     if(window.innerWidth<=768)return;
     e.preventDefault();resizing=true;startX=e.clientX;startW=dp.offsetWidth;
@@ -18601,8 +18246,7 @@ _getMain().addEventListener('click',function(e){
   document.addEventListener('mousemove',function(e){
     if(!resizing)return;
     const dx=startX-e.clientX;
-    const nw=Math.max(minW,Math.min(maxW,startW+dx));
-    dp.style.width=nw+'px';
+    setDetailWidth(Math.max(minW,Math.min(900,window.innerWidth*0.7,startW+dx)));
   });
   document.addEventListener('mouseup',function(){
     if(!resizing)return;resizing=false;
@@ -18643,7 +18287,7 @@ const fileMap=[
   {id:'in_r53',patterns:['hosted-zone','hosted_zone','hostedzone','r53','route53']},
   {id:'in_r53records',patterns:['record-set','recordset','resource-record','resourcerecord','r53record','r53-record']},
   {id:'in_waf',patterns:['waf','web-acl','webacl','web_acl']},
-  {id:'in_rds',patterns:['rds','db-instance','dbinstance','db_instance']},
+  {id:'in_rds',patterns:['rds-instances','rds','db-instance','dbinstance','db_instance']},
   {id:'in_ecs',patterns:['ecs','ecs-service','ecs_service','ecsservice']},
   {id:'in_lambda',patterns:['lambda','function','lambda-function']},
   {id:'in_elasticache',patterns:['elasticache','cache-cluster','cachecluster','redis','memcached']},
@@ -18685,7 +18329,7 @@ function matchFile(fname, content){
   for(const fm of fileMap){
     for(const p of fm.patterns){if(base===p||base===p+'s')return fm.id}
   }
-  // contains match — sort candidates by longest pattern first to avoid partial matches
+  // contains match / sort candidates by longest pattern first to avoid partial matches
   const candidates=[];
   for(const fm of fileMap){
     for(const p of fm.patterns){if(base.includes(p))candidates.push({id:fm.id,p,len:p.length})}
@@ -18699,13 +18343,13 @@ function matchFile(fname, content){
         if(_hasKey('DBInstances')&&!_hasKey('Reservations'))return 'in_rds';
         if(_hasKey('CacheClusters'))return 'in_elasticache';
       }
-      // Verify critical inputs have expected AWS key — reject mismatched content
+      // Verify critical inputs have expected AWS key / reject mismatched content
       const expectedKey={in_rts:'RouteTables',in_vpcs:'Vpcs',in_subnets:'Subnets',in_sgs:'SecurityGroups',in_nacls:'NetworkAcls',in_igws:'InternetGateways',in_nats:'NatGateways'};
       if(expectedKey[best]&&!_hasKey(expectedKey[best]))return null;
     }
     return best;
   }
-  // content-based fallback — detect by JSON keys
+  // content-based fallback / detect by JSON keys
   if(content){
     if(_hasKey('Reservations'))return 'in_ec2';
     if(_hasKey('DBInstances'))return 'in_rds';
@@ -18735,7 +18379,7 @@ function matchFile(fname, content){
     if(_hasKey('UserDetailList')||_hasKey('RoleDetailList')||_hasKey('GroupDetailList'))return 'in_iam';
     // Governance
     if(_hasKey('trailList'))return 'in_cloudtrail';
-    if(_hasKey('MetricAlarms'))return 'in_cwalarms';
+    if(_hasKey('MetricAlarms')||_hasKey('CompositeAlarms'))return 'in_cwalarms';
     if(_hasKey('logGroups'))return 'in_loggroups';
     if(_hasKey('FlowLogs'))return 'in_flowlogs';
     if(_hasKey('ConfigurationRecorders'))return 'in_configrecorders';
@@ -18771,19 +18415,29 @@ document.getElementById('dlBash').addEventListener('click',function(){
   document.getElementById('exportScriptMenu').style.display='none';
   var script=window._core.generateBashScript();
   downloadBlob(new Blob([script],{type:'text/x-shellscript'}),'export-aws-data.sh');
-  _showToast('Bash script downloaded — run: chmod +x export-aws-data.sh && ./export-aws-data.sh');
+  _showToast('Bash script downloaded. Run chmod +x export-aws-data.sh && ./export-aws-data.sh');
 });
 document.getElementById('dlPowershell').addEventListener('click',function(){
   document.getElementById('exportScriptMenu').style.display='none';
   var script=window._core.generatePsScript();
   downloadBlob(new Blob([script],{type:'text/plain'}),'export-aws-data.ps1');
-  _showToast('PowerShell script downloaded — run: ./export-aws-data.ps1');
+  _showToast('PowerShell script downloaded. Run ./export-aws-data.ps1');
 });
 document.getElementById('fileInput').addEventListener('change',async function(){
   let files=[...this.files];
   if(!files.length)return;
   const status=document.getElementById('uploadStatus');
   status.style.display='block';
+  if(files.some(file=>file.name==='_export-log.json')){
+    this.value='';
+    const tooLarge=files.some(f=>f.size>_MAX_JSON_FILE_SIZE)||files.reduce((sum,f)=>sum+f.size,0)>_MAX_IMPORT_BYTES;
+    if(files.length>_MAX_IMPORT_FILES||tooLarge)return _folderImportProblem('Inventory exceeds the supported import size or file count.');
+    if(new Set(files.map(f=>f.name)).size!==files.length)return _folderImportProblem('Repeated filenames need separate scope folders.');
+    try{
+      const entries=await Promise.all(files.map(async f=>[f.name,await f.text()]));
+      return importFolder({_structure:'flat',files:Object.fromEntries(entries)});
+    }catch(error){return _folderImportProblem('File import failed. '+error.message)}
+  }
   let skipped=[];
   if(files.length>_MAX_IMPORT_FILES){
     skipped.push('only first '+_MAX_IMPORT_FILES+' files read');
@@ -18800,7 +18454,7 @@ document.getElementById('fileInput').addEventListener('change',async function(){
     const inputId=matchFile(f.name, text);
     if(!inputId){skipped.push(f.name);continue}
     const el=document.getElementById(inputId);
-    if(el){el.value=text;el.className='ji valid';matched++}
+    if(el){el.value=text;el.className='ji valid';matched++;recordCollectorEdit(el)}
   }
   // Show sidebar textareas and expand sections with data
   _showSidebarEdit();
@@ -18815,7 +18469,7 @@ document.getElementById('fileInput').addEventListener('change',async function(){
   this.value='';
   if(matched>0){_iamData=null;_parseCache={};_setMapRendering(true);_afterInteractionPaint(()=>renderMap())}
 });
-document.getElementById('clearBtn').addEventListener('click',()=>{if(_designMode){_designBaseline=null;exitDesignMode()}if(_designDebounce)clearTimeout(_designDebounce);_designDebounce=null;_designBaseline=null;_designChanges=[];_lastDesignValidation=null;document.querySelectorAll('.ji').forEach(el=>{el.value='';el.className='ji'});var _svg=d3.select('#mapSvg');_svg.interrupt();_svg.on('.zoom',null);_svg.selectAll('*').remove();_svg.style('display','none');_mapSvg=null;_mapZoom=null;_mapG=null;document.getElementById('emptyState').style.display='none';document.getElementById('landingDash').style.display='flex';document.getElementById('statsBar').style.display='none';document.getElementById('legend').style.display='none';document.getElementById('bottomToolbar').style.display='none';_rlCtx=null;document.getElementById('detailPanel').classList.remove('open');_closeAllDashboardsExcept(null);document.getElementById('uploadStatus').style.display='none';/* Reset account label */var al=document.getElementById('accountLabel');if(al)al.value='';/* Reset multi-account merge state */if(_multiViewMode)exitMultiView();_loadedContexts=[];_mergedCtx=null;_prebuiltCtx=null;_parseCache={};_iamData=null;_iamReviewData=[];_inventoryData=[];demo=null;/* Reset compliance caches */_complianceDataFP='';_complianceCachedFindings=null;_budrCachedFindings=null;_budrCachedAssessments=null;_classificationData=[];_budrFindings=[];_budrAssessments=[];_complianceFindings=[];_appRegistry=[];_appAutoDiscovered=false;/* Reset analysis caches */_flowAnalysisCache=null;_faDashRows=null;_depGraph=null;_diffBaseline=null;_diffResults=null;_diffFlatRows=null;_clearPersistedWorkspaceState();_iacOutput='';_tfIdMap={};if(typeof invalidateComplianceCache==='function')invalidateComplianceCache();document.getElementById('mergeBanner').style.display='none';var mainEl=_getMain();if(mainEl)mainEl.classList.remove('merge-active');_renderAccountPanel();/* Reset sidebar to CTA mode */_showSidebarCta()});
+document.getElementById('clearBtn').addEventListener('click',()=>{document.getElementById('exportBar').style.display='none';document.getElementById('hlLockInd').style.display='none';if(_designMode){_designBaseline=null;exitDesignMode()}if(_designDebounce)clearTimeout(_designDebounce);_designDebounce=null;_designBaseline=null;_designChanges=[];_lastDesignValidation=null;discardActiveMap();document.querySelectorAll('.ji').forEach(el=>{el.value='';el.className='ji'});var _svg=d3.select('#mapSvg');_svg.interrupt();_svg.on('.zoom',null);_svg.selectAll('*').remove();_svg.style('display','none');_mapSvg=null;_mapZoom=null;_mapG=null;document.getElementById('emptyState').style.display='none';document.getElementById('landingDash').style.display='flex';document.getElementById('statsBar').style.display='none';document.getElementById('legend').style.display='none';document.getElementById('bottomToolbar').style.display='none';_rlCtx=null;document.getElementById('detailPanel').classList.remove('open');_closeAllDashboardsExcept(null);document.getElementById('uploadStatus').style.display='none';/* Reset account label */var al=document.getElementById('accountLabel');if(al)al.value='';/* Reset multi-account merge state */_loadedContexts=[];_mergedCtx=null;_parseCache={};_iamData=null;_iamReviewData=[];_inventoryData=[];demo=null;/* Reset compliance caches */_complianceDataFP='';_complianceCachedFindings=null;_budrCachedFindings=null;_budrCachedAssessments=null;_classificationData=[];_budrFindings=[];_budrAssessments=[];_complianceFindings=[];_appRegistry=[];_appAutoDiscovered=false;/* Reset analysis caches */_flowAnalysisCache=null;_faDashRows=null;_depGraph=null;_diffBaseline=null;_diffResults=null;_diffFlatRows=null;_clearPersistedWorkspaceState();_iacOutput='';_tfIdMap={};if(typeof invalidateComplianceCache==='function')invalidateComplianceCache();document.getElementById('mergeBanner').style.display='none';var mainEl=_getMain();if(mainEl)mainEl.classList.remove('merge-active');_renderAccountPanel();/* Reset sidebar to CTA mode */_showSidebarCta()});
 document.getElementById('landingDemo').addEventListener('click',function(){
   document.getElementById('landingDash').style.display='none';
   document.getElementById('loadingOverlay').style.display='flex';
@@ -18827,96 +18481,25 @@ document.getElementById('landingImportReport').addEventListener('click',function
 document.getElementById('loadDemo').addEventListener('click',()=>{
   // Immediately hide landing page for instant feedback (renderMap handles the loading overlay)
   document.getElementById('landingDash').style.display='none';
-  // OPTIMIZED: Generate demo data on first load (lazy initialization)
-  if(typeof demo==='undefined'||!demo)demo=generateDemo();
-  // Split demo data into 2 accounts for multi-account view
-  const allVpcs=demo.vpcs?demo.vpcs.Vpcs||[]:[];
-  const allSubs=demo.subnets?demo.subnets.Subnets||[]:[];
-  const allInsts=demo.ec2?demo.ec2.Reservations?demo.ec2.Reservations.flatMap(r=>r.Instances||[]):[]:[];
-  const splitIdx=Math.ceil(allVpcs.length/2);
-  const acct1Vpcs=new Set(allVpcs.slice(0,splitIdx).map(v=>v.VpcId));
-  const acct2Vpcs=new Set(allVpcs.slice(splitIdx).map(v=>v.VpcId));
-  const byVpc=(arr,vpcSet,field)=>arr.filter(r=>vpcSet.has(r[field||'VpcId']));
-  const allRts=demo.rts?demo.rts.RouteTables||[]:[];
-  const allSgs=demo.sgs?demo.sgs.SecurityGroups||[]:[];
-  const allNacls=demo.nacls?demo.nacls.NetworkAcls||[]:[];
-  const allIgws=demo.igws?demo.igws.InternetGateways||[]:[];
-  const allNats=demo.nats?demo.nats.NatGateways||[]:[];
-  const allAlbs=demo.albs?demo.albs.LoadBalancers||[]:[];
-  const allVpces=demo.vpces?demo.vpces.VpcEndpoints||[]:[];
-  const allEnis=demo.enis?demo.enis.NetworkInterfaces||[]:[];
-  const allVols=demo.vols?demo.vols.Volumes||[]:[];
-  const allSnaps=demo.snaps?demo.snaps.Snapshots||[]:[];
-  const allTgs=demo.tgs?demo.tgs.TargetGroups||[]:[];
-  const allRds=demo.rds?demo.rds.DBInstances||[]:[];
-  const allEcs=demo.ecs?demo.ecs.services||[]:[];
-  const allLambda=demo.lambda?demo.lambda.Functions||[]:[];
-  const allEcache=demo.elasticache?demo.elasticache.CacheClusters||[]:[];
-  const allRedshift=demo.redshift?demo.redshift.Clusters||[]:[];
-  // Subnet -> VPC lookup
-  const subVpc={};allSubs.forEach(s=>{subVpc[s.SubnetId]=s.VpcId});
-  // Instance -> subnet VPC
-  const instVpc=(inst)=>{const enis2=(inst.NetworkInterfaces||[]);if(enis2.length)return enis2[0].VpcId||subVpc[enis2[0].SubnetId]||'';return subVpc[inst.SubnetId]||''};
-  // ALB -> VPC via AZs
-  const albVpc=(alb)=>{const azs=alb.AvailabilityZones||[];if(azs.length&&azs[0].SubnetId)return subVpc[azs[0].SubnetId]||'';return alb.VpcId||''};
-  // IGW -> VPC via attachments
-  const igwVpc=(igw)=>{const att=igw.Attachments||[];return att.length?att[0].VpcId||'':''};
-  // Build split textarea objects
-  function buildAcctTextareas(vpcSet){
-    const subs=allSubs.filter(s=>vpcSet.has(s.VpcId));
-    const subIds=new Set(subs.map(s=>s.SubnetId));
-    const insts=allInsts.filter(i=>vpcSet.has(instVpc(i)));
-    const instIds=new Set(insts.map(i=>i.InstanceId));
-    const vols2=allVols.filter(v=>v.Attachments&&v.Attachments.some(a=>instIds.has(a.InstanceId)));
-    const volIds=new Set(vols2.map(v=>v.VolumeId));
-    const snaps2=allSnaps.filter(s=>volIds.has(s.VolumeId));
-    const ta={};
-    ta.in_vpcs=JSON.stringify({Vpcs:allVpcs.filter(v=>vpcSet.has(v.VpcId))});
-    ta.in_subnets=JSON.stringify({Subnets:subs});
-    ta.in_rts=JSON.stringify({RouteTables:byVpc(allRts,vpcSet)});
-    ta.in_sgs=JSON.stringify({SecurityGroups:byVpc(allSgs,vpcSet)});
-    ta.in_nacls=JSON.stringify({NetworkAcls:byVpc(allNacls,vpcSet)});
-    ta.in_igws=JSON.stringify({InternetGateways:allIgws.filter(i=>vpcSet.has(igwVpc(i)))});
-    ta.in_nats=JSON.stringify({NatGateways:byVpc(allNats,vpcSet)});
-    ta.in_ec2=JSON.stringify({Reservations:[{Instances:insts}]});
-    ta.in_albs=JSON.stringify({LoadBalancers:allAlbs.filter(a=>vpcSet.has(albVpc(a)))});
-    ta.in_vpces=JSON.stringify({VpcEndpoints:byVpc(allVpces,vpcSet)});
-    ta.in_enis=JSON.stringify({NetworkInterfaces:allEnis.filter(e=>vpcSet.has(e.VpcId))});
-    ta.in_vols=JSON.stringify({Volumes:vols2});
-    ta.in_snaps=JSON.stringify({Snapshots:snaps2});
-    ta.in_tgs=JSON.stringify({TargetGroups:allTgs.filter(t=>subIds.has(t.TargetGroupArn?.split('/')[1])||true)});
-    ta.in_rds=JSON.stringify({DBInstances:allRds.filter(r=>{const sg=r.DBSubnetGroup;return sg&&sg.Subnets&&sg.Subnets.some(s=>subIds.has(s.SubnetIdentifier))})});
-    ta.in_ecs=JSON.stringify({services:allEcs.filter(s=>{const nc=s.networkConfiguration;if(!nc)return false;const awsVpc=nc.awsvpcConfiguration;return awsVpc&&awsVpc.subnets&&awsVpc.subnets.some(sid=>subIds.has(sid))})});
-    ta.in_lambda=JSON.stringify({Functions:allLambda.filter(f=>f.VpcConfig&&vpcSet.has(f.VpcConfig.VpcId))});
-    ta.in_elasticache=JSON.stringify({CacheClusters:allEcache.filter(e=>e.CacheSubnetGroupName?true:false)});
-    ta.in_redshift=JSON.stringify({Clusters:allRedshift.filter(r=>r.ClusterSubnetGroupName?true:false)});
-    // Shared non-VPC data — give to both accounts
-    if(demo.s3)ta.in_s3=JSON.stringify(demo.s3);
-    if(demo.r53)ta.in_r53=JSON.stringify(demo.r53);
-    if(demo.r53records)ta.in_r53records=JSON.stringify(demo.r53records);
-    if(demo.waf)ta.in_waf=JSON.stringify(demo.waf);
-    if(demo.cf)ta.in_cf=JSON.stringify(demo.cf);
-    if(demo.iam)ta.in_iam=JSON.stringify(demo.iam);
-    if(demo.peer)ta.in_peer=JSON.stringify(demo.peer);
-    if(demo.vpn)ta.in_vpn=JSON.stringify(demo.vpn);
-    if(demo.tgwatt)ta.in_tgwatt=JSON.stringify(demo.tgwatt);
-    return ta;
-  }
-  // Reset any existing multi-account state
+  const contexts=generateDemoContexts();
+  demo=generateDemo(contexts);
   if(_multiViewMode)exitMultiView();
   _loadedContexts=[];
-  // Add two account contexts
-  addAccountContext({textareas:buildAcctTextareas(acct1Vpcs),accountLabel:'prod-account (111122223333)'},'prod-account (111122223333)');
-  addAccountContext({textareas:buildAcctTextareas(acct2Vpcs),accountLabel:'security-ops (444455556666)'},'security-ops (444455556666)');
-  // Fill textareas with full demo for single-view fallback
-  const m={in_vpcs:'vpcs',in_subnets:'subnets',in_rts:'rts',in_sgs:'sgs',in_nacls:'nacls',in_igws:'igws',in_nats:'nats',in_ec2:'ec2',in_albs:'albs',in_peer:'peer',in_vpn:'vpn',in_vpces:'vpces',in_vols:'vols',in_s3:'s3',in_r53:'r53',in_r53records:'r53records',in_tgs:'tgs',in_snaps:'snaps',in_enis:'enis',in_waf:'waf',in_rds:'rds',in_ecs:'ecs',in_lambda:'lambda',in_elasticache:'elasticache',in_redshift:'redshift',in_tgwatt:'tgwatt',in_cf:'cf',in_iam:'iam'};
-  Object.entries(m).forEach(([id,k])=>{if(demo[k])document.getElementById(id).value=JSON.stringify(demo[k],null,2)});
-  document.querySelectorAll('.ji').forEach(el=>{if(el.value.trim())el.className='ji valid'});
+  for(const context of contexts){
+    // The parser tags records in place. The export and single-view data stay independent.
+    const textareas=Object.fromEntries(Object.entries(context.textareas).map(([id,payload])=>[id,JSON.stringify(payload)]));
+    addAccountContext({...context,textareas},context.accountLabel,{demo:true});
+  }
+  for(const input of document.querySelectorAll('textarea.ji')){
+    const payload=demo[input.id.slice(3)];
+    input.value=payload?JSON.stringify(payload):'';
+    input.className=input.value?'ji valid':'ji';
+  }
   _showSidebarEdit();
   document.querySelectorAll('.sec-hdr.collapsed').forEach(h=>{h.click()});
   // Load demo annotations
   _annotations={};
-  const dVpcs=allVpcs; const dInsts=allInsts; const dSubs=allSubs;
+  const dVpcs=demo.vpcs.Vpcs, dInsts=demo.ec2.Reservations.flatMap(r=>r.Instances), dSubs=demo.subnets.Subnets;
   if(dVpcs[0])addAnnotation(dVpcs[0].VpcId,'Primary production environment - all changes require CAB approval','warning',true);
   if(dVpcs[1])addAnnotation(dVpcs[1].VpcId,'Staging environment - auto-deploy from main branch','status',false);
   if(dVpcs.length>6)addAnnotation(dVpcs[6].VpcId,'Legacy DR environment - migrating to new region Q3 2026','status',false);
@@ -18924,9 +18507,10 @@ document.getElementById('loadDemo').addEventListener('click',()=>{
   if(dInsts[0])addAnnotation(dInsts[0].InstanceId,'CRITICAL: Unpatched since January - CVE-2026-1234','incident',true);
   if(dInsts[0])addAnnotation(dInsts[0].InstanceId,'Scheduled for replacement in Sprint 47','todo',false);
   if(dInsts.length>5)addAnnotation(dInsts[5].InstanceId,'This instance handles payment processing - PCI scope','warning',true);
-  // Enter multi-account view
+  // Fit the demo to the full canvas when the merged view renders.
+  _collapseSidebar();
   enterMultiView();
-  // MEMORY: Release demo data — now stored in _loadedContexts textareas
+  // MEMORY: Release demo data / now stored in _loadedContexts textareas
   demo=null;
 });
 
@@ -18998,20 +18582,31 @@ document.getElementById('expLucidDl').addEventListener('click',async()=>{
   try{
     const blob=await window._core.buildLucidZip();
     const mode=document.getElementById('layoutMode').value;
-    const fname=mode==='landingzone'?'AWS-Landing-Zone.lucid':'AWS-Network-Map.lucid';
+    const fname=mode==='landingzone'?'AWS-Landing-Zone.lucid':mode==='executive'?'AWS-Executive-Overview.lucid':'AWS-Network-Map.lucid';
     if(blob)downloadBlob(blob,fname);
-    else _showToast('Export returned empty. Load data first.');
+
   }catch(e){_showToast('Lucid export error: '+e.message);console.error(e)}
 });
 
 
 // Layout mode selector
-if(_prefs.layoutMode){document.getElementById('layoutMode').value=_prefs.layoutMode;const hi=document.getElementById('hubVpcName');if(hi)hi.style.display=_prefs.layoutMode==='landingzone'?'block':'none';document.getElementById('detailBtns').style.display=_prefs.layoutMode==='executive'?'none':'flex';document.getElementById('flowBtn').style.display=_prefs.layoutMode==='executive'?'none':''}
+function syncMapLayoutControls(mode){
+  document.querySelectorAll('#zoomLayoutSel [data-layout]').forEach(button=>{
+    const selected=button.dataset.layout===mode;
+    button.classList.toggle('active',selected);
+    button.setAttribute('aria-pressed',String(selected));
+  });
+  const chooser=document.getElementById('zoomHubVpc');
+  chooser.style.display=mode==='landingzone'?'block':'none';
+  chooser.value=document.getElementById('hubVpcName').value;
+  document.getElementById('detailBtns').style.display=mode==='executive'?'none':'flex';
+  document.getElementById('flowBtn').style.display=mode==='executive'?'none':'';
+}
+if(_prefs.layoutMode)document.getElementById('layoutMode').value=_prefs.layoutMode;
+syncMapLayoutControls(document.getElementById('layoutMode').value);
 document.getElementById('layoutMode').addEventListener('change',function(){
-  const hubInput=document.getElementById('hubVpcName');
-  hubInput.style.display=this.value==='landingzone'?'block':'none';
-  document.getElementById('detailBtns').style.display=this.value==='executive'?'none':'flex';
-  document.getElementById('flowBtn').style.display=this.value==='executive'?'none':'';
+  syncMapLayoutControls(this.value);
+  if(_rlCtx)_sessionDirty=true;
   savePrefs({layoutMode:this.value});
   const svg=d3.select('#mapSvg');
   if(svg.node()&&svg.style('display')!=='none'){
@@ -19052,7 +18647,9 @@ updateDetailBtns();
 // #region IAC GENERATOR
 // === TERRAFORM / CLOUDFORMATION EXPORT ===
 let _iacType='terraform'; // 'terraform' | 'cloudformation'
-let _iacOutput=''; // raw generated text
+let _iacOutput=''; // selected preview file
+let _iacFiles={};
+let _iacWarnings=[];
 
 // IaC generators moved to src/exports/exports-iac.js (exposed via window._core)
 
@@ -19061,21 +18658,28 @@ function openIacModal(type){
   _iacType=type;
   const modal=document.getElementById('iacModal');
   const title=document.getElementById('iacTitle');
-  title.textContent=type==='terraform'?'Export as Terraform HCL':'Export as CloudFormation';
+  title.textContent=type==='terraform'?'Export Terraform':'Export as CloudFormation';
 
   // Populate VPC scope dropdown
   const scopeSel=document.getElementById('iacScope');
-  scopeSel.innerHTML='<option value="all">All Resources</option>';
-  if(_rlCtx&&_rlCtx.vpcs){
-    _rlCtx.vpcs.forEach(vpc=>{
-      const n=vpc.Tags&&vpc.Tags.find(t=>t.Key==='Name');
-      const label=(n?n.Value:vpc.VpcId);
-      scopeSel.innerHTML+='<option value="'+esc(vpc.VpcId)+'">'+esc(label)+'</option>';
-    });
+  scopeSel.replaceChildren(new Option('All Resources','all'));
+  const vpcs=_rlCtx?.vpcs||[];
+  const idCounts=new Map();
+  for(const vpc of vpcs)idCounts.set(vpc.VpcId,(idCounts.get(vpc.VpcId)||0)+1);
+  for(const vpc of vpcs){
+    const shared=idCounts.get(vpc.VpcId)>1;
+    const name=vpc.Tags?.find(t=>t.Key==='Name')?.Value||vpc.VpcId;
+    const scope=[vpc.OwnerId||vpc._accountId,vpc.Region||vpc._region].filter(Boolean).join(' / ');
+    const key=shared?resourceOverrideKey(vpc,'VPC',vpc.VpcId):vpc.VpcId;
+    const option=new Option(shared&&scope?name+' ('+scope+')':name,key);
+    option.dataset.vpcId=vpc.VpcId;
+    option.dataset.resourceKey=resourceOverrideKey(vpc,'VPC',vpc.VpcId);
+    scopeSel.add(option);
   }
 
   // Toggle TF-only options
   const modularLabel=document.getElementById('iacModular').parentElement;
+  document.getElementById('iacMode').parentElement.hidden=type!=='terraform';
   const formatSel=document.getElementById('iacFormat');
   if(type==='cloudformation'){
     modularLabel.style.display='none';
@@ -19085,8 +18689,7 @@ function openIacModal(type){
     formatSel.innerHTML='<option value="hcl">HCL</option><option value="json">JSON</option>';
   }
 
-  // Reset preview
-  document.getElementById('iacPreview').innerHTML='<div class="iac-empty">Click Generate to preview code</div>';
+  resetIacPreview();
 
   modal.classList.add('open');
 }
@@ -19096,57 +18699,81 @@ function closeIacModal(){
   _iacOutput='';
 }
 
+function resetIacPreview(){
+  _iacOutput='';
+  _iacFiles={};_iacWarnings=[];
+  document.getElementById('iacFile').replaceChildren();
+  document.getElementById('iacFileLabel').hidden=true;
+  document.getElementById('iacDownload').textContent='Download';
+  document.getElementById('iacCopy').disabled=true;
+  document.getElementById('iacDownload').disabled=true;
+  document.getElementById('iacPreview').innerHTML='<div class="iac-empty">Click Generate to preview code</div>';
+}
+document.querySelector('#iacModal .iac-opts').addEventListener('change',resetIacPreview);
+document.getElementById('iacFile').addEventListener('change',showIacFile);
+
+function showIacFile(){
+  const file=document.getElementById('iacFile').value;
+  _iacOutput=_iacFiles[file]||'';
+  const preview=document.getElementById('iacPreview');
+  preview.replaceChildren();
+  for(const warning of _iacWarnings){
+    const item=document.createElement('div');item.className='iac-warn';item.textContent=warning;preview.append(item);
+  }
+  const code=document.createElement('pre');
+  if(file.endsWith('.json'))code.textContent=_iacOutput;
+  else code.innerHTML=file.endsWith('.yaml')?window._core._highlightYAML(_iacOutput):window._core._highlightHCL(_iacOutput);
+  preview.append(code);
+}
+
+function setIacResult(result,format){
+  _iacFiles=result.files||{['template.'+format]:result.code};
+  _iacWarnings=[...(result.warnings||[])];
+  const stats=result.stats;
+  if(stats)_iacWarnings.push((stats.total??stats.resources)+' resources');
+  const paths=Object.keys(_iacFiles);
+  const select=document.getElementById('iacFile');
+  select.replaceChildren(...paths.map(path=>new Option(path,path)));
+  document.getElementById('iacFileLabel').hidden=paths.length<2;
+  document.getElementById('iacDownload').textContent=paths.length>1?'Download ZIP':'Download';
+  document.getElementById('iacCopy').disabled=!paths.length;
+  document.getElementById('iacDownload').disabled=!paths.length;
+  showIacFile();
+}
+
+
 function generateIacPreview(){
   const ctx=_rlCtx;
   if(!ctx||!ctx.vpcs||!ctx.vpcs.length){
     document.getElementById('iacPreview').innerHTML='<div class="iac-empty">No data loaded. Render a map first.</div>';
     return;
   }
+  const scope=document.getElementById('iacScope').selectedOptions[0].dataset;
   const opts={
     mode:document.getElementById('iacMode').value,
-    scopeVpcId:document.getElementById('iacScope').value==='all'?null:document.getElementById('iacScope').value,
+    scopeVpcId:scope.vpcId,
+    scopeVpcKey:scope.resourceKey,
     includeVars:document.getElementById('iacVars').checked,
     modular:document.getElementById('iacModular').checked,
     format:document.getElementById('iacFormat').value
   };
 
-  let result;
-  if(_iacType==='terraform'){
-    if(opts.format==='json'){
-      result=window._core.generateTerraform(ctx,opts);
-      result.code='// Terraform JSON format\n// Use HCL format for the best experience\n\n'+result.code;
-    }else{
-      result=window._core.generateTerraform(ctx,opts);
+  resetIacPreview();
+  if(_iacType==='terraform' && opts.mode==='create'){
+    opts.designIds=_designChanges.flatMap(change=>[
+      ...(change._addedIds||[]),change.params?._rtId,change.params?._naclId
+    ].filter(Boolean));
+  }
+  try{
+    const result=_iacType==='terraform'?window._core.generateTerraform(ctx,opts):window._core.generateCloudFormation(ctx,opts);
+    if(opts.designIds && !result.stats?.total){
+      document.getElementById('iacPreview').textContent='No new design resources in this scope.';
+      return;
     }
-  }else{
-    result=window._core.generateCloudFormation(ctx,opts);
+    setIacResult(result,opts.format);
+  }catch(error){
+    document.getElementById('iacPreview').textContent='Template generation failed: '+error.message;
   }
-  _iacOutput=result.code;
-
-  const preview=document.getElementById('iacPreview');
-  let html='';
-
-  if(result.warnings&&result.warnings.length){
-    html+='<div class="iac-warn">'+result.warnings.map(w=>'&#9888; '+esc(w)).join('<br>')+'</div>';
-  }
-
-  if(result.stats){
-    const s=result.stats;
-    const parts=[];
-    if(s.vpcs)parts.push(s.vpcs+' VPCs');
-    if(s.subnets)parts.push(s.subnets+' Subnets');
-    if(s.sgs)parts.push(s.sgs+' SGs');
-    if(s.instances)parts.push(s.instances+' EC2');
-    if(s.total)parts.push(s.total+' total resources');
-    if(s.resources)parts.push(s.resources+' CFN resources');
-    if(parts.length)html+='<div style="padding:6px 20px;font-family:Segoe UI,system-ui,sans-serif;font-size:10px;color:var(--text-muted);border-bottom:1px solid var(--border)">'+parts.join(' | ')+'</div>';
-  }
-
-  const highlighted=_iacType==='terraform'?window._core._highlightHCL(result.code):
-    (opts.format==='json'?window._core._highlightHCL(result.code):window._core._highlightYAML(result.code));
-  html+='<pre>'+highlighted+'</pre>';
-
-  preview.innerHTML=html;
 }
 
 // --- Event listeners ---
@@ -19173,18 +18800,19 @@ document.getElementById('iacCopy').addEventListener('click',()=>{
   });
 });
 
-document.getElementById('iacDownload').addEventListener('click',()=>{
-  if(!_iacOutput){_showToast('Generate code first');return}
-  let ext,name;
-  if(_iacType==='terraform'){
-    ext=document.getElementById('iacFormat').value==='json'?'.tf.json':'.tf';
-    name='main'+ext;
-  }else{
-    ext=document.getElementById('iacFormat').value==='json'?'.json':'.yaml';
-    name='template'+ext;
-  }
-  const blob=new Blob([_iacOutput],{type:'text/plain'});
-  downloadBlob(blob,name);
+document.getElementById('iacDownload').addEventListener('click',async()=>{
+  const files=Object.entries(_iacFiles);
+  if(!files.length)return;
+  try{
+    if(files.length===1){
+      const [name,content]=files[0];
+      await downloadBlob(new Blob([content],{type:name.endsWith('.json')?'application/json':'text/plain'}),name);
+    }else{
+      const zip=new JSZip();
+      for(const [name,content] of files)zip.file(name,content);
+      await downloadBlob(await zip.generateAsync({type:'blob'}),'aws-network-terraform.zip');
+    }
+  }catch(error){_showToast('Template download failed: '+error.message,'error')}
 });
 
 // Compliance export modal listeners
@@ -19212,16 +18840,21 @@ document.getElementById('compExpDownload').addEventListener('click',()=>{
   }else{
     var fws=[...document.querySelectorAll('#compExportModal [data-comp-fw]:checked')].map(el=>el.dataset.compFw);
     var sevs=[...document.querySelectorAll('#compExportModal [data-comp-sev]:checked')].map(el=>el.dataset.compSev);
-    var opts={frameworks:fws,severities:sevs,includeMuted:document.getElementById('compExpMuted').checked,includeRemediation:document.getElementById('compExpRemediation').checked};
+    var opts={findings:_dashboardFindings(),accountFilter:_udashAcctFilter,frameworks:fws,severities:sevs,includeMuted:document.getElementById('compExpMuted').checked,includeRemediation:document.getElementById('compExpRemediation').checked};
     if(fmt==='xlsx')window._core.exportComplianceXlsx(opts);
-    else if(fmt==='csv')_exportFilteredCSV(_complianceFindings,opts);
-    else _exportComplianceHTML(_complianceFindings,opts);
+    else if(fmt==='csv')_exportFilteredCSV(opts.findings,opts);
+    else _exportComplianceHTML(opts.findings,opts);
   }
 });
 
 // Keyboard shortcuts
 document.addEventListener('keydown',function(e){
   const tag=e.target.tagName;
+  const guide=document.getElementById('helpOverlay');
+  if(guide.open)return;
+  if(e.key==='?' && !e.ctrlKey && !e.metaKey && !e.altKey && !['INPUT','SELECT','TEXTAREA'].includes(tag) && !e.target.isContentEditable){
+    e.preventDefault(); guide.showModal(); return;
+  }
   if(e.key==='Escape'){
     if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')e.target.blur();
     const fwFp=document.getElementById('fwFullPanel');if(fwFp&&fwFp.classList.contains('open')){fwFp.classList.remove('open');return}
@@ -19230,12 +18863,12 @@ document.addEventListener('keydown',function(e){
     if(document.getElementById('compExportModal').classList.contains('open')){document.getElementById('compExportModal').classList.remove('open');return}
     var govRO=document.getElementById('govRulesOverlay');if(govRO){govRO.remove();return}
     if(document.getElementById('udash').classList.contains('open')){closeUnifiedDash();return}
-    const dep=document.getElementById('depOverlay');if(dep&&dep.classList.contains('open')){dep.classList.remove('open');return}
     const np=document.getElementById('notesPanel');if(np&&np.classList.contains('open')){closeNotesPanel();return}
     const ap=document.getElementById('accountPanel');if(ap&&ap.classList.contains('open')){closeAccountPanel();return}
-    const so=document.getElementById('searchOverlay'),ho=document.getElementById('helpOverlay');
+    const so=document.getElementById('searchOverlay');
     if(so&&so.style.display!=='none'){closeSearch();return}
-    if(ho&&ho.style.display!=='none'){ho.style.display='none';return}
+    if(_spotlightActive){_closeSpotlight();return}
+    selectMapCard(null);
     document.getElementById('detailPanel').classList.remove('open');
     if(typeof _hlLocked!=='undefined'){_hlLocked=false;_hlKey=null;_hlType=null}
     const lockInd=document.getElementById('hlLockInd');if(lockInd)lockInd.style.display='none';
@@ -19251,7 +18884,7 @@ document.addEventListener('keydown',function(e){
     if(e.key==='ArrowLeft'){_stepBack();return}
   }
   if(e.ctrlKey||e.metaKey){
-    if(e.key==='='||e.key==='+'){e.preventDefault();gTxtScale=Math.min(2.5,gTxtScale+0.15);applyGlobalTxtScale();savePrefs({gTxtScale});return}
+    if(e.key==='='||e.key==='+'){e.preventDefault();gTxtScale=Math.min(MAX_MAP_TEXT_SCALE,gTxtScale+0.15);applyGlobalTxtScale();savePrefs({gTxtScale});return}
     if(e.key==='-'){e.preventDefault();gTxtScale=Math.max(0.5,gTxtScale-0.15);applyGlobalTxtScale();savePrefs({gTxtScale});return}
     if(e.key==='0'){e.preventDefault();gTxtScale=1.0;applyGlobalTxtScale();savePrefs({gTxtScale});return}
   }
@@ -19281,6 +18914,7 @@ document.addEventListener('keydown',function(e){
 
 // --- Sidebar CTA / Progressive Disclosure ---
 function _showSidebarCta(){
+  document.getElementById('dataSidebar').classList.add('sidebar-start');
   var cta=document.getElementById('sidebarCta');
   var body=document.getElementById('sidebarBody');
   var row=document.getElementById('uploadRow');
@@ -19291,6 +18925,7 @@ function _showSidebarCta(){
   if(summary)summary.style.display='none';
 }
 function _showSidebarEdit(){
+  document.getElementById('dataSidebar').classList.remove('sidebar-start');
   var cta=document.getElementById('sidebarCta');
   var body=document.getElementById('sidebarBody');
   var row=document.getElementById('uploadRow');
@@ -19301,6 +18936,7 @@ function _showSidebarEdit(){
   if(summary)summary.style.display='none';
 }
 function _showSidebarSummary(counts,regions){
+  document.getElementById('dataSidebar').classList.remove('sidebar-start');
   var cta=document.getElementById('sidebarCta');
   var body=document.getElementById('sidebarBody');
   var row=document.getElementById('uploadRow');
@@ -19326,10 +18962,10 @@ function _showSidebarSummary(counts,regions){
   }
 }
 
-// Paste JSON — reveals textarea sections
+// Paste JSON / reveals textarea sections
 document.getElementById('ctaPasteJson').addEventListener('click',_showSidebarEdit);
 
-// Import Folder — delegates to the right button based on environment
+// Import Folder / delegates to the right button based on environment
 document.getElementById('ctaImportFolder').addEventListener('click',function(){
   var elBtn=document.getElementById('importFolderBtn');
   var brBtn=document.getElementById('importFolderBrowser');
@@ -19337,12 +18973,12 @@ document.getElementById('ctaImportFolder').addEventListener('click',function(){
   else if(brBtn)brBtn.click();
 });
 
-// Load Report — delegates to project load
+// Load an exported HTML report from the sidebar.
 document.getElementById('ctaLoadReport').addEventListener('click',function(){
-  document.getElementById('loadProjectBtn').click();
+  document.getElementById('importReportInput').click();
 });
 
-// Demo link — delegates to existing demo handler
+// Demo link / delegates to existing demo handler
 document.getElementById('ctaDemo').addEventListener('click',function(){
   document.getElementById('landingDash').style.display='none';
   document.getElementById('loadingOverlay').style.display='flex';
@@ -19355,12 +18991,22 @@ document.getElementById('ctaDemo').addEventListener('click',function(){
   var gear=document.getElementById('settingsGear');
   var pop=document.getElementById('settingsPopover');
   if(!gear||!pop)return;
-  gear.addEventListener('click',function(e){
-    e.stopPropagation();
-    pop.classList.toggle('open');
+  function setOpen(open){
+    pop.classList.toggle('open',open);
+    gear.setAttribute('aria-expanded',String(open));
+  }
+  gear.addEventListener('click',event=>{
+    const open=!pop.classList.contains('open');
+    setOpen(open);
+    if(open && event.detail===0) pop.querySelector('button').focus({preventScroll:true});
   });
-  document.addEventListener('click',function(e){
-    if(!pop.contains(e.target)&&e.target!==gear)pop.classList.remove('open');
+  document.addEventListener('click',e=>{if(!pop.contains(e.target)&&!gear.contains(e.target))setOpen(false)});
+  gear.parentElement.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && pop.classList.contains('open')){
+      e.stopPropagation();
+      setOpen(false);
+      gear.focus({preventScroll:true});
+    }
   });
 })();
 
@@ -19388,12 +19034,21 @@ function _wrapImportForSummary(result){
   var btn=document.getElementById('tbOverflowBtn');
   var menu=document.getElementById('tbOverflowMenu');
   if(!btn||!menu)return;
+  function setMenuOpen(open){
+    menu.classList.toggle('open',open);
+    btn.setAttribute('aria-expanded',String(open));
+  }
+  btn.parentElement.addEventListener('keydown',function(e){
+    if(e.key==='Escape' && menu.classList.contains('open')){
+      e.stopPropagation();setMenuOpen(false);btn.focus();
+    }
+  });
   btn.addEventListener('click',function(e){
     e.stopPropagation();
-    menu.classList.toggle('open');
+    setMenuOpen(!menu.classList.contains('open'));
   });
   document.addEventListener('click',function(e){
-    if(!menu.contains(e.target)&&e.target!==btn)menu.classList.remove('open');
+    if(!menu.contains(e.target)&&e.target!==btn)setMenuOpen(false);
   });
   // Delegate overflow item clicks to hidden buttons
   menu.addEventListener('click',function(e){
@@ -19402,7 +19057,7 @@ function _wrapImportForSummary(result){
     var targetId=item.getAttribute('data-tb-click');
     var target=document.getElementById(targetId);
     if(target)target.click();
-    menu.classList.remove('open');
+    setMenuOpen(false);
   });
 })();
 
@@ -19417,14 +19072,8 @@ function _wrapImportForSummary(result){
     var btn=e.target.closest('[data-layout]');
     if(!btn)return;
     var val=btn.getAttribute('data-layout');
-    // Update visual state
-    sel.querySelectorAll('.zoom-layout-btn').forEach(function(b){b.classList.remove('active')});
-    btn.classList.add('active');
-    // Sync to hidden select
     hidden.value=val;
     hidden.dispatchEvent(new Event('change'));
-    // Show/hide hub VPC input
-    if(hubZoom)hubZoom.style.display=val==='landingzone'?'block':'none';
   });
   // Sync hub VPC input to hidden input
   if(hubZoom&&hubHidden){
@@ -19440,11 +19089,11 @@ function _autoExpandExportBar(){
   var eb=document.getElementById('exportBar');
   var toggle=document.getElementById('ebToggle');
   if(!eb)return;
-  // Check localStorage — only expand if user previously opened it
+  // Check localStorage / only expand if user previously opened it
   var saved;try{saved=localStorage.getItem('aws_mapper_eb_collapsed')}catch(e){}
   if(saved==='0'&&window.innerWidth>1024){
     eb.classList.remove('collapsed');
-    if(toggle)toggle.innerHTML='Export &#9660;';
+    if(toggle)toggle.setAttribute('aria-expanded','true');
   }
 }
 
@@ -19482,7 +19131,7 @@ var _origSearchHandler=null;
       // Items
       items.forEach(function(m){
         var row=document.createElement('div');row.style.cssText='padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px';
-        row.addEventListener('click',function(){closeSearch();_zoomToElement(m.id,_searchResourceNode(m));_openDetailForSearch(m.type,m.id,m.resource)});
+        row.addEventListener('click',function(event){event.stopPropagation();closeSearch();_zoomToElement(m.id,_searchResourceNode(m));_openDetailForSearch(m.type,m.id,m.resource)});
         var sp2=document.createElement('span');sp2.style.cssText='flex:1;font-size:12px;color:var(--text-primary)';sp2.textContent=m.name;row.appendChild(sp2);
         if(isMA&&m.acct&&m.acct!=='default'){var badge=document.createElement('span');badge.style.cssText='font-size:8px;padding:1px 5px;border-radius:3px;background:'+(getAccountColor(m.acct)||'var(--bg-tertiary)')+';color:#000;font-weight:600;white-space:nowrap';badge.textContent=m.acct;row.appendChild(badge)}
         var sp3=document.createElement('span');sp3.style.cssText='font-size:10px;color:var(--text-muted)';sp3.textContent=m.extra;row.appendChild(sp3);
@@ -19532,9 +19181,9 @@ document.addEventListener('click',function(e){
 
 // --- Onboarding Overlay (4-step first-visit guide) ---
 var _onboardSteps=[
-  {target:'sidebarCta',text:'<b>Start here</b> — import your AWS data or try the demo to explore.',arrow:'left',offsetX:380,offsetY:80},
-  {target:'mapSvg',text:'Your <b>infrastructure map</b> renders here with interactive VPCs, subnets, and resources.',arrow:'top',offsetX:null,offsetY:null,center:true},
-  {target:'bottomToolbar',text:'<b>Analyze</b> your infrastructure with dashboards — compliance, inventory, reports, and more.',arrow:'bottom',offsetX:null,offsetY:null,center:true},
+  {target:'sidebarCta',text:'Import your AWS data or explore the demo.',arrow:'left',offsetX:380,offsetY:80},
+  {target:'mapSvg',text:'Select a VPC, subnet, or gateway on the map to see its details.',arrow:'top',offsetX:null,offsetY:null,center:true},
+  {target:'bottomToolbar',text:'Open a dashboard to review findings, check inventory, or build a report.',arrow:'bottom',offsetX:null,offsetY:null,center:true},
   {target:'exportBar',text:'<b>Export</b> diagrams as PNG, Visio, or Lucid, and infrastructure as Terraform or CloudFormation.',arrow:'bottom',offsetX:null,offsetY:null,center:true}
 ];
 function _showOnboardStep(step){
@@ -19577,14 +19226,21 @@ function _showOnboardStep(step){
 // Trigger onboarding on first visit
 (function(){
   var done;try{done=localStorage.getItem('aws_mapper_onboarded')}catch(e){}
-  if(!done)setTimeout(function(){_showOnboardStep(0)},800);
+  if(!_isElectron && !done && !document.documentElement.hasAttribute('data-export-kit'))setTimeout(function(){_showOnboardStep(0)},800);
 })();
 
 // Replay onboarding from help button
 (function(){
   var helpBtn=document.getElementById('helpBtn');
   if(!helpBtn)return;
-  // Long-press or right-click to replay onboarding; normal click opens help overlay
+  const guide=document.getElementById('helpOverlay');
+  helpBtn.addEventListener('click',()=>guide.showModal());
+  document.getElementById('helpClose').addEventListener('click',()=>guide.close());
+  guide.addEventListener('click',e=>{
+    const bounds=guide.getBoundingClientRect();
+    if(e.target===guide && (e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)) guide.close();
+  });
+  // Right-click to replay onboarding.
   helpBtn.addEventListener('contextmenu',function(e){
     e.preventDefault();
     _showOnboardStep(0);
@@ -19610,7 +19266,7 @@ var _sidebarObserver=new MutationObserver(function(){
 // Observe textarea value changes via input events (MutationObserver won't catch value changes)
 document.querySelectorAll('.ji').forEach(function(el){
   el.addEventListener('change',function(){
-    // Debounced check — after file upload or programmatic value set
+    // Debounced check / after file upload or programmatic value set
     setTimeout(function(){_showSidebarEditIfLoaded();_armSidebarObserver()},300);
   });
 });

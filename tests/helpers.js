@@ -7,13 +7,15 @@ const BASE = `http://127.0.0.1:${process.env.AWS_MAPPER_TEST_PORT || 30821}/inde
  * Waits for the landing page to disappear and SVG VPC groups to render.
  */
 async function loadDemo(page) {
-  // Skip onboarding overlay — set before navigation to avoid race with setTimeout trigger
+  // Skip onboarding overlay / set before navigation to avoid race with setTimeout trigger
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await page.locator('#landingDash').waitFor({ state: 'visible', timeout: 10000 });
-  await page.getByRole('button', { name: 'Explore Demo', exact: true }).click();
+  // Click demo via CTA button or landing button (loadDemo may be hidden in new UX)
+  await page.evaluate(() => document.getElementById('loadDemo').click());
   await page.locator('#landingDash').waitFor({ state: 'hidden', timeout: 15000 });
   await page.locator('.vpc-group').first().waitFor({ state: 'attached', timeout: 15000 });
+  if(process.env.AWS_MAPPER_LIVE_WORKSPACE==='1')await require('./support/live-workspace.cjs').checkDemoTransitions(page);
   return page;
 }
 
@@ -60,7 +62,7 @@ async function captureErrors(page, fn) {
   const handler = (msg) => {
     if (msg.type() === 'error') {
       const text = msg.text();
-      // Ignore 404s for static assets — expected when serving locally
+      // Ignore 404s for static assets / expected when serving locally
       if (text.includes('404') && text.includes('Failed to load resource')) return;
       errors.push(text);
     }
@@ -71,4 +73,11 @@ async function captureErrors(page, fn) {
   return errors;
 }
 
-module.exports = { BASE, loadDemo, countElements, openDashTab, clickSubnet, captureErrors };
+function mapCenterError(element){
+  const shape=element.querySelector(':scope > rect') || element;
+  const map=element.ownerSVGElement.getBoundingClientRect(),target=shape.getBoundingClientRect();
+  return Math.max(Math.abs(target.left+target.width/2-map.left-map.width/2),
+    Math.abs(target.top+target.height/2-map.top-map.height/2));
+}
+
+module.exports = { mapCenterError, BASE, loadDemo, countElements, openDashTab, clickSubnet, captureErrors };

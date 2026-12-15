@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-// export-utils.js imports from utils.js and state.js — set up globals
+// export-utils.js imports from utils.js and state.js / set up globals
 globalThis.window = globalThis;
 globalThis.document = { getElementById: () => null, querySelectorAll: () => [], querySelector: () => null };
 

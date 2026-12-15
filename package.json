@@ -1,6 +1,6 @@
 {
   "name": "aws-network-mapper",
-  "version": "2.8.7",
+  "version": "2.8.35",
   "description": "AWS Network Topology Mapper - Desktop Application",
   "author": {
     "name": "schylerchase",
@@ -21,25 +21,43 @@
     "build:mac": "npm run bundle:prod && electron-builder --mac",
     "build:win": "npm run bundle:prod && electron-builder --win",
     "build:linux": "npm run bundle:prod && electron-builder --linux",
-    "build:web": "node build.js --production",
+    "build:web": "node build.js --production --stage-web",
+    "preview:iteration": "node scripts/bump-version.js patch --production",
     "test": "npx playwright test",
+    "test:web:full": "npm run build:web && npm run test:unit && npm run test:ui-coverage -- --require-all --live-workspace",
+    "test:ui-coverage": "node scripts/test-ui-coverage.cjs",
+    "ui:check": "npm run build:web && playwright test --workers=4 --update-snapshots=none",
     "test:headed": "npx playwright test --headed",
+    "test:collector:bash": "node --test tests/collector/bash.test.cjs",
+    "test:terraform": "node scripts/validate-terraform-export.mjs",
+    "test:maps": "npm run build:web && playwright test tests/map-connection-truth.spec.js tests/imported-nat-routes.spec.js tests/hub-gateway-labels.spec.js tests/executive-label-spacing.spec.js tests/map-placement-truth.spec.js tests/map-placement-visual.spec.js tests/load-balancer-card.spec.js tests/map-count-truth.spec.js tests/editable-map-truth.spec.js tests/map-raster-truth.spec.js tests/map-scoped-diagram-truth.spec.js tests/map-inventory-parity.spec.js tests/subnet-capacity-truth.spec.js tests/gateway-count.spec.js tests/executive-vpc-counts.spec.js tests/map-resource-counts.spec.js tests/map-export-artifacts.spec.js tests/map-route-motion.spec.js --workers=3 --update-snapshots=none --output=test-results/map-truth",
+    "test:findings": "npm run build:web && node --test tests/unit/finding-rule-coverage.test.mjs tests/unit/identity-governance-rule-results.test.mjs tests/unit/recovery-rule-truth.test.mjs tests/unit/collector-evidence.test.mjs tests/unit/collection-truth.test.mjs tests/unit/security-posture-truth.test.mjs && playwright test tests/collector-evidence.spec.js tests/finding-truth.spec.js tests/finding-report-truth.spec.js tests/backup-evidence-truth.spec.js tests/rule-report-truth.spec.js tests/rule-collection-failure.spec.js tests/full-assessment-rule-results.spec.js --workers=2 --update-snapshots=none --output=test-results/findings",
     "test:unit": "node --test tests/unit/*.test.mjs",
-    "test:all": "npm run test:unit && npx playwright test",
+    "test:all": "npm run test:web:full",
+    "test:packaged": "node scripts/test-packaged.cjs",
+    "test:release:win": "npm run test:web:full && npm run test:packaged",
     "version:bump": "node scripts/bump-version.js"
   },
   "build": {
     "appId": "com.awsmapper.app",
     "productName": "AWS Network Mapper",
+    "asarUnpack": [
+      "scripts/check-aws-access.ps1",
+      "scripts/export-aws-data.ps1",
+      "scripts/export-aws-data.sh"
+    ],
     "files": [
       "index.html",
       "main.js",
+      "scan-access.cjs",
       "preload.js",
       "scripts/**",
       "libs/**",
       "dist/app.bundle.js",
       "dist/core.bundle.js",
       "dist/app-core.js",
+      "dist/edge-tests.js",
+      "dist/aws-mapper-export-kit.zip",
       "src/styles/**",
       "src/data/**",
       "logo.png"

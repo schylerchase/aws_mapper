@@ -255,7 +255,7 @@ function _fwCheckNaclShadow(nacl, direction){
       if(sameCidr&&sameProto&&hi.RuleAction!==lo.RuleAction){
         warnings.push(
           'Rule #'+hi.RuleNumber+' ('+hi.RuleAction+') is shadowed by #'+
-          lo.RuleNumber+' ('+lo.RuleAction+') — same CIDR '+
+          lo.RuleNumber+' ('+lo.RuleAction+') / same CIDR '+
           (hi.CidrBlock||'any')+', evaluated first'
         );
       }
@@ -382,7 +382,7 @@ function _fwRenderNaclInline(nacl, sub){
   const eWarn=_fwCheckNaclShadow(nacl,'egress');
   const allWarn=iWarn.concat(eWarn);
   if(allWarn.length){
-    h+='<div style="margin-top:6px;padding:4px 6px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.2);border-radius:4px;font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale));font-family:Segoe UI,system-ui,sans-serif">';
+    h+='<div style="margin-top:6px;padding:4px 6px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.2);border-radius:4px;font-size:var(--dp-reading-label,calc(8px * var(--txt-scale) * var(--dp-txt-scale)));font-family:Segoe UI,system-ui,sans-serif">';
     h+='<div style="color:var(--accent-orange);font-weight:600;margin-bottom:2px">Shadow Warnings</div>';
     allWarn.forEach(function(w){h+='<div style="color:var(--text-muted);margin:1px 0">'+_escHtml(w)+'</div>'});
     h+='</div>';
@@ -481,7 +481,7 @@ function _fwRenderSgInline(sg){
   const ec=_fwEditCount(sgId);
   let h='<div style="margin-bottom:8px;padding:6px;background:rgba(255,255,255,.02);border:1px solid var(--border);border-radius:4px">';
   h+='<div class="dp-kv"><span class="k">'+_escHtml(sg.GroupName)+'</span><span class="v">'+sgId+(ec?'<span class="fw-badge edits">'+ec+' edit'+(ec>1?'s':'')+'</span>':'')+'</span></div>';
-  if(sg.Description) h+='<div style="font-size:calc(8px * var(--txt-scale) * var(--dp-txt-scale));color:var(--text-muted);margin-bottom:4px">'+_escHtml(sg.Description)+'</div>';
+  if(sg.Description) h+='<div style="font-size:var(--dp-reading-label,calc(8px * var(--txt-scale) * var(--dp-txt-scale)));color:var(--text-muted);margin-bottom:4px">'+_escHtml(sg.Description)+'</div>';
   h+=_fwRenderSgDirection(sg,'ingress');
   h+=_fwRenderSgDirection(sg,'egress');
   h+='<div class="fw-toolbar">';
@@ -564,18 +564,19 @@ function _fwShowSgEditForm(sgId, ruleIdx, direction, container){
 function _fwRenderRtInline(rt, vpcId, lk){
   const rtId=rt.RouteTableId;
   const ec=_fwEditCount(rtId);
-  let h='<div class="dp-kv"><span class="k">ID</span><span class="v">'+rtId+(ec?'<span class="fw-badge edits">'+ec+' edit'+(ec>1?'s':'')+'</span>':'')+'</span></div>';
-  h+='<div class="dp-kv"><span class="k">Name</span><span class="v">'+gn(rt,rtId)+'</span></div>';
+  let h='<dl class="dp-kv dp-route-facts"><dt class="k">ID</dt><dd class="v"><span class="copyable" data-copy="'+_escHtml(rtId)+'">'+_escHtml(rtId)+'</span>'+
+    (ec?' <span class="fw-badge edits">'+ec+' edit'+(ec===1?'':'s')+'</span>':'')+'</dd>';
+  h+='<dt class="k">Name</dt><dd class="v">'+gn(rt,rtId)+'</dd></dl>';
   (rt.Routes||[]).forEach(function(r,idx){
     const dest=r.DestinationCidrBlock||r.DestinationPrefixListId||'?';
     const tgt=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId||r.VpcEndpointId||'local';
     const isLocal=(tgt==='local');
-    h+='<div class="fw-edit-row">';
-    h+='<span style="color:var(--text-primary);min-width:100px">'+_escHtml(dest)+'</span>';
-    h+='<span class="p" style="margin:0 4px">-&gt;</span>';
-    h+='<span>'+routeTgtHtml(tgt)+'</span>';
+    h+='<div class="fw-edit-row fw-route-row">';
+    h+='<span class="fw-route-destination">'+_escHtml(dest)+'</span>';
+    h+='<span class="fw-route-arrow">&rarr;</span>';
+    h+='<span class="fw-route-target">'+routeTgtHtml(tgt)+'</span>';
     if(!isLocal){
-      h+='<span style="margin-left:auto;display:flex;gap:2px">';
+      h+='<span class="fw-route-actions">';
       h+='<button class="fw-edit-btn edit" data-fw-action="edit-rt" data-rt-id="'+rtId+'" data-rule-idx="'+idx+'" title="Edit">&#9998;</button>';
       h+='<button class="fw-edit-btn del" data-fw-action="delete-rt" data-rt-id="'+rtId+'" data-rule-idx="'+idx+'" title="Delete">&#10005;</button>';
       h+='</span>';
@@ -642,7 +643,7 @@ function _fwShowRtEditForm(rtId, routeIdx, container, vpcId, lk){
   row.setAttribute('data-fw-form','route');
   const formHtml=
     '<input class="fw-input" data-field="dest" placeholder="Dest CIDR" value="'+_escHtml(dest)+'" style="width:110px">'+
-    '<span class="p" style="margin:0 4px">-&gt;</span>'+
+    '<span class="fw-route-arrow">&rarr;</span>'+
     '<select class="fw-select" data-field="target" style="width:160px" title="Target">'+opts+'</select>'+
     '<button class="fw-edit-btn save" data-fw-action="save-rt" data-rt-id="'+_escHtml(rtId)+'"'+(existing?' data-editing="'+_escHtml(String(routeIdx))+'"':'')+'>Save</button>'+
     '<button class="fw-edit-btn cancel" data-fw-action="cancel-edit">Cancel</button>';
@@ -738,12 +739,12 @@ function _fwRefreshFullPanel(){
       const dest=r.DestinationCidrBlock||r.DestinationPrefixListId||'?';
       const tgt=r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId||r.VpcEndpointId||'local';
       const isLocal=(tgt==='local');
-      h+='<div class="fw-edit-row">';
-      h+='<span style="color:var(--text-primary);min-width:100px">'+_escHtml(dest)+'</span>';
-      h+='<span class="p" style="margin:0 4px">-&gt;</span>';
-      h+='<span>'+routeTgtHtml(tgt)+'</span>';
+      h+='<div class="fw-edit-row fw-route-row">';
+      h+='<span class="fw-route-destination">'+_escHtml(dest)+'</span>';
+      h+='<span class="fw-route-arrow">&rarr;</span>';
+      h+='<span class="fw-route-target">'+routeTgtHtml(tgt)+'</span>';
       if(!isLocal){
-        h+='<span style="margin-left:auto;display:flex;gap:2px">';
+        h+='<span class="fw-route-actions">';
         h+='<button class="fw-edit-btn edit" data-fw-action="edit-rt" data-rt-id="'+rtId+'" data-rule-idx="'+idx+'" title="Edit">&#9998;</button>';
         h+='<button class="fw-edit-btn del" data-fw-action="delete-rt" data-rt-id="'+rtId+'" data-rule-idx="'+idx+'" title="Delete">&#10005;</button>';
         h+='</span>';
@@ -1370,7 +1371,7 @@ function _fwDashRender(){
 
   // Build table
   const cols=[{k:'type',l:'Type'},{k:'name',l:'Name'},{k:'vpc',l:'VPC'},{k:'rules',l:'Rules'},{k:'severity',l:'Compliance'},{k:'edits',l:'Edits',nosort:true}];
-  h+='<table class="fw-dash-table"><thead><tr>';
+  h+='<div class="udash-table-scroll" tabindex="0" role="region" aria-label="Scrollable data table"><table class="fw-dash-table"><thead><tr>';
   cols.forEach(function(c){
     let cls='';if(!c.nosort&&_fwDashState.sort===c.k) cls=_fwDashState.sortDir==='asc'?' sort-asc':' sort-desc';
     h+='<th'+(c.nosort?'':' data-fw-sort="'+c.k+'"')+' class="'+cls+'">'+c.l+'</th>';
@@ -1407,7 +1408,7 @@ function _fwDashRender(){
     }
     h+='</tr>';
   });
-  h+='</tbody></table>';
+  h+='</tbody></table></div>';
 
   body.innerHTML=h;
 

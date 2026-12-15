@@ -1,8 +1,10 @@
-// Multi-Account / Multi-Region — state and pure logic
+import {distributionsByLoadBalancer} from './cloudfront-origins.js';
+// Multi-Account / Multi-Region / state and pure logic
 // DOM rendering functions (_renderAccountPanel, _renderMergeBannerChips, event listeners)
 // remain inline until modernized with dom-builders.js in Phase 5.
 
-import { safeParse, ext } from './utils.js';
+import { indexZoneRecordSets } from './map-counts.js';
+import { safeParse, ext, getEcsSubnetIds } from './utils.js';
 
 // Transitional: detectAccountId/detectRegion live in init region, not yet extracted
 function _detectAccountId(r) { return typeof window !== 'undefined' && window.detectAccountId ? window.detectAccountId(r) : null; }
@@ -130,7 +132,7 @@ export function buildRlCtxFromData(textareas, accountLabel) {
     albs.forEach(a => { (a.AvailabilityZones || []).forEach(az => { const s = az.SubnetId; if (s) { if (!albBySub.has(s)) albBySub.set(s, []); albBySub.get(s).push(a); } }); });
     enis.forEach(e => { const s = e.SubnetId; if (s) { if (!eniBySub.has(s)) eniBySub.set(s, []); eniBySub.get(s).push(e); } });
     rdsInstances.forEach(d => { (d.DBSubnetGroup?.Subnets || []).forEach(s => { const sid2 = s.SubnetIdentifier; if (sid2) { if (!rdsBySub.has(sid2)) rdsBySub.set(sid2, []); rdsBySub.get(sid2).push(d); } }); });
-    ecsServices.forEach(svc => { (svc.NetworkConfiguration?.awsvpcConfiguration?.Subnets || []).forEach(s => { if (!ecsBySub.has(s)) ecsBySub.set(s, []); ecsBySub.get(s).push(svc); }); });
+    ecsServices.forEach(svc => { getEcsSubnetIds(svc).forEach(s => { if (!ecsBySub.has(s)) ecsBySub.set(s, []); ecsBySub.get(s).push(svc); }); });
     lambdaFns.forEach(f => { (f.VpcConfig?.SubnetIds || []).forEach(s => { if (!lambdaBySub.has(s)) lambdaBySub.set(s, []); lambdaBySub.get(s).push(f); }); });
 
     const subRT = new Map(), subNacl = new Map(), sgByVpc = new Map();
@@ -157,10 +159,9 @@ export function buildRlCtxFromData(textareas, accountLabel) {
 
     const wafByAlb = {}; wafAcls.forEach(acl => { (acl.ResourceArns || []).forEach(arn => { (wafByAlb[arn] = wafByAlb[arn] || []).push(acl); }); });
     const tgByAlb = {}; tgs.forEach(tg => { (tg.LoadBalancerArns || []).forEach(arn => { (tgByAlb[arn] = tgByAlb[arn] || []).push(tg); }); });
-    const cfByAlb = {}; cfDistributions.forEach(d => { (d.Origins?.Items || []).forEach(o => { const matchAlb = albs.find(a => a.DNSName && o.DomainName && o.DomainName.includes(a.DNSName)); if (matchAlb)(cfByAlb[matchAlb.LoadBalancerArn] = cfByAlb[matchAlb.LoadBalancerArn] || []).push(d); }); });
-    const recsByZone = {};
+    const cfByAlb=distributionsByLoadBalancer(cfDistributions,albs);
     const allRecSets = ext(_val('in_r53records'), ['ResourceRecordSets', 'RecordSets']);
-    allRecSets.forEach(r => { if (r.HostedZoneId)(recsByZone[r.HostedZoneId] = recsByZone[r.HostedZoneId] || []).push(r); });
+    const recsByZone = indexZoneRecordSets(allRecSets);
 
     function m2o(m) { const o = {}; m.forEach((v, k) => { o[k] = v; }); return o; }
     return {

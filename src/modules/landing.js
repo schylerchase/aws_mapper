@@ -1,3 +1,5 @@
+import * as MapLabels from './map-labels.js';
+
 // Landing page and initial UI rendering
 // Handles landing zone maps and executive overview
 // Extracted from index.html for modularization
@@ -466,38 +468,22 @@ function renderLandingZoneMap(ctx){
     
     // VPC name on first line
     const _lzVpcName=gn(vl.vpc,vl.vpc.VpcId);
-    vG.append('text').attr('class','vpc-label').attr('x',vl.x+12).attr('y',vl.y+16)
-      .attr('textLength',Math.min(_lzVpcName.length*8,vl.w*0.55)).attr('lengthAdjust','spacing').text(_lzVpcName);
     
     // CIDR and region on second line
     const ss=subByVpc[vl.vpc.VpcId]||[];
     const az=ss.find(s=>s.AvailabilityZone)?.AvailabilityZone||'';
     const region=az.replace(/[a-z]$/,'')||'';
     const lzAcctTag=_multiAccount&&vl.vpc._accountId&&vl.vpc._accountId!=='default'?(' ['+vl.vpc._accountId+']'):'';
-    vG.append('text').attr('class','vpc-cidr').attr('x',vl.x+12).attr('y',vl.y+34)
-      .text(vl.vpc.CidrBlock+(region?' '+region:'')+lzAcctTag);
+    MapLabels.vpcHeader(vG,vl,_lzVpcName,vl.vpc.CidrBlock+(region?' '+region:'')+lzAcctTag,VP);
     if(_multiAccount&&vl.vpc._accountId!=='default'){
       const lzAcCol=vl.vpc._ctxColor||getAccountColor(vl.vpc._accountId);
       if(lzAcCol){
-        vG.append('rect').attr('x',vl.x).attr('y',vl.y).attr('width',8).attr('height',vl.h).attr('fill',lzAcCol).attr('rx',2).attr('opacity',.7);
-        const lzAcLbl=vl.vpc._accountLabel||vl.vpc._accountId;
-        const lzMaxCh=Math.floor(vl.h/7);
-        vG.append('text').attr('x',vl.x+5).attr('y',vl.y+vl.h-6).attr('transform','rotate(-90,'+((vl.x+5))+','+((vl.y+vl.h-6))+')')
-          .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','#fff').attr('font-weight','600').attr('letter-spacing','.5px')
-          .text(lzAcLbl.length>lzMaxCh?lzAcLbl.slice(0,lzMaxCh-1)+'…':lzAcLbl);
+        MapLabels.accountStripe(vG,vl,lzAcCol,vl.vpc._accountLabel||vl.vpc._accountId);
       }
     }
 
-    // VPCE badge - positioned at bottom left of VPC
     const vpcVpces=vpceByVpc[vl.vpc.VpcId]||[];
-    if(vpcVpces.length){
-      const bw=65,bh=16;
-      vG.append('rect').attr('x',vl.x+8).attr('y',vl.y+vl.h-bh-6).attr('width',bw).attr('height',bh).attr('rx',3)
-        .attr('fill','rgba(167,139,250,.2)').attr('stroke','var(--vpce-color)').attr('stroke-width',.5);
-      vG.append('text').attr('x',vl.x+8+bw/2).attr('y',vl.y+vl.h-bh/2-2).attr('text-anchor','middle')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','var(--vpce-color)').text(vpcVpces.length+' VPCE');
-    }
-    
+
     // VPC tooltip (on header area only)
     const headerRect=vG.append('rect').attr('x',vl.x).attr('y',vl.y).attr('width',vl.w).attr('height',VH)
       .attr('fill','transparent').style('cursor','pointer');
@@ -545,7 +531,7 @@ function renderLandingZoneMap(ctx){
   const lzOlL=g.append('g').attr('class','lz-overlay');
   let _lzLocked=false, _lzKey=null;
   const lzLockInd=document.getElementById('hlLockInd');
-  function lzShowLock(v){lzLockInd.style.display=v?'block':'none'}
+  function lzShowLock(v){lzLockInd.style.display=v?'inline-flex':'none'}
   function lzHlResetNodes(){
     ndL.selectAll('.lz-gw-node').classed('lz-hl',false);
     ndL.selectAll('.lz-tgw-node').classed('lz-hl',false);
@@ -853,15 +839,8 @@ function renderLandingZoneMap(ctx){
     gG.append('circle').attr('cx',gx).attr('cy',gwY).attr('r',GR)
       .attr('fill',gw.type==='IGW'?'rgba(16,185,129,.15)':'rgba(251,146,60,.15)')
       .attr('stroke',col).attr('stroke-width',2);
-    gG.append('text').attr('x',gx).attr('y',gwY+4).attr('text-anchor','middle')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(9px * var(--txt-scale,1))').attr('font-weight','600').attr('fill',col).text(gw.type);
-    const gwNm=gwNames[gw.id]||'';
-    const lzLblTxt=gwNm||sid(gw.id);
-    const lzLblY=gwY+GR+14;
-    const lzTw=lzLblTxt.length*5.2+14;
-    gG.append('rect').attr('x',gx-lzTw/2).attr('y',lzLblY-9).attr('width',lzTw).attr('height',14).attr('rx',4).attr('fill','rgba(10,17,30,.88)').attr('stroke','rgba(255,255,255,.08)').attr('stroke-width',.5);
-    gG.append('text').attr('x',gx).attr('y',lzLblY).attr('text-anchor','middle')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill',gwNm?'var(--text-secondary)':'var(--text-muted)').text(lzLblTxt);
+    MapLabels.gateway(gG, {x:gx, y:gwY, radius:GR, type:gw.type, color:col,
+      name:gwNames[gw.id]!==gw.id?gwNames[gw.id]:'', id:sid(gw.id), width:120});
 
     // Gateway tooltip
     const gwName=gwNames[gw.id]||sid(gw.id);
@@ -976,15 +955,8 @@ function renderLandingZoneMap(ctx){
       // Gateway circle - increased size and visibility
       gG.append('circle').attr('cx',sgX).attr('cy',sgY).attr('r',16)
         .attr('fill',fillCol).attr('stroke',col).attr('stroke-width',2);
-      gG.append('text').attr('x',sgX).attr('y',sgY+4).attr('text-anchor','middle')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(8px * var(--txt-scale,1))').attr('font-weight','600').attr('fill',col).text(gw.type);
-      const sgNm=gwNames[gw.id]||'';
-      const skLblTxt=sgNm||sid(gw.id);
-      const skLblY=sgY+22;
-      const skTw=skLblTxt.length*5.2+14;
-      gG.append('rect').attr('x',sgX-skTw/2).attr('y',skLblY-9).attr('width',skTw).attr('height',14).attr('rx',4).attr('fill','rgba(10,17,30,.88)').attr('stroke','rgba(255,255,255,.08)').attr('stroke-width',.5);
-      gG.append('text').attr('x',sgX).attr('y',skLblY).attr('text-anchor','middle')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill',sgNm?'var(--text-secondary)':'var(--text-muted)').text(skLblTxt);
+      MapLabels.gateway(gG, {x:sgX, y:sgY, radius:16, type:gw.type, color:col,
+        name:gwNames[gw.id]!==gw.id?gwNames[gw.id]:'', id:sid(gw.id), width:140});
 
       // Connection line from spoke to gateway
       const psg=lzRouteG.append('path')
@@ -1053,7 +1025,7 @@ function renderLandingZoneMap(ctx){
       const vpcIdx=vpcGwIndex[g.vid]=(vpcGwIndex[g.vid]||0)+1;
       const routeLevel=baseRouteLevel-i*8;
       const exitX=g.sgX+25+vpcIdx*10;
-      // Path stops at the shared trunk X — no more flagpole
+      // Path stops at the shared trunk X / no more flagpole
       const netPath=`M${g.sgX+16},${g.sgY} L${exitX},${g.sgY} L${exitX},${routeLevel} L${spokeTrunkX},${routeLevel}`;
       const pb=lzStructG.append('path')
         .attr('class','route-trunk animated')
@@ -1100,7 +1072,7 @@ function renderLandingZoneMap(ctx){
     const vpcVpces=vpceByVpc[vl.vpc.VpcId]||[];
     if(!vpcVpces.length)return;
     const nw=70,nh=16;
-    const gx=vl.x+nw/2+8;
+    const gx=vl.x+VP+nw/2;
     const ny=vl.y+vl.h-nh-8;
     const eG=ndL.append('g').attr('class','vpce-summary').style('cursor','pointer');
     eG.append('rect').attr('x',gx-nw/2).attr('y',ny).attr('width',nw).attr('height',nh).attr('rx',3)
@@ -1459,11 +1431,11 @@ function renderLandingZoneMap(ctx){
   // Diff overlay (landing zone)
   try{if(_diffMode)setTimeout(_applyDiffOverlay,150)}catch(de){console.warn('Diff overlay error:',de)}
   document.getElementById('legend').style.display='flex';
-  if(_isMobile())document.getElementById('legend').classList.add('collapsed');
+  if(_isMobile())document.getElementById('legend').open=false;
   document.getElementById('exportBar').style.display='flex';
   document.getElementById('bottomToolbar').style.display='flex';
   if(typeof _fitMapWhenReady==='function')_fitMapWhenReady();
-  else setTimeout(()=>d3.select('#zoomFit').dispatch('click'),100);
+  else { MapLabels.layout(document.getElementById('mapSvg')); setTimeout(()=>d3.select('#zoomFit').dispatch('click'),100); }
 }
 
 // EXECUTIVE OVERVIEW
@@ -1620,16 +1592,7 @@ function renderExecutiveOverview(ctx){
     cG.append('rect').attr('x',cx).attr('y',cy+26).attr('width',CARD_W).attr('height',6)
       .attr('fill','rgba(59,130,246,.12)');
     
-    // VPC name
-    cG.append('text').attr('x',cx+12).attr('y',cy+20)
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(11px * var(--txt-scale,1))').attr('font-weight','700')
-      .attr('fill','var(--text-primary)').text(gn(vs.vpc,vs.vpc.VpcId));
-    
-    // Region tag
-    if(vs.region){
-      cG.append('text').attr('x',cx+CARD_W-10).attr('y',cy+20).attr('text-anchor','end')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('fill','var(--text-muted)').text(vs.region);
-    }
+    MapLabels.executiveHeader(cG,cx,cy,CARD_W,gn(vs.vpc,vs.vpc.VpcId),vs.region);
     
     // CIDR
     cG.append('text').attr('x',cx+12).attr('y',cy+48)
@@ -1779,11 +1742,11 @@ function renderExecutiveOverview(ctx){
   // Show legend but auto-collapse it
   const leg=document.getElementById('legend');
   leg.style.display='flex';
-  leg.classList.add('collapsed');
+  leg.open=false;
   document.getElementById('exportBar').style.display='flex';
   document.getElementById('bottomToolbar').style.display='flex';
   if(typeof _fitMapWhenReady==='function')_fitMapWhenReady();
-  else setTimeout(()=>d3.select('#zoomFit').dispatch('click'),100);
+  else { MapLabels.layout(document.getElementById('mapSvg')); setTimeout(()=>d3.select('#zoomFit').dispatch('click'),100); }
 }
 
 let _renderMapTimer=null;

@@ -1,4 +1,4 @@
-// Timeline & Annotations — state and pure logic
+// Timeline & Annotations / state and pure logic
 // DOM rendering functions (_renderTimeline, _renderNotesPanel, etc.)
 // remain inline until modernized with dom-builders.js in Phase 5.
 

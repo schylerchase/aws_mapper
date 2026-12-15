@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { loadDemo, openDashTab, captureErrors } = require('./helpers');
 
 test.describe('Dashboard Tabs', () => {
@@ -22,6 +22,7 @@ test.describe('Dashboard Tabs', () => {
         await page.locator('#udash.open').waitFor({ state: 'visible', timeout: 5000 });
       });
       expect(errors).toEqual([]);
+      await expect(page.locator('#udash')).toHaveAttribute('data-view',tab.id);
       // Dashboard body should have content
       const bodyText = await page.locator('#udashBody').textContent();
       expect(bodyText.length).toBeGreaterThan(10);
@@ -54,7 +55,7 @@ test.describe('Dashboard Tabs', () => {
     const toolbar = await page.locator('#udashToolbar').textContent();
     const body = await page.locator('#udashBody').textContent();
     const combined = toolbar + body;
-    // Demo generates ~6000 findings — should see numbers
+    // Demo generates ~6000 findings / should see numbers
     expect(combined).toMatch(/\d+/);
   });
 
@@ -70,7 +71,7 @@ test.describe('Dashboard Tabs', () => {
     await page.locator('#udash.open').waitFor({ state: 'visible', timeout: 5000 });
 
     // Close it
-    await page.evaluate(() => closeUnifiedDash());
+    await page.locator('#udashClose').click();
     await expect(page.locator('#udash')).not.toHaveClass(/open/);
   });
 });

@@ -1,5 +1,9 @@
+import {getLoadBalancerLabel} from '../modules/utils.js';
+import {getMapTopology,hasOverlappingNetworkIds} from '../modules/map-topology.js';
+import {getSubnetVisibility,getZoneRecordLabel} from '../modules/map-counts.js';
+import {inventoryCount,endpointGroups,lucidLink,addOverviewRelations,buildExecutiveDiagram} from './diagram-relations.js';
 /**
- * Lucid Standard Import Export — builds .lucid ZIP via JSZip
+ * Lucid Standard Import Export / builds .lucid ZIP via JSZip
  * Extracted from app-core.js lines 23636-25711
  * Contains: AWS_ICONS (base64 data), ICON_MAP, buildLandingZoneLayout,
  * buildLucidExport, buildLucidZip
@@ -34,7 +38,7 @@ function buildLandingZoneLayout(ctx){
   // buildLandingZoneLayout
   try{
   const {vpcs,subByVpc,sgByVpc,pubSubs,rts,instances,albs,enis,nacls,subRT,
-    igws,nats,vpceList,peerings,sharedGws,gwByVpc,vpceByVpc,gwSet2L,
+    inventory,graph,igws,nats,vpceList,peerings,sharedGws,gwByVpc,vpceByVpc,gwSet2L,
     gn,sid,tw,userHubName,COL,gwColors2,gwFills,ICON_MAP,volumes,zones,
     s3bk,snapshots,snapByVol,tgByAlb,tgs,wafAcls,wafByAlb,
     instBySub,albBySub,eniBySub,volByInst,volBySub,rdsBySub,ecsBySub,lambdaBySub,cfByAlb,recsByZone:lzRecsByZone}=ctx;
@@ -62,7 +66,7 @@ function buildLandingZoneLayout(ctx){
   if(userHubName){
     hubVpc=vpcs.find(v=>{
       const vn=gn(v,v.VpcId).toLowerCase();
-      return vn.includes(userHubName);
+      return v.VpcId.toLowerCase()===userHubName||vn===userHubName;
     });
   }
   if(!hubVpc){
@@ -136,10 +140,11 @@ function buildLandingZoneLayout(ctx){
     sAlbs.forEach(lb=>{
       const ch=[];
       if(_showNested){
-        ((tgByAlb||{})[lb.LoadBalancerArn]||[]).forEach(tg=>ch.push({type:'TG',name:tg.TargetGroupName||'TG',detail:(tg.Targets||[]).length+' tgt',col:'#06b6d4'}));
-        ((wafByAlb||{})[lb.LoadBalancerArn]||[]).forEach(w=>ch.push({type:'WAF',name:w.Name||'WAF',detail:(w.Rules||[]).length+' rules',col:'#eab308'}));
+        (cfByAlb?.[lb.LoadBalancerArn]||[]).forEach(cf=>ch.push({type:'CF',name:cf.DomainName||cf.Id,detail:'',col:'#8b5cf6'}));
+        ((tgByAlb||{})[lb.LoadBalancerArn]||[]).forEach(tg=>ch.push({type:'TG',name:tg.TargetGroupName||'TG',detail:Array.isArray(tg.Targets)?tg.Targets.length+' targets':'Targets unknown',col:'#06b6d4'}));
+        ((wafByAlb||{})[lb.LoadBalancerArn]||[]).forEach(w=>ch.push({type:'WAF',name:w.Name||'WAF',detail:Array.isArray(w.Rules)?w.Rules.length+' rules':'Rules unknown',col:'#eab308'}));
       }
-      res.push({type:'ALB',name:lb.LoadBalancerName||'ALB',id:lb.LoadBalancerArn,detail:lb.Scheme||'',children:ch,resCol:'#38bdf8'});
+      res.push({type:getLoadBalancerLabel(lb.Type),name:lb.LoadBalancerName||getLoadBalancerLabel(lb.Type),id:lb.LoadBalancerArn,detail:lb.Scheme||'',children:ch,resCol:'#38bdf8'});
     });
     sRds.forEach(db=>res.push({type:'RDS',name:db.DBInstanceIdentifier||'RDS',id:db.DBInstanceIdentifier,detail:db.Engine||'',children:[],resCol:'#3b82f6'}));
     sEcs.forEach(svc=>res.push({type:'ECS',name:svc.serviceName||'ECS',id:svc.serviceName,detail:svc.launchType||'',children:[],resCol:'#f97316'}));
@@ -208,7 +213,7 @@ function buildLandingZoneLayout(ctx){
   // Place Hub VPC (larger, center-left)
   const hubSubs=subByVpc[hubVpc.VpcId]||[];
   const hubW=650;
-  const hubH=vpcHeight(hubVpc)+100;
+  const hubH=vpcHeight(hubVpc)+100+(gwByVpc[hubVpc.VpcId]?.length||0)*60;
   const hubLabel=gn(hubVpc,hubVpc.VpcId)+' (HUB)\n'+hubVpc.CidrBlock;
   const hubId='vpc_hub';
   shapeIds[hubVpc.VpcId]=hubId;
@@ -219,7 +224,7 @@ function buildLandingZoneLayout(ctx){
     text:NOTEXT,
     style:{stroke:{color:'#7C3AED',width:4,style:'dashed'},fill:{type:'color',color:'#F5F3FF'}},
     magnetize:true,
-    customData:[{key:'VPC ID',value:hubVpc.VpcId},{key:'Name',value:gn(hubVpc,hubVpc.VpcId)},{key:'Role',value:'Hub / Connectivity'},{key:'CIDR',value:hubVpc.CidrBlock}]
+    customData:[{key:'VPC ID',value:hubVpc.VpcId},{key:'Name',value:gn(hubVpc,hubVpc.VpcId)},{key:'Role',value:'Layout hub'},{key:'CIDR',value:hubVpc.CidrBlock}]
   });
   addIcon('VPC',HUB_X+6,HUB_Y+4);
   
@@ -244,7 +249,7 @@ function buildLandingZoneLayout(ctx){
       const natGw=nats.find(n=>n.NatGatewayId===gw.id);
       if(natGw){
         gwCD.push({key:'State',value:natGw.State||''});
-        gwCD.push({key:'Connectivity',value:natGw.ConnectivityType||'public'});
+        gwCD.push({key:'Connectivity',value:natGw.ConnectivityType||'Unknown'});
         const pubIp=(natGw.NatGatewayAddresses||[])[0]?.PublicIp;
         const privIp=(natGw.NatGatewayAddresses||[])[0]?.PrivateIp;
         if(pubIp)gwCD.push({key:'Public IP',value:pubIp});
@@ -258,6 +263,7 @@ function buildLandingZoneLayout(ctx){
         gwCD.push({key:'Attached VPCs',value:att||'None'});
       }
     }
+    shapeIds[gw.id]='hubgw_'+i;
     shapes.push({
       id:'hubgw_'+i,type:'rectangle',
       boundingBox:{x:HUB_X+VP,y:gwY,w:hubGwBadgeW,h:50},
@@ -288,8 +294,8 @@ function buildLandingZoneLayout(ctx){
     const subH=Math.max(60,lzSubResHeight(s.SubnetId,hubSubW));
     const rt=subRT[s.SubnetId];
     const nacl=nacls?nacls[s.SubnetId]:null;
-    const rtName=rt?gn(rt,rt.RouteTableId):'Main';
-    const naclName=nacl?gn(nacl,nacl.NetworkAclId):'Default';
+    const rtName=rt?gn(rt,rt.RouteTableId):'Unknown';
+    const naclName=nacl?gn(nacl,nacl.NetworkAclId):'Unknown';
     const sx=HUB_X+VP;
     shapes.push({
       id:'hubsub_'+(lid++),type:'rectangle',
@@ -299,7 +305,7 @@ function buildLandingZoneLayout(ctx){
       customData:[
         {key:'Subnet ID',value:s.SubnetId},{key:'Name',value:sName},
         {key:'CIDR',value:s.CidrBlock||''},{key:'AZ',value:s.AvailabilityZone||''},
-        {key:'Type',value:isPub?'Public':'Private'},
+        {key:'Type',value:getSubnetVisibility(inventory,s,subRT[s.SubnetId])},
         {key:'Route Table',value:rtName+(rt?' ('+rt.RouteTableId+')':'')},
         {key:'NACL',value:naclName+(nacl?' ('+nacl.NetworkAclId+')':'')}
       ]
@@ -344,7 +350,7 @@ function buildLandingZoneLayout(ctx){
       text:NOTEXT,
       style:{stroke:{color:COL.vpcStroke,width:2,style:'dashed'},fill:{type:'color',color:COL.vpcFill}},
       magnetize:true,
-      customData:[{key:'VPC ID',value:vpc.VpcId},{key:'Name',value:gn(vpc,vpc.VpcId)},{key:'Role',value:'Spoke / Workload'},{key:'CIDR',value:vpc.CidrBlock}]
+      customData:[{key:'VPC ID',value:vpc.VpcId},{key:'Name',value:gn(vpc,vpc.VpcId)},{key:'Role',value:'Layout spoke'},{key:'CIDR',value:vpc.CidrBlock}]
     });
     addIcon('VPC',spokeX+6,spokeY+4);
     
@@ -369,8 +375,8 @@ function buildLandingZoneLayout(ctx){
       const stroke=isPub?COL.pubStroke:COL.prvStroke;
       const rt=subRT[s.SubnetId];
       const nacl=nacls?nacls[s.SubnetId]:null;
-      const rtName=rt?gn(rt,rt.RouteTableId):'Main';
-      const naclName=nacl?gn(nacl,nacl.NetworkAclId):'Default';
+      const rtName=rt?gn(rt,rt.RouteTableId):'Unknown';
+      const naclName=nacl?gn(nacl,nacl.NetworkAclId):'Unknown';
       const resources=lzBuildResources(s.SubnetId);
       const subH=Math.max(45,lzSubResHeight(s.SubnetId,spokeSubW));
       const sx=spokeX+20;
@@ -382,7 +388,7 @@ function buildLandingZoneLayout(ctx){
         customData:[
           {key:'Subnet ID',value:s.SubnetId},{key:'Name',value:sName},
           {key:'CIDR',value:s.CidrBlock||''},{key:'AZ',value:s.AvailabilityZone||''},
-          {key:'Type',value:isPub?'Public':'Private'},
+          {key:'Type',value:getSubnetVisibility(inventory,s,subRT[s.SubnetId])},
           {key:'Route Table',value:rtName+(rt?' ('+rt.RouteTableId+')':'')},
           {key:'NACL',value:naclName+(nacl?' ('+nacl.NetworkAclId+')':'')}
         ]
@@ -403,163 +409,8 @@ function buildLandingZoneLayout(ctx){
     spokeY+=spokeH+SPOKE_ROW_GAP;
   });
   
-  // External Connectivity Zone - wider with more room
-  const extY=HUB_Y;
-  const extW=340;
-  shapes.push({
-    id:'ext_zone',type:'rectangle',
-    boundingBox:{x:EXT_X,y:extY,w:extW,h:400},
-    text:NOTEXT,
-    style:{stroke:{color:'#64748B',width:2,style:'dashed'},fill:{type:'color',color:'#F8FAFC'}}
-  });
-  shapes.push({
-    id:'ext_title',type:'rectangle',
-    boundingBox:{x:EXT_X+10,y:extY+10,w:extW-20,h:30},
-    text:'<p style="font-size:11pt;font-weight:bold;color:#334155;text-align:center">External Connectivity</p>',
-    style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF'}}
-  });
-  
-  // Internet node
-  shapes.push({
-    id:'inet',type:'rectangle',
-    boundingBox:{x:EXT_X+30,y:extY+60,w:extW-60,h:60},
-    text:NOTEXT,
-    style:{stroke:{color:'#232F3E',width:2},fill:{type:'color',color:'#E2E8F0'}},
-    customData:[{key:'Type',value:'Internet Gateway / Public Access'},{key:'Description',value:'External internet connectivity'}]
-  });
-  addIcon('INET',EXT_X+38,extY+72);
-  shapes.push({
-    id:'inet_lbl',type:'rectangle',
-    boundingBox:{x:EXT_X+80,y:extY+72,w:extW-120,h:36},
-    text:'<p style="font-size:11pt;font-weight:bold;color:#232F3E;text-align:left">Internet</p>',
-    style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
-  });
-  
-  // On-premises / VPN
-  if(sharedGws.some(g=>g.type==='VGW')||gwSet2L.has('vgw')){
-    shapes.push({
-      id:'onprem',type:'rectangle',
-      boundingBox:{x:EXT_X+30,y:extY+140,w:extW-60,h:60},
-      text:NOTEXT,
-      style:{stroke:{color:'#7C3AED',width:2},fill:{type:'color',color:'#F5F3FF'}},
-      customData:[{key:'Type',value:'Virtual Private Gateway / VPN'},{key:'Description',value:'On-premises connectivity'}]
-    });
-    addIcon('VGW',EXT_X+38,extY+152);
-    shapes.push({
-      id:'onprem_lbl',type:'rectangle',
-      boundingBox:{x:EXT_X+80,y:extY+152,w:extW-120,h:36},
-      text:'<p style="font-size:11pt;font-weight:bold;color:#7C3AED;text-align:left">On-Premises / VPN</p>',
-      style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
-    });
-  }
-  
-  // Transit Gateway (shared)
-  const tgwGws=sharedGws.filter(g=>g.type==='TGW');
-  if(tgwGws.length>0){
-    shapes.push({
-      id:'tgw_shared',type:'rectangle',
-      boundingBox:{x:EXT_X+30,y:extY+220,w:extW-60,h:60},
-      text:NOTEXT,
-      style:{stroke:{color:'#EC4899',width:2},fill:{type:'color',color:'#FDF2F8'}},
-      customData:[{key:'Type',value:'Transit Gateway'},{key:'TGW IDs',value:tgwGws.map(g=>g.id).join(', ')}]
-    });
-    addIcon('TGW',EXT_X+38,extY+232);
-    shapes.push({
-      id:'tgw_shared_lbl',type:'rectangle',
-      boundingBox:{x:EXT_X+80,y:extY+232,w:extW-120,h:36},
-      text:'<p style="font-size:11pt;font-weight:bold;color:#EC4899;text-align:left">Transit Gateway</p>',
-      style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
-    });
-  }
-  
-  // Hub to External lines - route above all spokes using straight segments
-  const routeAboveY=Math.min(HUB_Y,SPOKE_START_Y)-60;
-  const extMidX=EXT_X+extW/2;
-  
-  // Hub -> Internet: up from hub top, across above spokes, down to ext zone top border
-  lines.push({
-    id:'hub_inet_1',lineType:'straight',
-    stroke:{color:'#10B981',width:3},
-    endpoint1:{type:'shapeEndpoint',style:'none',shapeId:hubId,position:{x:0.8,y:0}},
-    endpoint2:{type:'positionEndpoint',style:'none',position:{x:HUB_X+hubW*0.8,y:routeAboveY}}
-  });
-  lines.push({
-    id:'hub_inet_2',lineType:'straight',
-    stroke:{color:'#10B981',width:3},
-    endpoint1:{type:'positionEndpoint',style:'none',position:{x:HUB_X+hubW*0.8,y:routeAboveY}},
-    endpoint2:{type:'positionEndpoint',style:'none',position:{x:extMidX,y:routeAboveY}}
-  });
-  lines.push({
-    id:'hub_inet_3',lineType:'straight',
-    stroke:{color:'#10B981',width:3},
-    endpoint1:{type:'positionEndpoint',style:'none',position:{x:extMidX,y:routeAboveY}},
-    endpoint2:{type:'shapeEndpoint',style:'arrow',shapeId:'inet',position:{x:0.5,y:0}}
-  });
-  
-  // Hub -> TGW connection (if TGW exists) - route above spokes
-  if(tgwGws.length>0){
-    const tgwRouteY=routeAboveY-30;
-    lines.push({
-      id:'hub_tgw_1',lineType:'straight',
-      stroke:{color:'#EC4899',width:2},
-      endpoint1:{type:'shapeEndpoint',style:'none',shapeId:hubId,position:{x:0.6,y:0}},
-      endpoint2:{type:'positionEndpoint',style:'none',position:{x:HUB_X+hubW*0.6,y:tgwRouteY}}
-    });
-    lines.push({
-      id:'hub_tgw_2',lineType:'straight',
-      stroke:{color:'#EC4899',width:2},
-      endpoint1:{type:'positionEndpoint',style:'none',position:{x:HUB_X+hubW*0.6,y:tgwRouteY}},
-      endpoint2:{type:'positionEndpoint',style:'none',position:{x:EXT_X+extW/2,y:tgwRouteY}}
-    });
-    lines.push({
-      id:'hub_tgw_3',lineType:'straight',
-      stroke:{color:'#EC4899',width:2},
-      endpoint1:{type:'positionEndpoint',style:'none',position:{x:EXT_X+extW/2,y:tgwRouteY}},
-      endpoint2:{type:'shapeEndpoint',style:'arrow',shapeId:'tgw_shared',position:{x:0.5,y:0}}
-    });
-  }
-  
-  // Hub -> Spokes (peering) and TGW -> Spokes (TGW routes)
-  spokeVpcs.forEach((vpc,idx)=>{
-    const sp=spokePositions[vpc.VpcId];
-    if(!sp)return;
-    
-    // Check connection type
-    let connType='peering';
-    let connColor='#FB923C';
-    rts.filter(rt=>rt.VpcId===vpc.VpcId).forEach(rt=>{
-      (rt.Routes||[]).forEach(r=>{
-        if(r.TransitGatewayId){connType='tgw';connColor='#EC4899';}
-      });
-    });
-    
-    if(connType==='tgw'&&tgwGws.length>0){
-      // TGW -> Spoke: straight horizontal from TGW left to spoke right
-      const tgwCount=spokeVpcs.filter((v,i)=>{
-        let ct='peering';
-        rts.filter(rt=>rt.VpcId===v.VpcId).forEach(rt=>{
-          (rt.Routes||[]).forEach(r=>{if(r.TransitGatewayId)ct='tgw';});
-        });
-        return ct==='tgw'&&i<=idx;
-      }).length;
-      const tgwYPos=tgwCount>1?0.2+(tgwCount-1)*(0.6/(Math.max(1,spokeVpcs.length-1))):0.5;
-      lines.push({
-        id:'tgw_spoke_'+idx,lineType:'straight',
-        stroke:{color:'#EC4899',width:2},
-        endpoint1:{type:'shapeEndpoint',style:'none',shapeId:'tgw_shared',position:{x:0,y:Math.min(0.9,tgwYPos)}},
-        endpoint2:{type:'shapeEndpoint',style:'arrow',shapeId:shapeIds[vpc.VpcId],position:{x:1,y:0.5}}
-      });
-    } else {
-      // Direct hub -> spoke (peering)
-      lines.push({
-        id:'hub_spoke_'+idx,lineType:'elbow',
-        stroke:{color:connColor,width:2,style:'dashed'},
-        endpoint1:{type:'shapeEndpoint',style:'none',shapeId:hubId,position:{x:1,y:spokeVpcs.length>1?0.1+idx*(0.8/(spokeVpcs.length-1)):0.5}},
-        endpoint2:{type:'shapeEndpoint',style:'arrow',shapeId:shapeIds[vpc.VpcId],position:{x:0,y:0.5}}
-      });
-    }
-  });
-  
+  addOverviewRelations(shapes,lines,shapeIds,graph,EXT_X,HUB_Y,true);
+
   // Legend
   const legendX=HUB_X;
   const legendY=HUB_Y+hubH+40;
@@ -667,7 +518,7 @@ function buildLandingZoneLayout(ctx){
           customData:[
             {key:'Zone ID',value:zid},{key:'Name',value:z.Name},
             {key:'Type',value:isPub?'Public':'Private'},
-            {key:'Records',value:String(z.ResourceRecordSetCount)},
+            {key:'Records',value:getZoneRecordLabel(z,zRecs.length)},
             {key:'Associated VPCs',value:assocVpcs||'N/A'}
           ]
         });
@@ -683,7 +534,7 @@ function buildLandingZoneLayout(ctx){
         shapes.push({
           id:'dnslbl_'+zi+'b',type:'rectangle',
           boundingBox:{x:zx+6,y:ly,w:colW-32,h:recRowH},
-          text:'<p style="font-size:8pt;color:#64748B;text-align:left">'+z.ResourceRecordSetCount+' records | Zone ID: '+zid+' | Type: '+(isPub?'Public':'Private')+'</p>',
+          text:'<p style="font-size:8pt;color:#64748B;text-align:left">'+getZoneRecordLabel(z,zRecs.length)+' | Zone ID: '+zid+' | Type: '+(isPub?'Public':'Private')+'</p>',
           style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
         });
         ly+=recRowH;
@@ -735,7 +586,7 @@ function buildLandingZoneLayout(ctx){
           customData:[
             {key:'Zone ID',value:zid},{key:'Name',value:z.Name},
             {key:'Type',value:isPub?'Public':'Private'},
-            {key:'Records',value:String(z.ResourceRecordSetCount)},
+            {key:'Records',value:getZoneRecordLabel(z,zRecs.length)},
             {key:'Associated VPCs',value:assocVpcs||'N/A'}
           ]
         });
@@ -748,7 +599,7 @@ function buildLandingZoneLayout(ctx){
         shapes.push({
           id:'dnslbl_'+zi+'b',type:'rectangle',
           boundingBox:{x:zx+6,y:zy+28,w:colW-32,h:20},
-          text:'<p style="font-size:8pt;color:#64748B;text-align:left">'+z.ResourceRecordSetCount+' records | '+zid+(assocVpcs?' | VPCs: '+assocVpcs:'')+'</p>',
+          text:'<p style="font-size:8pt;color:#64748B;text-align:left">'+getZoneRecordLabel(z,zRecs.length)+' | '+zid+(assocVpcs?' | VPCs: '+assocVpcs:'')+'</p>',
           style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
         });
       }
@@ -811,7 +662,7 @@ function buildLandingZoneLayout(ctx){
   }
 
   // Compute page dimensions
-  let pgW=EXT_X+extW+100;
+  let pgW=EXT_X+650;
   let pgH=Math.max(HUB_Y+hubH+200,spokeY+200);
   if(zones&&zones.length>0){
     const pgDnsH=(function(){
@@ -849,46 +700,14 @@ function buildLandingZoneLayout(ctx){
 }
 
 function buildLucidExport(){
-  const vpcs=ext(safeParse(gv('in_vpcs')),['Vpcs']);
-  const subnets=ext(safeParse(gv('in_subnets')),['Subnets']);
-  const rts=ext(safeParse(gv('in_rts')),['RouteTables']);
-  const sgs=ext(safeParse(gv('in_sgs')),['SecurityGroups']);
-  const nacls=ext(safeParse(gv('in_nacls')),['NetworkAcls']);
-  const igws=ext(safeParse(gv('in_igws')),['InternetGateways']);
-  const nats=ext(safeParse(gv('in_nats')),['NatGateways']);
-  const vpceList=ext(safeParse(gv('in_vpces')),['VpcEndpoints']);
-  const peerings=ext(safeParse(gv('in_peer')),['VpcPeeringConnections']);
-  const volumes=ext(safeParse(gv('in_vols')),['Volumes']);
-  const snapshots=ext(safeParse(gv('in_snaps')),['Snapshots']);
-  const s3raw=safeParse(gv('in_s3'));const s3bk=s3raw?ext(s3raw,['Buckets']):[];
-  const zones=ext(safeParse(gv('in_r53')),['HostedZones']);
-  const allRecordSets=ext(safeParse(gv('in_r53records')),['ResourceRecordSets','RecordSets']);
-  const recsByZone={};
-  allRecordSets.forEach(r=>{if(r.HostedZoneId)(recsByZone[r.HostedZoneId]=recsByZone[r.HostedZoneId]||[]).push(r)});
-  let instances=[];
-  const eRaw=safeParse(gv('in_ec2'));
-  if(eRaw){
-    const reservations=ext(eRaw,['Reservations']);
-    if(reservations.length){reservations.forEach(r=>{if(r.Instances)instances=instances.concat(r.Instances);else if(r.InstanceId)instances.push(r)})}
-    else{const flat=ext(eRaw,['Instances']);if(flat.length)instances=flat;else{const arr=Array.isArray(eRaw)?eRaw:[eRaw];arr.forEach(x=>{if(x.InstanceId)instances.push(x)})}}
-  }
-  const albs=ext(safeParse(gv('in_albs')),['LoadBalancers']);
-  const tgs=ext(safeParse(gv('in_tgs')),['TargetGroups']);
-  const enis=ext(safeParse(gv('in_enis')),['NetworkInterfaces']);
-  const wafAcls=ext(safeParse(gv('in_waf')),['WebACLs']);
-  const rdsInstances=ext(safeParse(gv('in_rds')),['DBInstances']);
-  const ecsServices=ext(safeParse(gv('in_ecs')),['services','Services']);
-  const lambdaFns=(ext(safeParse(gv('in_lambda')),['Functions'])).filter(f=>f.VpcConfig&&f.VpcConfig.VpcId);
-  const cfDistributions=ext(safeParse(gv('in_cf')),['DistributionList','Items']);
-  if(!vpcs.length){_showToast('Render map first');return null}
-
-  // Build lookups
-  const subByVpc={};subnets.forEach(s=>(subByVpc[s.VpcId]=subByVpc[s.VpcId]||[]).push(s));
-  const sgByVpc={};sgs.forEach(sg=>(sgByVpc[sg.VpcId]=sgByVpc[sg.VpcId]||[]).push(sg));
-  const subNacl={};nacls.forEach(n=>(n.Associations||[]).forEach(a=>{if(a.SubnetId)subNacl[a.SubnetId]=n}));
-  const exMainRT={};rts.forEach(rt=>{if((rt.Associations||[]).some(a=>a.Main))exMainRT[rt.VpcId]=rt});
-  const subRT={};rts.forEach(rt=>(rt.Associations||[]).forEach(a=>{if(a.SubnetId)subRT[a.SubnetId]=rt}));
-  subnets.forEach(s=>{if(!subRT[s.SubnetId]&&exMainRT[s.VpcId])subRT[s.SubnetId]=exMainRT[s.VpcId]});
+  const inventory=typeof _rlCtx==='undefined'?null:_rlCtx;
+  if(!inventory?.vpcs?.length){_showToast('Render map first');return null}
+  if(hasOverlappingNetworkIds(inventory)){_showToast('Select one account or region to export resources with overlapping IDs.');return null}
+  const {vpcs,subnets,rts,sgs,nacls,igws,nats,vpces:vpceList,volumes,snapshots,s3bk,zones,
+    instances,albs,tgs,enis,wafAcls,rdsInstances,ecsServices,lambdaFns,cfDistributions,recsByZone={}}=inventory;
+  const graph=getMapTopology(inventory),{subRT,peerings}=graph;
+  const subByVpc={};subnets.forEach(s=>(subByVpc[s.VpcId]||=[]).push(s));
+  const sgByVpc=inventory.sgByVpc,subNacl=inventory.subNacl;
   const instBySub={};instances.forEach(i=>{if(i.SubnetId)(instBySub[i.SubnetId]=instBySub[i.SubnetId]||[]).push(i)});
   const eniBySub={};const eniByInst={};enis.forEach(e=>{if(e.SubnetId)(eniBySub[e.SubnetId]=eniBySub[e.SubnetId]||[]).push(e);if(e.Attachment&&e.Attachment.InstanceId)(eniByInst[e.Attachment.InstanceId]=eniByInst[e.Attachment.InstanceId]||[]).push(e)});
   const albBySub={};albs.forEach(lb=>{(lb.AvailabilityZones||[]).forEach(az=>{if(az.SubnetId)(albBySub[az.SubnetId]=albBySub[az.SubnetId]||[]).push(lb)})});
@@ -902,16 +721,8 @@ function buildLucidExport(){
   const rdsBySub={};rdsInstances.forEach(db=>{const sg=db.DBSubnetGroup;if(!sg)return;(sg.Subnets||[]).forEach(s=>{if(s.SubnetIdentifier)(rdsBySub[s.SubnetIdentifier]=rdsBySub[s.SubnetIdentifier]||[]).push(db)})});
   const ecsBySub={};ecsServices.forEach(svc=>{const nc=svc.networkConfiguration?.awsvpcConfiguration;if(!nc)return;(nc.subnets||[]).forEach(sid=>{(ecsBySub[sid]=ecsBySub[sid]||[]).push(svc)})});
   const lambdaBySub={};lambdaFns.forEach(fn=>{(fn.VpcConfig?.SubnetIds||[]).forEach(sid=>{(lambdaBySub[sid]=lambdaBySub[sid]||[]).push(fn)})});
-  const cfByAlb={};cfDistributions.forEach(cf=>{(cf.Origins?.Items||[]).forEach(o=>{const dn=o.DomainName||'';albs.forEach(lb=>{if(lb.DNSName&&dn.includes(lb.DNSName))(cfByAlb[lb.LoadBalancerArn]=cfByAlb[lb.LoadBalancerArn]||[]).push(cf)})})});
-  const pubSubs=new Set();
-  rts.forEach(rt=>{
-    const hasIgw=(rt.Routes||[]).some(r=>r.GatewayId&&r.GatewayId.startsWith('igw-')&&r.State!=='blackhole');
-    (rt.Associations||[]).forEach(a=>{if(a.SubnetId&&hasIgw)pubSubs.add(a.SubnetId)});
-  });
-  subnets.forEach(s=>{if(!pubSubs.has(s.SubnetId)&&exMainRT[s.VpcId]){
-    const hasIgw=(exMainRT[s.VpcId].Routes||[]).some(r=>r.GatewayId&&r.GatewayId.startsWith('igw-')&&r.State!=='blackhole');
-    if(hasIgw)pubSubs.add(s.SubnetId);
-  }});
+  const cfByAlb=inventory.cfByAlb||{};
+  const pubSubs=new Set(subnets.filter(s=>getSubnetVisibility(inventory,s,subRT[s.SubnetId])==='Public').map(s=>s.SubnetId));
 
   function tw(str,pt){return(str||'').length*pt*0.62+20}
 
@@ -950,32 +761,27 @@ function buildLucidExport(){
   }
 
   // collect gateways before VPC loop
-  const gwSet2L=new Map();
-  rts.forEach(rt=>{(rt.Routes||[]).forEach(r=>{
-    if(r.GatewayId&&r.GatewayId!=='local')gwSet2L.set(r.GatewayId,{type:clsGw(r.GatewayId),id:r.GatewayId,vpcId:rt.VpcId});
-    if(r.NatGatewayId)gwSet2L.set(r.NatGatewayId,{type:'NAT',id:r.NatGatewayId,vpcId:rt.VpcId});
-    if(r.TransitGatewayId)gwSet2L.set(r.TransitGatewayId,{type:'TGW',id:r.TransitGatewayId,vpcId:'shared'});
-    if(r.VpcPeeringConnectionId)gwSet2L.set(r.VpcPeeringConnectionId,{type:'PCX',id:r.VpcPeeringConnectionId,vpcId:'shared'});
-  })});
-  igws.forEach(g=>{if(!gwSet2L.has(g.InternetGatewayId)){const v=(g.Attachments||[])[0];gwSet2L.set(g.InternetGatewayId,{type:'IGW',id:g.InternetGatewayId,vpcId:v?v.VpcId:'unk'})}});
-  nats.forEach(g=>{if(!gwSet2L.has(g.NatGatewayId))gwSet2L.set(g.NatGatewayId,{type:'NAT',id:g.NatGatewayId,vpcId:g.VpcId||'unk'})});
+  const gwSet2L=new Map(), parents=new Map(subnets.map(s=>[s.SubnetId,s.VpcId]));
+  function gateway(id,vid){
+    const type=id.startsWith('tgw-')?'TGW':id.startsWith('nat-')?'NAT':clsGw(id);
+    gwSet2L.set(id,{type,id,vpcId:type==='TGW'||type==='PCX'?'shared':vid});
+  }
+  graph.gateways.forEach(([vid,id])=>gateway(id,vid));
+  graph.routes.forEach(([sub,id])=>gateway(id,parents.get(sub)));
+  graph.attachments.forEach(([vid,id])=>gateway(id,vid));
 
   // group by VPC vs shared
   const gwByVpc={};const sharedGws=[];
   gwSet2L.forEach((gw,gwId)=>{
-    if(gw.type==='VPCE')return;
     if(gw.vpcId==='shared'){sharedGws.push({...gw,gwMapId:gwId});return}
     if(!gwByVpc[gw.vpcId])gwByVpc[gw.vpcId]=[];
     gwByVpc[gw.vpcId].push({...gw,gwMapId:gwId});
   });
-  const vpceByVpc={};
-  gwSet2L.forEach(gw=>{if(gw.type==='VPCE')(vpceByVpc[gw.vpcId]=vpceByVpc[gw.vpcId]||[]).push(gw)});
-  vpceList.forEach(v=>{if(!vpceByVpc[v.VpcId])vpceByVpc[v.VpcId]=[{type:'VPCE',id:v.VpcEndpointId,vpcId:v.VpcId}]});
+  const vpceByVpc=endpointGroups(vpceList);
 
   const gwColors2={IGW:COL.igw,NAT:COL.nat,TGW:COL.tgw,VGW:COL.vgw,PCX:COL.pcx,VPCE:COL.vpce};
   const GW_W=350,GW_H=52,GW_GAP=10;
 
-  const activeVpcs=vpcs.filter(v=>(subByVpc[v.VpcId]||[]).length>0);
 
   // Get layout mode from selector
   const layoutMode=document.getElementById('layoutMode')?.value||'grid';
@@ -983,11 +789,12 @@ function buildLucidExport(){
   // buildLucidExport
 
   // Landing Zone layout mode
+  if(layoutMode==='executive')return buildExecutiveDiagram(inventory,graph);
   if(layoutMode==='landingzone'){
     // Landing Zone layout mode
     const result=buildLandingZoneLayout({
-      vpcs:activeVpcs,subByVpc,sgByVpc,pubSubs,rts,instances,albs,enis,nacls:subNacl,
-      subRT,igws,nats,vpceList,peerings,sharedGws,gwByVpc,vpceByVpc,gwSet2L,
+      vpcs,subByVpc,sgByVpc,pubSubs,rts,instances,albs,enis,nacls:subNacl,
+      inventory,graph,subRT,igws,nats,vpceList,peerings,sharedGws,gwByVpc,vpceByVpc,gwSet2L,
       gn,sid,tw,userHubName,COL,gwColors2,gwFills,ICON_MAP,volumes,zones,
       s3bk,snapshots,snapByVol,tgByAlb,tgs,wafAcls,wafByAlb,
       instBySub,albBySub,eniBySub,volByInst,volBySub,rdsBySub,ecsBySub,lambdaBySub,cfByAlb,recsByZone
@@ -1005,7 +812,7 @@ function buildLucidExport(){
 
   // PASS 1: compute VPC column sizes
   const vpcInfos=[];
-  activeVpcs.forEach(vpc=>{
+  vpcs.forEach(vpc=>{
     const ss=subByVpc[vpc.VpcId]||[];
     const vpcName=gn(vpc,vpc.VpcId);
     const vpcLabel=vpcName+' ('+vpc.CidrBlock+')';
@@ -1013,7 +820,7 @@ function buildLucidExport(){
     ss.forEach(s=>{
       const sName=gn(s,s.SubnetId);
       const isPub=pubSubs.has(s.SubnetId);
-      const tag=isPub?'PUBLIC':'PRIVATE';
+      const tag=getSubnetVisibility(inventory,s,subRT[s.SubnetId]).toUpperCase();
       const az=s.AvailabilityZone||'';
       const subLabel=sName+' ['+tag+'] '+s.CidrBlock+' '+az;
       const needed=tw(subLabel,10)+IC+24;
@@ -1028,9 +835,8 @@ function buildLucidExport(){
     });
     maxSubW=Math.min(900,Math.max(520,maxSubW));
 
-    const myGws=gwByVpc[vpc.VpcId]||[];
     const myVpce=vpceByVpc[vpc.VpcId]||[];
-    const allGwItems=[...myGws];
+    const allGwItems=[];
     if(myVpce.length>0)allGwItems.push({type:'VPCE',id:'vpce_bundle',isVpce:true,count:myVpce.length});
 
     // Use fixed badge width
@@ -1135,9 +941,9 @@ function buildLucidExport(){
     const vpcSgs=sgByVpc[vpc.VpcId]||[];
     const vpcRts=rts.filter(rt=>rt.VpcId===vpc.VpcId);
     const vpcVpces=vpceList.filter(v=>v.VpcId===vpc.VpcId);
-    const vpcInsts=instances.filter(i=>ss.some(s=>s.SubnetId===i.SubnetId));
+    const vpcInsts=instances.filter(i=>i.VpcId===vpc.VpcId||ss.some(s=>s.SubnetId===i.SubnetId));
     const vpcEnis=enis.filter(e=>e.VpcId===vpc.VpcId);
-    const region=ss[0]?.AvailabilityZone?.replace(/-[a-z]$/,'')||'';
+    const region=vpc._region||ss[0]?.AvailabilityZone?.replace(/[a-z]$/,'')||'';
 
     // VPC container
     shapes.push({
@@ -1151,12 +957,12 @@ function buildLucidExport(){
         {key:'Name',value:gn(vpc,vpc.VpcId)},
         {key:'CIDR',value:vpc.CidrBlock||''},
         {key:'Region',value:region},
-        {key:'Subnets',value:String(ss.length)},
-        {key:'Security Groups',value:String(vpcSgs.length)},
-        {key:'Route Tables',value:String(vpcRts.length)},
-        {key:'EC2 Instances',value:String(vpcInsts.length)},
-        {key:'ENIs',value:String(vpcEnis.length)},
-        {key:'VPC Endpoints',value:String(vpcVpces.length)}
+        {key:'Subnets',value:inventoryCount(inventory,'subnets',vpc,ss.length)},
+        {key:'Security Groups',value:inventoryCount(inventory,'sgs',vpc,vpcSgs.length)},
+        {key:'Route Tables',value:inventoryCount(inventory,'rts',vpc,vpcRts.length)},
+        {key:'EC2 Instances',value:inventoryCount(inventory,'instances',vpc,vpcInsts.length)},
+        {key:'ENIs',value:inventoryCount(inventory,'enis',vpc,vpcEnis.length)},
+        {key:'VPC Endpoints',value:inventoryCount(inventory,'vpces',vpc,vpcVpces.length)}
       ]
     });
     // store VPC position for line routing
@@ -1198,59 +1004,6 @@ function buildLucidExport(){
             text:'<p style="font-size:10pt;color:#232F3E;font-weight:bold;text-align:left">'+vpceText+'</p>',
             style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
           });
-        } else {
-          const nm=gwNames[gw.id]||sid(gw.id);
-          
-          // Build gateway-specific customData
-          let gwCustomData=[
-            {key:'Gateway ID',value:gw.id},
-            {key:'Type',value:gw.type==='IGW'?'Internet Gateway':gw.type==='NAT'?'NAT Gateway':gw.type==='VGW'?'Virtual Private Gateway':gw.type},
-            {key:'Name',value:nm}
-          ];
-          
-          // Add NAT-specific info
-          if(gw.type==='NAT'){
-            const natGw=nats.find(n=>n.NatGatewayId===gw.id);
-            if(natGw){
-              gwCustomData.push({key:'State',value:natGw.State||''});
-              gwCustomData.push({key:'Connectivity',value:natGw.ConnectivityType||'public'});
-              const pubIp=(natGw.NatGatewayAddresses||[])[0]?.PublicIp;
-              const privIp=(natGw.NatGatewayAddresses||[])[0]?.PrivateIp;
-              if(pubIp)gwCustomData.push({key:'Public IP',value:pubIp});
-              if(privIp)gwCustomData.push({key:'Private IP',value:privIp});
-            }
-          }
-          
-          // Add IGW-specific info
-          if(gw.type==='IGW'){
-            const igw=igws.find(g=>g.InternetGatewayId===gw.id);
-            if(igw){
-              const attachedVpcs=(igw.Attachments||[]).map(a=>a.VpcId).join(', ');
-              gwCustomData.push({key:'Attached VPCs',value:attachedVpcs||'None'});
-              gwCustomData.push({key:'State',value:(igw.Attachments||[])[0]?.State||''});
-            }
-          }
-          
-          // Truncate text to fit
-          const maxBChars=Math.floor((thisBadgeW-60)/7);
-          const fullBText=gw.type+': '+nm;
-          const dispBText=fullBText.length>maxBChars?fullBText.substring(0,maxBChars-2)+'..':fullBText;
-          
-          // Gateway badge with text
-          shapes.push({
-            id:'gwb_'+(lid++),type:'rectangle',
-            boundingBox:{x:gwBX,y:gwBadgeY,w:thisBadgeW,h:GW_BADGE_H},
-            text:NOTEXT,
-            style:{stroke:{color:gc,width:2},fill:{type:'color',color:gf}},
-            customData:gwCustomData
-          });
-          addIcon(gw.type,gwBX+10,gwBadgeY+10);
-          shapes.push({
-            id:'gwb_lbl_'+(lid++),type:'rectangle',
-            boundingBox:{x:gwBX+52,y:gwBadgeY+10,w:thisBadgeW-62,h:36},
-            text:'<p style="font-size:10pt;font-weight:bold;color:#232F3E;text-align:left">'+dispBText+'</p>',
-            style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
-          });
         }
         gwBX+=thisBadgeW+GW_BADGE_GAP;
       });
@@ -1262,7 +1015,7 @@ function buildLucidExport(){
     ss.forEach(s=>{
       const sName=gn(s,s.SubnetId);
       const isPub=pubSubs.has(s.SubnetId);
-      const tag=isPub?'PUBLIC':'PRIVATE';
+      const tag=getSubnetVisibility(inventory,s,subRT[s.SubnetId]).toUpperCase();
       const az=s.AvailabilityZone||'';
       const subLabel=sName+' ['+tag+'] '+s.CidrBlock+' '+az;
       const subId='sub_'+(lid++);
@@ -1297,11 +1050,11 @@ function buildLucidExport(){
       subAlbs.forEach(lb=>{
         const ch=[];
         if(_showNested){
-          (tgByAlb[lb.LoadBalancerArn]||[]).forEach(tg=>ch.push({type:'TG',name:tg.TargetGroupName||'TG',detail:(tg.Targets||[]).length+' tgt',col:'#06b6d4'}));
-          (wafByAlb[lb.LoadBalancerArn]||[]).forEach(w=>ch.push({type:'WAF',name:w.Name||'WAF',detail:(w.Rules||[]).length+' rules',col:'#eab308'}));
+          (tgByAlb[lb.LoadBalancerArn]||[]).forEach(tg=>ch.push({type:'TG',name:tg.TargetGroupName||'TG',detail:Array.isArray(tg.Targets)?tg.Targets.length+' targets':'Targets unknown',col:'#06b6d4'}));
+          (wafByAlb[lb.LoadBalancerArn]||[]).forEach(w=>ch.push({type:'WAF',name:w.Name||'WAF',detail:Array.isArray(w.Rules)?w.Rules.length+' rules':'Rules unknown',col:'#eab308'}));
           (cfByAlb[lb.LoadBalancerArn]||[]).forEach(cf=>ch.push({type:'CF',name:cf.DomainName||'CF',detail:'',col:'#8b5cf6'}));
         }
-        resources.push({type:'ALB',name:lb.LoadBalancerName||'ALB',id:lb.LoadBalancerArn,detail:lb.Scheme||'',children:ch,resCol:'#38bdf8'});
+        resources.push({type:getLoadBalancerLabel(lb.Type),name:lb.LoadBalancerName||getLoadBalancerLabel(lb.Type),id:lb.LoadBalancerArn,detail:lb.Scheme||'',children:ch,resCol:'#38bdf8'});
       });
       // RDS
       subRds.forEach(db=>resources.push({type:'RDS',name:db.DBInstanceIdentifier||'RDS',id:db.DBInstanceIdentifier,detail:db.Engine||'',children:[],resCol:'#3b82f6'}));
@@ -1352,9 +1105,9 @@ function buildLucidExport(){
       // Get NACL and route table info
       const nacl=subNacl[s.SubnetId];
       const rt=subRT[s.SubnetId];
-      const naclName=nacl?gn(nacl,nacl.NetworkAclId):'Default';
-      const rtName=rt?gn(rt,rt.RouteTableId):'Main';
-      const routes=(rt?.Routes||[]).filter(r=>r.GatewayId!=='local').map(r=>(r.DestinationCidrBlock||r.DestinationPrefixListId||'?')+' > '+(r.GatewayId||r.NatGatewayId||r.TransitGatewayId||'?')).join('; ');
+      const naclName=nacl?gn(nacl,nacl.NetworkAclId):'Unknown';
+      const rtName=rt?gn(rt,rt.RouteTableId):'Unknown';
+      const routes=(rt?.Routes||[]).filter(r=>r.GatewayId!=='local').map(r=>(r.DestinationCidrBlock||r.DestinationIpv6CidrBlock||r.DestinationPrefixListId||'?')+' → '+(r.GatewayId||r.NatGatewayId||r.TransitGatewayId||r.VpcPeeringConnectionId||r.VpcEndpointId||r.NetworkInterfaceId||r.EgressOnlyInternetGatewayId||r.LocalGatewayId||'Unknown')+(r.State&&r.State!=='active'?' ('+r.State+')':'')).join('; ');
       
       shapes.push({
         id:subId,type:'rectangle',
@@ -1366,13 +1119,13 @@ function buildLucidExport(){
           {key:'Name',value:gn(s,s.SubnetId)},
           {key:'CIDR',value:s.CidrBlock||''},
           {key:'AZ',value:s.AvailabilityZone||''},
-          {key:'Type',value:isPub?'Public':'Private'},
+          {key:'Type',value:getSubnetVisibility(inventory,s,subRT[s.SubnetId])},
           {key:'NACL',value:naclName+(nacl?' ('+nacl.NetworkAclId+')':'')},
           {key:'Route Table',value:rtName+(rt?' ('+rt.RouteTableId+')':'')},
-          {key:'Routes',value:routes||'local only'},
-          {key:'EC2 Instances',value:String(insts.length)},
-          {key:'ENIs',value:String(subEnis.length)},
-          {key:'Load Balancers',value:String(subAlbs.length)}
+          {key:'Routes',value:rt?(routes||'Local only'):'Unknown'},
+          {key:'EC2 Instances',value:inventoryCount(inventory,'instances',s,insts.length)},
+          {key:'ENIs',value:inventoryCount(inventory,'enis',s,subEnis.length)},
+          {key:'Load Balancers',value:inventoryCount(inventory,'albs',s,subAlbs.length)}
         ]
       });
       addIcon(isPub?'SUB_PUB':'SUB_PRV',sx+6,sy+6);
@@ -1399,7 +1152,6 @@ function buildLucidExport(){
         const col=ri%cols,row=Math.floor(ri/cols);
         const rx=sx+SP+col*(EC2W+EC2G);
         const ry=sy+VH+rowYOff[row];
-        const isAlb=r.type==='ALB';
         const rH=resHeight(r);
 
         // Build customData based on resource type
@@ -1439,43 +1191,18 @@ function buildLucidExport(){
     vpcX+=finalVpcW+COL_SPACE;
   });
 
-  // Build subnet positions lookup (needed for gateway line routing)
-  const subnetPositions={};
-  vpcInfos.forEach(vi=>{
-    const vpcX=vi.vpcX;
-    let sy=VPC_TOP+VH+vi.gwSectionH;
-    vi.ss.forEach((s,si)=>{
-      const finalSubH=vi.subHeights[s.SubnetId]||60;
-      subnetPositions[s.SubnetId]={
-        x:vpcX+VP,
-        y:sy,
-        w:vi.maxSubW,
-        h:finalSubH,
-        vpcId:vi.vpc.VpcId,
-        vpcX:vpcX,
-        vpcW:vi.finalVpcW,
-        vpcH:vi.vpcH,
-        subIndex:si,
-        centerX:vpcX+VP+vi.maxSubW/2,
-        centerY:sy+finalSubH/2
-      };
-      sy+=finalSubH+SG;
-    });
-  });
-
   // --- Per-VPC Gateways (IGW, NAT, VGW) to the RIGHT of each VPC ---
   const PER_VPC_GW_X_OFFSET=60; // distance from VPC right edge
   const PER_VPC_GW_MAX_W=COL_SPACE-PER_VPC_GW_X_OFFSET-40; // max width to fit in column gap
   const PER_VPC_GW_H=56;
   const PER_VPC_GW_GAP=50;
-  const perVpcGwPos={}; // gwId -> {x,y,centerX,centerY}
   
   vpcInfos.forEach(vi=>{
     const vpcRightX=vi.vpcX+vi.finalVpcW;
     const gwX=vpcRightX+PER_VPC_GW_X_OFFSET;
     
     // Get per-VPC gateways (IGW, NAT, VGW) for this VPC
-    const vpcGws=vi.allGwItems.filter(g=>!g.isVpce && (g.type==='IGW'||g.type==='NAT'||g.type==='VGW'));
+    const vpcGws=gwByVpc[vi.vpc.VpcId]||[];
     
     // Use fixed width that fits within column space
     const maxGwW=PER_VPC_GW_MAX_W;
@@ -1501,7 +1228,7 @@ function buildLucidExport(){
         style:{stroke:{color:gc,width:2},fill:{type:'color',color:gf}},
         customData:[
           {key:'Gateway ID',value:gw.id},
-          {key:'Type',value:gw.type==='IGW'?'Internet Gateway':gw.type==='NAT'?'NAT Gateway':'Virtual Private Gateway'},
+          {key:'Type',value:gw.type},
           {key:'Name',value:nm},
           {key:'VPC',value:vi.vpc.VpcId}
         ]
@@ -1509,93 +1236,18 @@ function buildLucidExport(){
       // Icon
       addIcon(gw.type,gwX+10,gwY+10);
       
-      perVpcGwPos[gw.id]={
-        x:gwX,
-        y:gwY,
-        centerX:gwX+maxGwW/2,
-        centerY:gwY+PER_VPC_GW_H/2,
-        leftEdge:gwX,
-        vpcId:vi.vpc.VpcId
-      };
       
       gwY+=PER_VPC_GW_H+PER_VPC_GW_GAP;
     });
   });
 
-  // Build reverse map: rtId -> all subnets using it (for both per-VPC and shared gw lines)
-  const rtToSubs={};
-  subnets.forEach(s=>{
-    const rt=subRT[s.SubnetId];
-    if(rt){(rtToSubs[rt.RouteTableId]=rtToSubs[rt.RouteTableId]||[]).push(s.SubnetId)}
-  });
-
-  // --- Lines from subnets to per-VPC gateways (IGW, NAT, VGW) ---
-  const perVpcGwLines={};
-  rts.forEach(rt=>{
-    const vId=rt.VpcId;
-    const rtSubnets=rtToSubs[rt.RouteTableId]||[];
-    if(rtSubnets.length===0)return;
-    
-    (rt.Routes||[]).forEach(r=>{
-      // Check for IGW, NAT, VGW routes
-      let gwId=null,gwType=null;
-      if(r.GatewayId?.startsWith('igw-')){gwId=r.GatewayId;gwType='IGW';}
-      else if(r.NatGatewayId){gwId=r.NatGatewayId;gwType='NAT';}
-      else if(r.GatewayId?.startsWith('vgw-')){gwId=r.GatewayId;gwType='VGW';}
-      
-      if(!gwId||!perVpcGwPos[gwId])return;
-      
-      rtSubnets.forEach(subId=>{
-        const key=subId+'|'+gwId;
-        if(perVpcGwLines[key])return;
-        perVpcGwLines[key]=true;
-        
-        const subPos=subnetPositions[subId];
-        if(!subPos||!shapeIds[subId]||!shapeIds[gwId])return;
-        
-        const gwPos=perVpcGwPos[gwId];
-        const gc=gwColors2[gwType]||'#546E7A';
-        
-        // Get names for metadata
-        const subObj=subnets.find(s=>s.SubnetId===subId);
-        const subName=subObj?gn(subObj,subId):subId;
-        const gwName=gwNames[gwId]||sid(gwId);
-        
-        // Line from right edge of subnet to left edge of gateway
-        // Route: right of subnet -> trunk outside VPC -> gateway
-        const trunkX=subPos.vpcX+subPos.vpcW+30;
-        
-        lines.push({
-          id:'pvln_'+(lid++),lineType:'straight',
-          stroke:{color:gc,width:1.5},
-          endpoint1:{type:'shapeEndpoint',style:'none',shapeId:shapeIds[subId],position:{x:1,y:0.5}},
-          endpoint2:{type:'shapeEndpoint',style:'arrow',shapeId:shapeIds[gwId],position:{x:0,y:0.5}},
-          joints:[
-            {x:trunkX,y:subPos.centerY},
-            {x:trunkX,y:gwPos.centerY}
-          ],
-          customData:[
-            {key:'From Subnet',value:subName},
-            {key:'Subnet ID',value:subId},
-            {key:'To Gateway',value:gwName},
-            {key:'Gateway ID',value:gwId},
-            {key:'Gateway Type',value:gwType},
-            {key:'Route',value:r.DestinationCidrBlock||''}
-          ]
-        });
-      });
-    });
-  });
-
-  // --- shared gateways (TGW, PCX) centered BELOW all VPCs ---
+  // Each confirmed subnet/target pair is drawn once, even with multiple CIDRs.
   const maxVpcH=vpcInfos.length>0?Math.max(...vpcInfos.map(v=>v.vpcH)):200;
-  const BUS_Y=VPC_TOP+maxVpcH+80; // horizontal routing channel
   const SHARED_ROW_Y=VPC_TOP+maxVpcH+200;
   
   // Use fixed width for shared gateways
   const sharedTotalW=sharedGws.length*(GW_W+60);
   let sharedStartX=Math.max(40,(vpcX-sharedTotalW)/2);
-  const sharedGwPos={};
   let sharedCurX=sharedStartX;
   sharedGws.forEach((gw,i)=>{
     const nm=gwNames[gw.id]||sid(gw.id);
@@ -1607,23 +1259,10 @@ function buildLucidExport(){
     const gwX=sharedCurX;
     const thisGwW=GW_W;
     
-    // Find connected VPCs
-    const connectedVpcs=new Set();
-    rts.forEach(rt=>{
-      (rt.Routes||[]).forEach(r=>{
-        if((r.TransitGatewayId===gw.id)||(r.VpcPeeringConnectionId===gw.id)){
-          connectedVpcs.add(rt.VpcId);
-        }
-      });
-    });
-    
-    let gwCustomData=[
-      {key:'Gateway ID',value:gw.id},
-      {key:'Type',value:gw.type==='TGW'?'Transit Gateway':gw.type==='PCX'?'VPC Peering':'Gateway'},
-      {key:'Name',value:nm},
-      {key:'Connected VPCs',value:String(connectedVpcs.size)}
-    ];
-    
+    const associated=graph.attachments.filter(([,target])=>target===gw.id).map(([vid])=>vid);
+    let gwCustomData=[{key:'Gateway ID',value:gw.id},{key:'Type',value:gw.type},{key:'Name',value:nm}];
+    if(gw.type==='TGW')gwCustomData.push({key:'VPC associations shown',value:String(associated.length)});
+
     // Add peering-specific info
     if(gw.type==='PCX'){
       const pcx=peerings.find(p=>p.VpcPeeringConnectionId===gw.id);
@@ -1647,166 +1286,24 @@ function buildLucidExport(){
       customData:gwCustomData
     });
     addIcon(gw.type,gwX+10,SHARED_ROW_Y+8);
-    sharedGwPos[gw.gwMapId]={x:gwX,centerX:gwX+thisGwW/2,topY:SHARED_ROW_Y};
     sharedCurX+=thisGwW+60;
   });
 
-  // --- LINES: Subnet -> shared TGW/PCX (per-subnet, routed around VPCs) ---
-  // Track which subnet-gateway pairs we've drawn
-  const subGwSeen=new Set();
-  
-  // Count lines per gateway for spreading connection points
-  const gwLineCount={};
-  rts.forEach(rt=>{
-    const rtSubnets=rtToSubs[rt.RouteTableId]||[];
-    (rt.Routes||[]).forEach(r=>{
-      const tid=r.TransitGatewayId||r.VpcPeeringConnectionId;
-      if(!tid)return;
-      rtSubnets.forEach(subId=>{
-        const ek=subId+'|'+tid;
-        if(!subGwSeen.has(ek)){
-          subGwSeen.add(ek);
-          gwLineCount[tid]=(gwLineCount[tid]||0)+1;
-        }
-      });
-    });
-  });
-  subGwSeen.clear();
-  
-  // Track current line index per gateway for spreading
-  const gwLineIdx={};
-  let globalLineIdx=0;
-  
-  rts.forEach(rt=>{
-    const vId=rt.VpcId;
-    if(!vpcPositions[vId])return;
-
-    const rtSubnets=rtToSubs[rt.RouteTableId]||[];
-    if(rtSubnets.length===0)return;
-
-    (rt.Routes||[]).forEach(r=>{
-      const tid=r.TransitGatewayId||r.VpcPeeringConnectionId;
-      if(!tid||!shapeIds[tid]||!sharedGwPos[tid])return;
-      const gc=gwColors2[gwSet2L.get(tid)?.type]||'#546E7A';
-      const gwPos=sharedGwPos[tid];
-      const totalLines=gwLineCount[tid]||1;
-
-      rtSubnets.forEach(subId=>{
-        const ek=subId+'|'+tid;
-        if(subGwSeen.has(ek))return;
-        subGwSeen.add(ek);
-        
-        const subPos=subnetPositions[subId];
-        if(!subPos||!shapeIds[subId])return;
-        
-        // Get this line's index for this gateway
-        if(gwLineIdx[tid]===undefined)gwLineIdx[tid]=0;
-        const lineNum=gwLineIdx[tid]++;
-        
-        // Spread trunk lines across left margin of VPC
-        const trunkX=subPos.vpcX-15-(subPos.subIndex%5)*4;
-        
-        // Spread bus Y levels
-        const busYOff=globalLineIdx*2;
-        
-        // Spread connection points across gateway top (0.1 to 0.9)
-        const spreadRatio=totalLines>1?lineNum/(totalLines-1):0.5;
-        const gwConnectXRel=0.1+spreadRatio*0.8;
-        
-        // Get subnet and gateway names for line metadata
-        const subObj=subnets.find(s=>s.SubnetId===subId);
-        const subName=subObj?gn(subObj,subId):subId;
-        const gwName=gwNames[tid]||sid(tid);
-        
-        lines.push({
-          id:'ln_'+(lid++),lineType:'straight',
-          stroke:{color:gc,width:1},
-          endpoint1:{type:'shapeEndpoint',style:'none',shapeId:shapeIds[subId],position:{x:0,y:0.5}},
-          endpoint2:{type:'shapeEndpoint',style:'arrow',shapeId:shapeIds[tid],position:{x:gwConnectXRel,y:0}},
-          joints:[
-            {x:trunkX,y:subPos.centerY},
-            {x:trunkX,y:BUS_Y+busYOff},
-            {x:gwPos.x+GW_W*gwConnectXRel,y:BUS_Y+busYOff}
-          ],
-          customData:[
-            {key:'From Subnet',value:subName},
-            {key:'Subnet ID',value:subId},
-            {key:'To Gateway',value:gwName},
-            {key:'Gateway ID',value:tid},
-            {key:'Route Table',value:rt.RouteTableId||''}
-          ]
-        });
-        globalLineIdx++;
-      });
-    });
-  });
-
-  // --- peering lines routed ABOVE VPCs ---
-  const PEER_Y=VPC_TOP-30; // above all VPCs
-  peerings.forEach((pcx,pi)=>{
-    if(pcx.Status&&pcx.Status.Code!=='active')return;
-    const rv=pcx.RequesterVpcInfo?.VpcId,av=pcx.AccepterVpcInfo?.VpcId;
-    if(!shapeIds[rv]||!shapeIds[av])return;
-    if(!vpcPositions[rv]||!vpcPositions[av])return;
-    const vpcPosR=vpcPositions[rv];
-    const vpcPosA=vpcPositions[av];
-    
-    // Get VPC names
-    const vpcR=vpcs.find(v=>v.VpcId===rv);
-    const vpcA=vpcs.find(v=>v.VpcId===av);
-    const nameR=vpcR?gn(vpcR,rv):rv;
-    const nameA=vpcA?gn(vpcA,av):av;
-    
-    // Get peering name
-    const peerName=gn(pcx,pcx.VpcPeeringConnectionId)||pcx.VpcPeeringConnectionId;
-    
-    // Route via top edge of VPCs
-    const exitXR=vpcPosR.x+vpcPosR.w*0.3+(pi%4)*20;
-    const exitXA=vpcPosA.x+vpcPosA.w*0.7-(pi%4)*20;
-    const peerYOff=pi*6;
-    const midX=(exitXR+exitXA)/2;
-    
-    // Compute label dimensions first
-    const maxPeerChars=35;
-    const dispPeerName=peerName.length>maxPeerChars?peerName.substring(0,maxPeerChars-2)+'..':peerName;
-    const labelW=Math.min(dispPeerName.length*9+32,320);
-    const labelH=26;
-    const labelX=midX-labelW/2;
-    const labelY=PEER_Y-peerYOff-labelH/2;
-    const labelPad=8;
-    
-    // Line segment 1: VPC R to label left edge
-    lines.push({
-      id:'pcx_L_'+(lid++),lineType:'straight',
-      stroke:{color:COL.pcx,width:2,style:'dashed'},
-      endpoint1:{type:'shapeEndpoint',style:'none',shapeId:shapeIds[rv],position:{x:0.3+(pi%4)*0.05,y:0}},
-      endpoint2:{type:'positionEndpoint',style:'none',position:{x:labelX-labelPad,y:PEER_Y-peerYOff}},
-      joints:[{x:exitXR,y:PEER_Y-peerYOff}],
-      customData:[
-        {key:'Peering ID',value:pcx.VpcPeeringConnectionId||''},
-        {key:'Name',value:peerName},
-        {key:'Requester VPC',value:nameR+' ('+rv+')'},
-        {key:'Accepter VPC',value:nameA+' ('+av+')'},
-        {key:'Status',value:pcx.Status?.Code||''}
-      ]
-    });
-    
-    // Line segment 2: label right edge to VPC A
-    lines.push({
-      id:'pcx_R_'+(lid++),lineType:'straight',
-      stroke:{color:COL.pcx,width:2,style:'dashed'},
-      endpoint1:{type:'positionEndpoint',style:'none',position:{x:labelX+labelW+labelPad,y:PEER_Y-peerYOff}},
-      endpoint2:{type:'shapeEndpoint',style:'none',shapeId:shapeIds[av],position:{x:0.7-(pi%4)*0.05,y:0}},
-      joints:[{x:exitXA,y:PEER_Y-peerYOff}]
-    });
-    
-    // Label in the gap between line segments
-    shapes.push({
-      id:'pcxlbl_'+(lid++),type:'rectangle',
-      boundingBox:{x:labelX,y:labelY,w:labelW,h:labelH},
-      text:'<p style="font-size:10pt;color:'+COL.pcx+';text-align:center;font-weight:bold">'+dispPeerName+'</p>',
-      style:{stroke:{color:COL.pcx,width:1.5},fill:{type:'color',color:'#FFFFFF'}}
-    });
+  for(const [subId,gwId] of graph.routes){
+    const node=gwSet2L.get(gwId);
+    lucidLink(lines,shapeIds,subId,gwId,gwColors2[node?.type]||'#64748B',[
+      {key:'Relationship',value:'Subnet route'},{key:'Route Table',value:subRT[subId]?.RouteTableId||''}
+    ]);
+  }
+  for(const [vid,gwId] of graph.attachments){
+    lucidLink(lines,shapeIds,vid,gwId,COL.tgw,[{key:'Relationship',value:'Transit gateway association'}]);
+  }
+  graph.peerings.forEach((pcx,i)=>{
+    const from=pcx.RequesterVpcInfo.VpcId,to=pcx.AccepterVpcInfo.VpcId,a=vpcPositions[from],b=vpcPositions[to];
+    if(!a||!b)return;
+    const y=VPC_TOP-30-i*12;
+    lucidLink(lines,shapeIds,from,to,COL.pcx,[{key:'Peering ID',value:pcx.VpcPeeringConnectionId}],
+      [{x:a.x+a.w/2,y},{x:b.x+b.w/2,y}],[{x:0.5,y:0},{x:0.5,y:0}]);
   });
 
   // --- Route 53 DNS Zones section ---
@@ -1875,7 +1372,7 @@ function buildLucidExport(){
           customData:[
             {key:'Zone ID',value:zid},{key:'Name',value:z.Name},
             {key:'Type',value:isPub?'Public':'Private'},
-            {key:'Records',value:String(z.ResourceRecordSetCount)},
+            {key:'Records',value:getZoneRecordLabel(z,zRecs.length)},
             {key:'Associated VPCs',value:assocVpcs||'N/A'}
           ]
         });
@@ -1889,7 +1386,7 @@ function buildLucidExport(){
         shapes.push({
           id:'gdnslbl_'+zi+'b',type:'rectangle',
           boundingBox:{x:zx+6,y:ly,w:dnsColW-32,h:lzRecRowH},
-          text:'<p style="font-size:8pt;color:#64748B;text-align:left">'+z.ResourceRecordSetCount+' records | Zone ID: '+zid+' | Type: '+(isPub?'Public':'Private')+'</p>',
+          text:'<p style="font-size:8pt;color:#64748B;text-align:left">'+getZoneRecordLabel(z,zRecs.length)+' | Zone ID: '+zid+' | Type: '+(isPub?'Public':'Private')+'</p>',
           style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
         });
         ly+=lzRecRowH;
@@ -1939,7 +1436,7 @@ function buildLucidExport(){
           customData:[
             {key:'Zone ID',value:zid},{key:'Name',value:z.Name},
             {key:'Type',value:isPub?'Public':'Private'},
-            {key:'Records',value:String(z.ResourceRecordSetCount)},
+            {key:'Records',value:getZoneRecordLabel(z,zRecs.length)},
             {key:'Associated VPCs',value:assocVpcs||'N/A'}
           ]
         });
@@ -1952,7 +1449,7 @@ function buildLucidExport(){
         shapes.push({
           id:'gdnslbl_'+zi+'b',type:'rectangle',
           boundingBox:{x:zx+6,y:zy+28,w:dnsColW-32,h:20},
-          text:'<p style="font-size:8pt;color:#64748B;text-align:left">'+z.ResourceRecordSetCount+' records | '+zid+(assocVpcs?' | VPCs: '+assocVpcs:'')+'</p>',
+          text:'<p style="font-size:8pt;color:#64748B;text-align:left">'+getZoneRecordLabel(z,zRecs.length)+' | '+zid+(assocVpcs?' | VPCs: '+assocVpcs:'')+'</p>',
           style:{stroke:{color:'#FFFFFF',width:0},fill:{type:'color',color:'#FFFFFF00'}}
         });
       }

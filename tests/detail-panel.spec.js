@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { loadDemo, clickSubnet, captureErrors } = require('./helpers');
 
 test.describe('Detail Panel (Subnet)', () => {
@@ -80,3 +80,37 @@ test.describe('Detail Panel (Subnet)', () => {
     await expect(page.locator('#detailPanel')).toHaveClass(/open/);
   });
 });
+
+for(const wasExpanded of [false,true]) {
+  test('full-screen pages preserve the map sidebar ('+(wasExpanded?'expanded':'collapsed')+')',async({page})=>{
+    await page.setViewportSize({width:2508,height:1253});
+    await loadDemo(page);
+    const toggle=page.locator('#sidebarToggle');
+    if(wasExpanded) await toggle.click();
+    await clickSubnet(page,0);
+    await expect(toggle).toBeVisible();
+    await page.locator('#dpFullscreen').click();
+    await expect(page.locator('#detailPanel')).toHaveClass(/fullscreen/);
+    await expect(toggle).toBeHidden();
+    await expect(page.getByRole('button',{name:/^(Expand|Collapse) sidebar$/})).toHaveCount(0);
+    await page.locator('#dpFullscreen').click();
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded',String(wasExpanded));
+    await page.locator('#dpFullscreen').click();
+    await page.locator('#dpClose').click();
+    await expect(toggle).toBeVisible();
+    await page.locator('#compDashBtn').click();
+    await expect(page.locator('#udash')).toBeVisible();
+    if(wasExpanded){
+      // A desktop dashboard beside the data panel is a split view.
+      await expect(toggle).toBeVisible();
+      const side=await page.locator('#dataSidebar').boundingBox();
+      await expect.poll(()=>page.locator('#udash').evaluate(el=>el.getBoundingClientRect().left)).toBeGreaterThanOrEqual(side.width-1);
+    }else{
+      await expect(toggle).toBeHidden();
+    }
+    await page.locator('#udashClose').click();
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded',String(wasExpanded));
+  });
+}

@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.8.7-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-2.8.35-blue" alt="Version">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Browser-lightgrey" alt="Platform">
 </p>
@@ -93,11 +93,23 @@ Modular report generator with drag-to-reorder sections, live preview, and standa
 | PNG | Map screenshot |
 | Visio (.vsdx) | Import into Visio/Lucidchart |
 | Lucidchart (.lucid) | Native Lucidchart format |
-| Terraform HCL | With import blocks (Terraform 1.5+) |
+| Terraform HCL / JSON | Download a single `.tf` or `.tf.json` file, or select **Modular** for a ZIP containing a root and `modules/network`. Import mode targets the generated resource addresses (Terraform 1.5+). |
 | CloudFormation | YAML/JSON templates |
 | HTML Report | Standalone compliance/assessment report |
 | CSV / XLSX | Compliance findings and BUDR assessments |
 | .awsmap | Full project save/restore |
+
+### Verifying a local build
+
+Run `npm run test:web:full` from the checkout to build the web app, run the unit tests, and exercise the synthetic workflows in Playwright. The strict browser run compares against saved screenshots with updates disabled. On Windows the visual suite includes all nine dashboard tabs, a selected database in its hosting subnet, and the load balancer drawer.
+
+Open `test-results/ui-coverage/control-outcomes.md` to see each control, expected result, passing scenario and assertion location. The gate requires the control’s own action before its expected assertion and reports unverified outcomes individually. `test-results/ui-coverage/feature-verification.md` summarizes the broader workflows. `test-results/ui-coverage/control-coverage.json` contains the detailed evidence. `controls` lists interactions. `outcomes.workflows` names the expected user-visible result and its passing test. `outcomes.placements` checks each expanded card family in Grid and Hub-Spoke. `outcomes.visuals` lists the screenshot comparisons. Failed browser tests also retain a screenshot and Playwright action trace in the output directory. A new dashboard or a declared or observed map card family without an outcome check fails the strict run.
+
+For map selection changes, put the same resource in two subnets and use separate records with the same display name. Click each placement and check the visible highlight, the full record, and where Back returns. For a visual failure, inspect the expected, actual, and diff images before accepting a reference change. For a Windows release check, run `npm run test:release:win` with the current unpacked Windows preview on disk. It runs the web gate, verifies the packaged version and renderer files against the checkout, then exercises the native app with a disposable profile. Set `AWS_MAPPER_ELECTRON_EXE` to test a different unpacked executable. A stale or missing package fails the command. CI performs the same packaged checks on Windows.
+
+`npm run test:findings` checks known healthy, failing and unavailable evidence through folder import, the live findings and posture screens, and downloaded reports. It also replaces a successful synthetic collection with an access-denied run and then restores it. The collector uses a local simulated AWS CLI.
+
+`npm run test:terraform` validates single-file and modular exports in both HCL and JSON using the Terraform CLI and AWS provider. The first run needs access to the public provider registry or a trusted provider mirror. Validation runs in a temporary directory with the backend disabled.
 
 ### Other Capabilities
 - **Light/dark theme** with toggle button and `Ctrl+Shift+L` shortcut (persists via localStorage, respects OS preference)
@@ -116,7 +128,7 @@ Modular report generator with drag-to-reorder sections, live preview, and standa
 ### Browser (no install)
 
 1. Open the [live demo](https://awsmapper.schylerryan.com/) or `index.html` locally
-2. The landing dashboard shows all features -- click **Load Demo** or **Import Data** to get started
+2. Select **Explore Demo** to open a sample network or **Import Your Data** to load an inventory.
 3. Click **Render Map** after pasting AWS CLI JSON
 
 ### Desktop App (Electron)
@@ -124,13 +136,19 @@ Modular report generator with drag-to-reorder sections, live preview, and standa
 Download from [Releases](https://github.com/schylerchase/aws_mapper/releases/latest). Available for macOS (.dmg), Windows (.exe), and Linux (.AppImage).
 
 The desktop app adds:
-- **Scan AWS** button -- runs 29 AWS CLI commands automatically
+- **Scan AWS** runs the metadata collector for your selected profile and region.
 - Native file save/open/export dialogs
 - **Import Folder** for bulk JSON loading (including multi-region folders)
 - BUDR XLSX export
 - Auto-update via GitHub Releases
 
 ### Export AWS Data
+
+1. Choose **Download collection scripts** on the landing page. Extract the entire `aws-mapper-export-kit.zip` to a writable folder. The build also produces the ZIP in `dist/`.
+2. Open `AWS-Mapper.html` and select **Collection instructions**, or read `START-HERE.txt`. Have your account ID, read-only role, AWS CLI profile and target region ready. Open a terminal in the extracted folder. Sign in and verify your identity before collecting.
+3. Run **one** of the commands in the guide. Use PowerShell 7 or Bash with Python 3. Both collectors use the same inventory catalog.
+4. Check the terminal and `_export-log.json` for missing permissions or failed calls. Resolve gaps before reporting. Drag the `aws-export-*` folder onto the offline viewer or click **Choose export folder**. If you have an export already, start here. Keep profile and region subfolders together.
+5. Confirm the account and resource counts. Keep exports and reports private. Share only the original ZIP.
 
 Two export scripts are included for extracting data from your AWS accounts:
 
@@ -243,29 +261,29 @@ The `-AllRegions` flag exports all active regions into subfolders. The PowerShel
 
 ## See Also
 
-- **[Azure Network Mapper](https://github.com/schylerchase/azure_mapper)** -- the Azure equivalent with VNets, NSGs, Azure Firewall, and 30+ Azure resource types
+- **[Azure Network Mapper](https://github.com/schylerchase/azure_mapper)** maps VNets, NSGs, Azure Firewall, and other Azure resources.
 
 ---
 
 ## Changelog
 
 ### v2.7.1
-- **Account enrichment** — all 25+ resource types now populate account/region on compliance and BUDR findings (was only 12), with fallback to primary account
-- **XLSX account labels** — all export sheets show human-readable account names instead of raw 12-digit IDs
-- **Export modal visibility** — compliance export dialog no longer hidden behind dashboard panel
-- **App Summary lazy init** — Reports XLSX includes App Summary without requiring a tab visit first
-- **Download fix** — blob downloads attach to DOM for stricter browser environments (GitHub Pages)
-- **Account pill dedup** — App Summary no longer shows duplicate account pills per application
-- **Default label fix** — single-account loads no longer show "default" as the account name
+- Compliance and recovery findings now include account and region for more than 25 resource types, up from 12. If the resource has no account ID, the report uses the primary account.
+- Excel sheets show account names alongside the selected account context.
+- The compliance export dialog opens above the dashboard.
+- Excel reports include App Summary even if you haven’t opened that tab.
+- Downloads work in browsers that require the file link to appear on the page, including the GitHub Pages version.
+- App Summary shows each account once per application.
+- Single-account imports no longer show “default” as the account name.
 
 ### v2.7.0
-- **Global account filter toggle** on all dashboard tabs — click an account button to filter Compliance, Classification, App Summary, IAM, Firewall, BUDR, and Inventory to a single account
+- Select an account to filter Compliance, Classification, App Summary, IAM, Firewall, BUDR, and Inventory.
 - **Account indicator pills** on all dashboard tab rows showing which account each resource belongs to
-- **Report count filtering** — sidebar module counts, footer stats, and XLSX Summary sheet now respect the selected account filter
-- **Dashboard-to-Reports sync** — selecting an account in the dashboard header auto-sets the Reports dropdown
+- The sidebar counts, report footer, and Excel summary use the selected account.
+- Reports start with the account you selected in the dashboard.
 - **Detail panel fullscreen icon** replaced with SVG expand/collapse arrows (was rendering as a confusing second X)
-- **Detail panel grid layout** — fullscreen mode uses CSS Grid instead of CSS columns, eliminating empty space gaps
-- **Flow analysis hop roles** — each hop pill now shows a role description (e.g., "Stateless filter", "Path selection")
+- The full-screen detail view uses a grid to keep columns aligned.
+- Each flow-analysis step describes its role, such as path selection or stateless filtering.
 
 ### v2.6.4
 - Priority tier classification for compliance finding counts

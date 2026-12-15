@@ -1,4 +1,4 @@
-// Custom D3 build — only the 5 modules actually used by the app
+// Custom D3 build / only the 5 modules actually used by the app
 // Only ~52KB vs 280KB for the full d3 bundle
 export { select, selectAll } from 'd3-selection';
 export { zoom, zoomIdentity } from 'd3-zoom';

@@ -29,7 +29,7 @@ Read `build.js` and find how it currently handles `src/app-core.js` → `dist/ap
 import '../app-core.js';
 ```
 
-Wait — this won't work because app-core.js isn't an ES module. Instead:
+Wait / this won't work because app-core.js isn't an ES module. Instead:
 
 **Step 2 (revised): Modify build.js to bundle src/core/index.js → dist/app-core.js**
 
@@ -50,13 +50,13 @@ Remove or guard the old `src/app-core.js` minify-copy step so it doesn't overwri
 
 ```js
 import { S } from './state.js';
-// Phase 0 placeholder — modules will be imported here as extracted
+// Phase 0 placeholder / modules will be imported here as extracted
 ```
 
 **Step 4: Create src/core/state.js with empty S export**
 
 ```js
-// Shared mutable state — populated as modules are extracted
+// Shared mutable state / populated as modules are extracted
 export const S = {};
 ```
 
@@ -81,7 +81,7 @@ git commit -m "refactor(build): add src/core/ esbuild entry point for monolith d
 
 ---
 
-## Task 1: Extract state.js — Shared State Variables
+## Task 1: Extract state.js / Shared State Variables
 
 **Files:**
 - Modify: `src/app-core.js` (remove variable declarations, import from state.js)
@@ -122,7 +122,7 @@ const S = window.__coreState;
 // Then use S.rlCtx instead of _rlCtx
 ```
 
-**NOTE:** This is the hardest task because every variable reference in app-core.js must be updated. Consider doing this incrementally — move 5-10 variables per sub-step, verify, continue.
+**NOTE:** This is the hardest task because every variable reference in app-core.js must be updated. Consider doing this incrementally / move 5-10 variables per sub-step, verify, continue.
 
 **Step 3: Build and test**
 
@@ -138,7 +138,7 @@ git commit -m "refactor(core): extract shared state to src/core/state.js"
 
 ---
 
-## Task 2: Extract utils-ui.js — Cross-Cutting Helpers
+## Task 2: Extract utils-ui.js / Cross-Cutting Helpers
 
 **Files:**
 - Create: `src/core/utils-ui.js`
@@ -185,7 +185,7 @@ git commit -m "refactor(core): extract cross-cutting UI helpers to utils-ui.js"
 
 ---
 
-## Task 3: Extract renderers.js — Hub-Spoke + Grid Labels
+## Task 3: Extract renderers.js / Hub-Spoke + Grid Labels
 
 **Files:**
 - Create: `src/core/renderers.js`
@@ -211,7 +211,7 @@ export function renderLandingZoneMap(ctx, container, options) {
 
 These are helper functions called during grid layout rendering. Move to `renderers.js`.
 
-**Step 3: Extract dispatchLayout() — the layout switching logic**
+**Step 3: Extract dispatchLayout() / the layout switching logic**
 
 Create a thin function that decides hub-spoke vs grid and calls the appropriate renderer.
 
@@ -246,7 +246,7 @@ git commit -m "refactor(core): extract renderers (hub-spoke, grid labels) to ren
 
 ---
 
-## Task 4: Extract event-wiring.js — Centralized Event Registration
+## Task 4: Extract event-wiring.js / Centralized Event Registration
 
 **Files:**
 - Create: `src/core/event-wiring.js`
@@ -294,7 +294,7 @@ git commit -m "refactor(core): centralize global event wiring in event-wiring.js
 
 ---
 
-## Task 5: Extract dashboards.js — All Dashboard Renderers
+## Task 5: Extract dashboards.js / All Dashboard Renderers
 
 **Files:**
 - Create: `src/core/dashboards.js`
@@ -344,7 +344,7 @@ git commit -m "refactor(core): extract dashboard renderers to dashboards.js"
 
 ---
 
-## Task 6: Extract exports-visio.js — Visio VSDX Export
+## Task 6: Extract exports-visio.js / Visio VSDX Export
 
 **Files:**
 - Create: `src/core/exports-visio.js`
@@ -384,7 +384,7 @@ git commit -m "refactor(core): extract Visio VSDX export to exports-visio.js (~2
 
 ---
 
-## Task 7: Extract exports-iac.js — Terraform + CloudFormation
+## Task 7: Extract exports-iac.js / Terraform + CloudFormation
 
 **Files:**
 - Create: `src/core/exports-iac.js`
@@ -523,7 +523,7 @@ These can either stay in a slimmed `app-core.js` (acceptable for Type B project)
 **Step 6: Final build + full test suite**
 
 Run: `node build.js --production && npm run test:all`
-Manual: Full walkthrough — demo load, all layouts, all dashboards, all exports, detail panels, flow mode.
+Manual: Full walkthrough / demo load, all layouts, all dashboards, all exports, detail panels, flow mode.
 
 **Step 7: Commit**
 
@@ -547,7 +547,7 @@ git commit -m "refactor(core): decompose _renderMapInner() into focused sub-func
 
 ## Verification After Each Phase
 
-1. `node build.js` — no build errors
-2. `npm run test:unit` — 200/200 pass
-3. `npx playwright test` — E2E pass (if browsers installed)
+1. `node build.js` / no build errors
+2. `npm run test:unit` / 200/200 pass
+3. `npx playwright test` / E2E pass (if browsers installed)
 4. Manual: Explore Demo loads, switch layouts, open dashboards, export PNG/Visio, click resources for detail panel

@@ -1,4 +1,4 @@
-// Firewall Editor — pure logic (state, validation, CRUD, CLI generation)
+// Firewall Editor / pure logic (state, validation, CRUD, CLI generation)
 // DOM rendering and form creation remain inline in index.html.
 
 // ── State ──────────────────────────────────────────────────────────────
@@ -224,7 +224,7 @@ export function fwCheckNaclShadow(nacl, direction) {
       if (sameCidr && sameProto && hi.RuleAction !== lo.RuleAction) {
         warnings.push(
           'Rule #' + hi.RuleNumber + ' (' + hi.RuleAction + ') is shadowed by #' +
-          lo.RuleNumber + ' (' + lo.RuleAction + ') — same CIDR ' +
+          lo.RuleNumber + ' (' + lo.RuleAction + ') / same CIDR ' +
           (hi.CidrBlock || 'any') + ', evaluated first'
         );
       }

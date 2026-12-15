@@ -19,7 +19,7 @@ Phase-extracted ES modules. New `src/core/` directory with ES import/export file
 
 ```
 src/core/
-  index.js            Entry point — imports all, calls init(), exposes globals
+  index.js            Entry point / imports all, calls init(), exposes globals
   state.js            Shared mutable state (~50 vars)
   utils-ui.js         Cross-cutting UI helpers (toast, account color, detect region)
   parse-inputs.js     Textarea parsing + cache layer
@@ -34,7 +34,7 @@ src/core/
 ```
 
 ### Shared State (`state.js`)
-Single exported `S` object holding all module-level variables. Modules import `S` and read/write directly. This is an honest representation of the current mutable global state — not a new pattern, just making it explicit.
+Single exported `S` object holding all module-level variables. Modules import `S` and read/write directly. This is an honest representation of the current mutable global state / not a new pattern, just making it explicit.
 
 Key state groups:
 - **Render state**: `_rlCtx`, `_mapSvg`, `_mapZoom`, `_mapG`, `_prebuiltCtx`, `_parseCache`
@@ -66,26 +66,26 @@ Same output filename → no index.html or Electron changes.
 ## Extraction Phases
 
 ### Phase 1: Renderers + Event Wiring + Foundation (highest pain)
-- `state.js` — extract ~50 shared variables
-- `utils-ui.js` — `_showToast`, `getAccountColor`, `detectAccountId`, `detectRegion`, `_awsConsoleUrl`
-- `parse-inputs.js` — `_cachedParse()`, textarea fingerprinting
-- `renderers.js` — `renderLandingZoneMap()` (lines 7075-7661), grid/exec labels (10050-10200), `dispatchLayout()`
-- `event-wiring.js` — centralize all addEventListener calls with explicit registration
+- `state.js` / extract ~50 shared variables
+- `utils-ui.js` / `_showToast`, `getAccountColor`, `detectAccountId`, `detectRegion`, `_awsConsoleUrl`
+- `parse-inputs.js` / `_cachedParse()`, textarea fingerprinting
+- `renderers.js` / `renderLandingZoneMap()` (lines 7075-7661), grid/exec labels (10050-10200), `dispatchLayout()`
+- `event-wiring.js` / centralize all addEventListener calls with explicit registration
 
 ### Phase 2: Dashboards
-- `dashboards.js` — `_renderCompDash` (2393-2540), `_renderPostureDash` (18968-19215), `_renderBUDRDash` (19216-19450), `_renderInventoryTab`/`Body`/`Tree` (4546-5070)
+- `dashboards.js` / `_renderCompDash` (2393-2540), `_renderPostureDash` (18968-19215), `_renderBUDRDash` (19216-19450), `_renderInventoryTab`/`Body`/`Tree` (4546-5070)
 - Move dashboard state vars to `state.js`
 
 ### Phase 3: Exports
-- `exports-png.js` — lines 23588-23630 (~50 lines)
-- `exports-visio.js` — lines 23633-26268 (~2,650 lines, self-contained)
-- `exports-iac.js` — Terraform (26377-26991) + CloudFormation (26993-27437) + YAML serializer (27463-27570)
-- `exports-lucid.js` — lines 26269-26277 wrapper
+- `exports-png.js` / lines 23588-23630 (~50 lines)
+- `exports-visio.js` / lines 23633-26268 (~2,650 lines, self-contained)
+- `exports-iac.js` / Terraform (26377-26991) + CloudFormation (26993-27437) + YAML serializer (27463-27570)
+- `exports-lucid.js` / lines 26269-26277 wrapper
 
 ### Phase 4: Detail Panel + Remaining UI
-- `detail-panel.js` — generic detail builder (6189-6745), gateway detail (6747+), Related Resources flow
-- `sidebar.js` — textarea parsing UI, section collapse, render trigger
-- `toolbar.js` — bottom toolbar buttons, stats bar, modal triggers
+- `detail-panel.js` / generic detail builder (6189-6745), gateway detail (6747+), Related Resources flow
+- `sidebar.js` / textarea parsing UI, section collapse, render trigger
+- `toolbar.js` / bottom toolbar buttons, stats bar, modal triggers
 - `index.js` becomes the sole entry point; old `src/app-core.js` deleted
 
 ## _renderMapInner() Decomposition
@@ -97,7 +97,7 @@ The 3,178-line orchestrator function is broken into callable sub-functions, NOT 
 The orchestrator itself (~100 lines) calls these in sequence.
 
 ## Testing Strategy
-- Existing unit tests (200/200) unaffected — they test `src/modules/`
+- Existing unit tests (200/200) unaffected / they test `src/modules/`
 - E2E Playwright tests run after each phase to catch rendering/export regressions
 - New unit tests added for extracted modules where logic is independently testable
 - Visual regression: E2E screenshots compared before/after each phase

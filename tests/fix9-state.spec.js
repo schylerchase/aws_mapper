@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { BASE } = require('./helpers');
 
 const accounts = ['a', 'b'].map((name, index) => ({

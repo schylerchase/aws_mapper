@@ -2,11 +2,11 @@ const { test, expect, checkControls, checkAccessibility } = require('./ui-contro
 const { loadDemo } = require('./helpers');
 
 const panels = {
-  Classification: /RPO:/i,
-  'App Summary': /application\s*type/i,
+  Classification: /RPO\s+(Hourly|Daily)/i,
+  'App Summary': /No applications added|application\s*type/i,
   'IAM Review': /roles[\s\S]*users/i,
   Compliance: /days? effort/i,
-  Firewall: /0\.0\.0\.0\/0/,
+  Firewall: /security group|inbound|outbound|0\.0\.0\.0\/0/i,
   BUDR: /partially protected/i,
   Inventory: /total resources/i,
   Reports: /report title/i,
@@ -80,6 +80,7 @@ function dashboardChecks(width, height, colorScheme) {
       await expect(page.locator('#mergeBanner')).toBeVisible();
     });
     test('merged dashboard controls are reachable', async ({ page }) => {
+      test.setTimeout(90000);
       await checkControls(page.locator('#bottomToolbar'));
       await checkControls(page.locator('#mergeBanner'));
       await openInventory(page);

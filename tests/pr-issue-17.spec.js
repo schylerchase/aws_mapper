@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const BASE = process.env.AWS_MAPPER_TEST_URL || 'http://localhost:8377/index.html';
 async function openApp(page) {
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));

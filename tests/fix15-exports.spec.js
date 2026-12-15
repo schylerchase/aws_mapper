@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./support/browser-test');
 const { BASE, openDashTab } = require('./helpers');
 const A = '111111111111', B = '222222222222';
 

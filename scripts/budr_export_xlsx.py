@@ -8,10 +8,10 @@ Usage:
     python3 budr_export_xlsx.py budr-assessment.json [-o output.xlsx]
 
 Sheets:
-    1. Summary         — tier counts, overall posture, timestamp
-    2. Assessments     — one row per resource with RTO/RPO/tier/signals
-    3. Findings        — ScubaGear-style: Control ID, Requirement, Result, Criticality, Details
-    4. Action Plan     — findings + effort estimate, remediation tracking columns
+    1. Summary         / tier counts, overall posture, timestamp
+    2. Assessments     / one row per resource with RTO/RPO/tier/signals
+    3. Findings        / ScubaGear-style: Control ID, Requirement, Result, Criticality, Details
+    4. Action Plan     / findings + effort estimate, remediation tracking columns
 """
 
 import json
@@ -178,13 +178,13 @@ def build_summary(wb, data):
     at_risk = summary.get('at_risk', 0)
     partial = summary.get('partial', 0)
     if at_risk > 0:
-        ws['B11'] = f'AT RISK — {at_risk} resource(s) unprotected'
+        ws['B11'] = f'At risk: {at_risk} resource(s) unprotected'
         ws['B11'].font = Font(color=COLORS['critical_fg'], bold=True, size=11)
     elif partial > 0:
-        ws['B11'] = f'PARTIAL — {partial} resource(s) need attention'
+        ws['B11'] = f'Partially protected: {partial} resource(s) need attention'
         ws['B11'].font = Font(color=COLORS['medium_fg'], bold=True, size=11)
     else:
-        ws['B11'] = 'PROTECTED — All resources have DR coverage'
+        ws['B11'] = 'All assessed resources have recovery coverage.'
         ws['B11'].font = Font(color='059669', bold=True, size=11)
 
     auto_width(ws)
