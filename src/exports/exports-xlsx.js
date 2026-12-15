@@ -292,7 +292,7 @@ function _rptBuildXlsxSummary(wb, preFilteredFindings, acctFilter=_rptGetAccount
     var counts=[['VPCs',count('vpcs')],['Subnets',count('subnets')],
       ['EC2 Instances',count('instances')],['RDS Databases',count('rdsInstances')],
       ['Load Balancers',count('albs')],['ECS Services',count('ecsServices')],
-      ['Lambda Functions',count('lambdaFns')],['Security Groups',count('sgs')]];
+      ['VPC Lambda',count('lambdaFns')],['Security Groups',count('sgs')]];
     // Two-column layout: resource pairs side by side
     for(let i=0;i<counts.length;i+=2){
       var lAddr=XLSX.utils.encode_cell({r:r,c:0});
@@ -310,7 +310,7 @@ function _rptBuildXlsxSummary(wb, preFilteredFindings, acctFilter=_rptGetAccount
     // Region row
     var _regSet=new Set(!acctFilter||acctFilter==='all'?c._regions||[]:[]);
     Object.keys(c).forEach(function(k){var a=c[k];if(Array.isArray(a))_sf(a).forEach(function(o){if(o&&o._region&&o._region!=='unknown')_regSet.add(o._region)})});
-    var regions=Array.from(_regSet).filter(Boolean).sort();
+    var regions=Array.from(_regSet).filter(r=>r && r!=='global' && r!=='unknown').sort();
     if(regions.length){
       var regLabel=XLSX.utils.encode_cell({r:r,c:0});
       ws[regLabel]={v:'Regions',t:'s',s:{font:{bold:true,sz:10,color:{rgb:_XLSX_COLORS.labelFg},name:'Calibri'},border:xlsxBorder(),alignment:{vertical:'center'}}};
@@ -444,7 +444,7 @@ function _rptBuildXlsxInventory(wb){
     const imported = _rptFilterByAccount(_inventoryData || [], _rptGetAccountFilter());
     if(!imported.length) return;
     const headers = ['Account','Region','VPC','Type','ID','Name','Configuration','State / AZ','Details'];
-    const rows = imported.map(r => [r.account || r._accountId || '', r.region || r._region || '',
+    const rows = imported.map(r => [_rptAccountLabel(r._accountId || r.account), r.region || r._region || '',
       r.vpcId || '', r.type, r.id, r.name || '', r.config ?? '', r.state ?? '', r.details ?? '']);
     _xlsxAddSheet(wb, 'Inventory', headers, rows);
     return;

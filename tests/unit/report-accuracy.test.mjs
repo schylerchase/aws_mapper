@@ -9,6 +9,32 @@ import {resourceOverrideKey} from '../../src/modules/utils.js';
 
 const evaluate = type => recoveryInventory.find(row => row[1] === type)[3];
 
+test('cache failover cannot substitute for snapshot retention', () => {
+  for (const [retention,tier] of [[0,'at_risk'],[undefined,'unknown'],[7,'protected']]) {
+    const result=evaluate('ElastiCache')({Engine:'redis',AutomaticFailover:'enabled',SnapshotRetentionLimit:retention});
+    assert.equal(result.rules[0].status,'PASS');
+    assert.equal(profiles[result.profile].tier,tier);
+  }
+});
+
+test('Aurora engine name cannot establish failover or point-in-time restore', () => {
+  const db={Engine:'aurora-postgresql',BackupRetentionPeriod:7,ReadReplicaDBInstanceIdentifiers:[]};
+  assert.equal(evaluate('RDS')({...db,MultiAZ:false}).profile,'rds_single_backup');
+  assert.equal(evaluate('RDS')(db).profile,'unknown');
+  assert.notEqual(evaluate('RDS')({...db,MultiAZ:true}).profile,'rds_aurora');
+});
+
+test('a partial EBS mapping cannot prove complete backup or encryption coverage', () => {
+  const inst={BlockDeviceMappings:[{Ebs:{VolumeId:'vol-a'}},{Ebs:{}}]};
+  const ctx={snapshots:[{VolumeId:'vol-a',State:'completed',StartTime:new Date().toISOString()}],
+    volumes:[{VolumeId:'vol-a',Encrypted:true}]};
+  const result=evaluate('EC2')(inst,ctx);
+  assert.equal(result.profile,'unknown');
+  assert.equal(result.signals.Encrypted,null);
+  assert.equal(result.signals.SnapAgeMinutes,null);
+  assert.equal(evaluate('EC2')(inst,{snapshots:[]}).signals.Snapshots,false);
+});
+
 test('ECS requires both configured and observed redundancy', () => {
   for (const [desiredCount,runningCount,status,tier] of [
     [2,0,'FAIL','at_risk'],[2,1,'FAIL','partial'],[2,2,'PASS','protected'],

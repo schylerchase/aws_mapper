@@ -188,7 +188,8 @@ ipcMain.handle('file:open-folder', async () => {
   });
   if (result.canceled || !result.filePaths.length) return null;
   const dir = result.filePaths[0];
-  const regionRe = /^[a-z]{2}-(north|south|east|west|central|northeast|southeast|northwest|southwest)-\d+$/;
+  const regionRe = /^[a-z]{2}(?:-[a-z0-9]+)+-\d+$/;
+  const nestedError = 'Unsupported nested layout. Select the export folder containing profiles or regions.';
   const entries = await fsp.readdir(dir, { withFileTypes: true });
   const regions = {};
   const flatFiles = {};
@@ -214,6 +215,7 @@ ipcMain.handle('file:open-folder', async () => {
     const files = {};
     const ents = await fsp.readdir(dirPath, { withFileTypes: true });
     for (const f of ents) {
+      if (f.isDirectory() && !f.name.startsWith('.')) throw new Error(nestedError);
       if (!f.isFile() || !f.name.endsWith('.json')) continue;
       await readJsonFile(path.join(dirPath, f.name), f.name, files);
     }
@@ -237,6 +239,8 @@ ipcMain.handle('file:open-folder', async () => {
             const regDir = path.join(subdir, sub.name);
             const regFiles = await readJsonDir(regDir);
             if (Object.keys(regFiles).length) profRegions[sub.name] = regFiles;
+          } else if (sub.isDirectory() && !sub.name.startsWith('.')) {
+            throw new Error(nestedError);
           } else if (sub.isFile() && sub.name.endsWith('.json')) {
             await readJsonFile(path.join(subdir, sub.name), sub.name, profFlat);
           }
@@ -250,7 +254,9 @@ ipcMain.handle('file:open-folder', async () => {
     }
   }
 
-  // Priority: profiles > regions > flat
+  if (Object.keys(profiles).length && Object.keys(regions).length) {
+    throw new Error('Multiple export layouts found. Select a single profile or regional export folder.');
+  }
   if (Object.keys(profiles).length) {
     return { _structure: 'multi-profile', profiles, files: flatFiles };
   }

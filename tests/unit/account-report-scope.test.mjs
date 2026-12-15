@@ -10,12 +10,12 @@ const account=(id)=>({_accountId:id,_region:id===A?'us-east-1':'us-west-2'});
 function context(){
   const rows=(factory)=>[A,B].map(id=>({...account(id),...factory(id)}));
   return {
-    _regions:new Set(['us-east-1','us-west-2']),
+    _regions:new Set(['us-east-1','us-west-2','global','unknown']),
     rdsInstances:[],lambdaFns:[],
     vpcs:rows(id=>({VpcId:'vpc-'+id,CidrBlock:'10.0.0.0/16'})),
     instances:rows(id=>({InstanceId:'i-'+id})),
     peerings:rows(id=>({VpcPeeringConnectionId:'pcx-'+id})),
-    zones:rows(id=>({Id:'Z-'+id,Name:'dns-'+id+'.example.'})),
+    zones:rows(id=>({_region:'global',Id:'Z-'+id,Name:'dns-'+id+'.example.'})),
     wafAcls:rows(id=>({Id:'waf-'+id,Name:'waf-'+id})),
     cfDistributions:rows(id=>({Id:'CF-'+id,DomainName:'cdn-'+id+'.example.'})),
     vpns:rows(id=>({VpnConnectionId:'vpn-'+id})),
