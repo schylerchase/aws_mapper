@@ -29,6 +29,7 @@ async function mount(page,layout){
 // Stroke hit areas may have a bounding-box center far from the line. Click a
 // real screen pixel where Chromium's own hit test resolves to this action.
 async function clickSymbol(page,locator){
+  await expect(page.locator('#mapSvg')).not.toHaveClass(/map-moving|map-rendering/);
   const point=await locator.evaluate(node=>{
     const matches=(x,y)=>document.elementFromPoint(x,y)?.closest('[data-map-action]')===node;
     if(node.localName==='path'){

@@ -501,8 +501,11 @@ var _RPT_MODULES=[
    desc:function(){if(!_rlCtx&&!_importedReportData)return 'No data';if(!_inventoryData.length&&_rlCtx)_buildInventoryDataSync();var a=typeof _rptGetAccountFilter==='function'?_rptGetAccountFilter():'all';var f=_rptFilterByAccount(_inventoryData,a);return f.length+' resources across all resource types'},
    render:function(ctx,opts){return _rptInventory(ctx,opts)}},
   {id:'action-plan',name:'Action Plan',icon:'',category:'remediation',enabled:true,
-   available:function(){return _complianceFindings.length>0},
-   desc:function(){var a=typeof _rptGetAccountFilter==='function'?_rptGetAccountFilter():'all';var f=_rptFilterByAccount(_complianceFindings||[],a);return f.length+' items'},
+   available:function(){return _rptConfirmedFindings().length>0},
+   desc:function(){
+     const count=_rptFilterByAccount(_rptConfirmedFindings(),_rptGetAccountFilter()).length;
+     return count+(count===1?' item':' items');
+   },
    render:function(ctx,opts){return _rptActionPlan(ctx,opts)}},
   {id:'app-summary',name:'App Summary',icon:'',category:'overview',enabled:true,
    available:function(){if(!_classificationData.length&&_rlCtx)runClassificationEngine(_rlCtx);_autoDiscoverApps();return _rptScopedAppRows().length>0},
@@ -17065,6 +17068,8 @@ function _renderReportsTab(){
   if(acctEl) acctEl.addEventListener('change',function(){
     _udashAcctFilter=this.value;
     _renderUdashTabs();
+    document.getElementById('rptPreviewContent').innerHTML='<p role="status">Preparing report preview...</p>';
+    document.getElementById('rptFooterStats').textContent='';
     _renderRptPicker();_renderRptPreview();
   });
   // Logo handlers
@@ -17192,6 +17197,8 @@ function _renderRptPicker(){
   });
 }
 async function _renderRptPreview(){
+  clearTimeout(_rptInputTimer);
+  _rptInputTimer=0;
   var container=document.getElementById('rptPreviewContent');
   if(!container)return;
   const renderToken=Symbol();container._activeRender=renderToken;
@@ -17415,13 +17422,14 @@ function _rptBuildTOC(enabled){
   return h;
 }
 
-async function _rptBuildSections(enabled){
+async function _rptBuildSections(enabled,{forExport=false}={}){
   var h='';
   const options={inventoryLinks:_rptInventoryLinks(enabled)};
   for(var si=0;si<enabled.length;si++){
     var id=enabled[si];
     var m=_RPT_MODULES.find(function(x){return x.id===id});
     try{h+=await m.render(_rlCtx,options);}catch(e){
+      if(forExport)throw new Error(m.name+' could not be generated. Check the preview and retry.',{cause:e});
       h+='<section class="rpt-section" id="s-'+esc(id)+'"><h2>'+esc(m.name)+'</h2>';
       h+='<p>Error rendering section: '+esc(e.message)+'</p></section>';
     }
@@ -17504,7 +17512,7 @@ async function _rptFullHTML(enabled,pngDataUrl){
   await new Promise(function(r){setTimeout(r,0)});
   html+=_rptBuildTOC(enabled);
   await new Promise(function(r){setTimeout(r,0)});
-  html+=await _rptBuildSections(enabled);
+  html+=await _rptBuildSections(enabled,{forExport:true});
   await new Promise(function(r){setTimeout(r,0)});
   html+=_rptBuildFooter();
   html+='<button id="rpt-back-top" title="Back to top" aria-label="Scroll to top">&#9650;</button>\n';
@@ -17585,11 +17593,17 @@ async function _generateReport(){
   var btn=document.getElementById('rptExportHTML');
   btn.textContent='Generating...';btn.disabled=true;
   try{
+    if(_rptInputTimer)_renderRptPreview();
+    const preview=document.getElementById('rptPreviewContent');
+    const render=preview._activeRender;
     var enabled=_rptEnabledModules();
     if(!enabled.length){_showToast('No sections enabled');return;}
     var hasArch=enabled.indexOf('architecture')>=0;
     var pngDataUrl=hasArch?await _rptCapturePNG():null;
     var html=await _rptFullHTML(enabled,pngDataUrl);
+    if(!preview.isConnected || render!==preview._activeRender){
+      throw new Error('The report changed. Check the account and preview, then generate it again.');
+    }
     var slug=_rptSlugify(_rptState.title);
     var date=_rptState.date||new Date().toISOString().slice(0,10);
     var filename=slug+'-'+date+'.html';

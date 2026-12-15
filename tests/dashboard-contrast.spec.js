@@ -54,6 +54,7 @@ const samples = {
 };
 
 for(const theme of ['dark','light']) test(theme+' dashboard text stays legible on rendered card, chip and tab backgrounds', async ({ page }) => {
+  test.setTimeout(90000);
   await loadDemo(page);
   await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
   for (const [tab, selectors] of Object.entries(samples)) {

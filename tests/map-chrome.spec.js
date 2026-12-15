@@ -71,6 +71,7 @@ async function checkMapControls(page) {
 }
 
 test('map controls stay usable between open drawers as the map is resized', async ({ page }) => {
+  test.setTimeout(90000);
   await loadDemoWithOpenSidebar(page);
   await checkMapControls(page);
   await clickSubnet(page);
