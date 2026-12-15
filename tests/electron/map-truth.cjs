@@ -30,7 +30,7 @@ async function verifyFailedCollector(root,app,page,setDialogPath){
   await page.evaluate(()=>{localStorage.clear();sessionStorage.clear();localStorage.setItem('aws_mapper_onboarded','1');});
   await page.reload();
   await setDialogPath(app,'open',dir);
-  await page.locator('#ctaImportFolder').click();
+  await page.getByRole('button',{name:'Upload folder',exact:true}).click();
   await expect(page.locator('#mergeBanner')).toBeVisible();
   for(const layout of ['grid','landingzone','executive']){
     await verifyMapConnections(page,fixture,layout);
@@ -120,13 +120,16 @@ async function verifyNativeAccountSwitch(root,app,page,{setDialogPath,writtenFil
   await page.evaluate(()=>{localStorage.clear();sessionStorage.clear();localStorage.setItem('aws_mapper_onboarded','1')});
   await page.reload();
   await setDialogPath(app,'open',dir);
-  await page.locator('#ctaImportFolder').click();
+  await page.getByRole('button',{name:'Upload folder',exact:true}).click();
   await expectVisibleVpcs(page,fixture.expected.vpcs);
   await chip(bravo).click();
+  await expectVisibleVpcs(page,cases[0].expected.vpcs);
   await setWorkspaceLayout(page,'landingzone');
   await expectVisibleVpcs(page,cases[0].expected.vpcs);
   await chip(bravo).click();
+  await expectVisibleVpcs(page,fixture.expected.vpcs);
   await chip(alpha).click();
+  await expectVisibleVpcs(page,expectedVpcs);
   await setWorkspaceLayout(page,'executive');
   await expectVisibleVpcs(page,expectedVpcs);
   await page.locator('#reportsBtn').click();
@@ -134,6 +137,7 @@ async function verifyNativeAccountSwitch(root,app,page,{setDialogPath,writtenFil
   await checkNativeReportScope(page,file,bravo,expectedVpcs);
   await page.locator('#udashClose').click();
   await chip(alpha).click();
+  await expectVisibleVpcs(page,fixture.expected.vpcs);
   await setWorkspaceLayout(page,'grid');
   await expectVisibleVpcs(page,fixture.expected.vpcs);
 }
