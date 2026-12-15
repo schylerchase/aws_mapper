@@ -95,23 +95,30 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "^1.58.2",
-    "@xmldom/xmldom": "^0.8.12",
+    "@xmldom/xmldom": "^0.8.15",
     "d3-ease": "^3.0.1",
     "d3-selection": "^3.0.0",
     "d3-shape": "^3.2.0",
     "d3-transition": "^3.0.1",
     "d3-zoom": "^3.0.0",
-    "electron": "^42.2.0",
-    "electron-builder": "^26.7.0",
-    "esbuild": "^0.27.3",
+    "electron": "^42.11.18",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "picomatch": "^4.0.4",
-    "serve": "^14.2.5"
+    "serve": "^14.2.8"
   },
   "dependencies": {
     "@vercel/speed-insights": "^2.0.0",
-    "electron-updater": "^6.7.3"
+    "electron-updater": "^6.8.11"
   },
   "overrides": {
-    "minimatch@<3.1.5": "3.1.5"
+    "minimatch@<3.1.5": "3.1.5",
+    "@electron/asar": "4.3.4",
+    "minimatch@>=7 <11.0.8": "11.0.13",
+    "node-gyp": "13.2.0",
+    "tar@<8.0.2": "8.1.8",
+    "rimraf@2": {
+      "glob": "14.0.9"
+    }
   }
 }
