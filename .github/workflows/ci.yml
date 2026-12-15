@@ -69,16 +69,13 @@ jobs:
       - name: Run E2E and visual regression tests
         run: npm run test:ui-coverage -- --require-all
 
-      - name: Package Windows app for desktop tests
+      - name: Build Windows x64 and test the actual portable EXE
         if: runner.os == 'Windows'
-        run: npx electron-builder --win dir --x64 --publish never --config.directories.output=out/electron-ci
+        run: npm run build:win
 
       - name: Test packaged Windows workflows
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $env:AWS_MAPPER_ELECTRON_EXE = (Resolve-Path -LiteralPath 'out/electron-ci/win-unpacked/AWS Network Mapper.exe').Path
-          npm run test:packaged
+        run: node scripts/test-packaged.cjs "dist/win-unpacked/AWS Network Mapper.exe"
 
       - name: Upload test results
         if: ${{ !cancelled() }}

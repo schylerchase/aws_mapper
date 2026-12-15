@@ -116,7 +116,16 @@ Run `npm run test:web:full` from the checkout to build the web app, run the unit
 
 Open `test-results/ui-coverage/control-outcomes.md` to see each control, expected result, passing scenario and assertion location. The gate requires the control’s own action before its expected assertion and reports unverified outcomes individually. `test-results/ui-coverage/feature-verification.md` summarizes the broader workflows. `test-results/ui-coverage/control-coverage.json` contains the detailed evidence. `controls` lists interactions. `outcomes.workflows` names the expected user-visible result and its passing test. `outcomes.placements` checks each expanded card family in Grid and Hub-Spoke. `outcomes.visuals` lists the screenshot comparisons. Failed browser tests also retain a screenshot and Playwright action trace in the output directory. A new dashboard or a declared or observed map card family without an outcome check fails the strict run.
 
-For map selection changes, put the same resource in two subnets and use separate records with the same display name. Click each placement and check the visible highlight, the full record, and where Back returns. For a visual failure, inspect the expected, actual, and diff images before accepting a reference change. For a Windows release check, run `npm run test:release:win` with the current unpacked Windows preview on disk. It runs the web gate, verifies the packaged version and renderer files against the checkout, then exercises the native app with a disposable profile. Set `AWS_MAPPER_ELECTRON_EXE` to test a different unpacked executable. A stale or missing package fails the command. CI performs the same packaged checks on Windows.
+For map selection changes, put the same resource in two subnets and use separate records with the same display name. Click each placement and check the visible highlight, the full record, and where Back returns. For a visual failure, inspect the expected, actual, and diff images before accepting a reference change.
+
+### Windows release candidates
+
+Use `npm run test:release:win` on Windows x64 with PowerShell 7 for the web tests, a fresh build, portable launch and unpacked desktop workflows. `npm run build:win` and the generic Windows build also test the portable EXE. Keep older EXEs out of `dist`. To retest just one portable file, put it in a folder by itself and run `npm run test:portable -- "<folder>"`.
+
+Windows CI opens the versioned portable EXE, checks for a responsive window and clean exit, then relaunches it to check the synthetic report across accounts. The release job repeats this on its own build and compares the downloaded file with the Windows SHA-256 in `portable.sha256` before publishing. This does not exercise the Setup installer.
+
+For an encrypted handoff, run `npm run test:handoff -- "<folder>"` on Windows before sending. The folder must contain `Send/<folder-name>.7z` and `Private/password.txt`. Install 7-Zip or set `SEVEN_ZIP` to its executable path. On macOS or Linux, append the SHA-256 from a passing Windows run for the exact EXE. This local comparison cannot qualify a new build. Keep the archive and password private.
+
 
 `npm run test:findings` checks known healthy, failing and unavailable evidence through folder import, the live findings and posture screens, and downloaded reports. It also replaces a successful synthetic collection with an access-denied run and then restores it. The collector uses a local simulated AWS CLI.
 

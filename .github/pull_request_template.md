@@ -13,4 +13,5 @@
 
 List the revision, platform, passed and failed checks, skipped cases and remaining risks.
 Keep simulated collection, live AWS validation and portable Windows execution separate.
+For a Windows candidate, record the portable EXE SHA-256, passing run and any archive comparison. Record managed-PC results separately.
 Use synthetic examples and omit sensitive data.
