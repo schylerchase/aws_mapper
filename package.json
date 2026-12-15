@@ -36,7 +36,9 @@
     "test:all": "npm run test:web:full",
     "test:packaged": "node scripts/test-packaged.cjs",
     "test:release:win": "npm run test:web:full && npm run test:packaged",
-    "version:bump": "node scripts/bump-version.js"
+    "version:bump": "node scripts/bump-version.js",
+    "test:mutation": "stryker run",
+    "test:accuracy": "node --test tests/unit/report-properties.test.mjs tests/unit/recovery-estimates.test.mjs tests/unit/report-accuracy.test.mjs tests/unit/report-reconciliation.test.mjs tests/unit/report-math.test.mjs"
   },
   "build": {
     "appId": "com.awsmapper.app",
@@ -95,6 +97,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "^1.58.2",
+    "@stryker-mutator/core": "10.1.1",
     "@xmldom/xmldom": "^0.8.15",
     "d3-ease": "^3.0.1",
     "d3-selection": "^3.0.0",
@@ -104,6 +107,7 @@
     "electron": "^42.11.18",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "fast-check": "4.11.0",
     "picomatch": "^4.0.4",
     "serve": "^14.2.8"
   },
@@ -119,6 +123,9 @@
     "tar@<8.0.2": "8.1.8",
     "rimraf@2": {
       "glob": "14.0.9"
+    },
+    "typed-rest-client": {
+      "qs": "6.17.2"
     }
   }
 }

@@ -1,0 +1,12 @@
+{
+  "mutate": ["src/modules/recovery-estimates.js"],
+  "ignorePatterns": ["**", "!package.json", "!src/modules/recovery-estimates.js", "!tests/unit/recovery-estimates.test.mjs"],
+  "testRunner": "command",
+  "commandRunner": {"command": "node --test tests/unit/recovery-estimates.test.mjs"},
+  "coverageAnalysis": "off",
+  "concurrency": 2,
+  "tempDirName": "test-results/stryker-tmp",
+  "reporters": ["clear-text", "html", "json"],
+  "htmlReporter": {"fileName": "test-results/mutation/index.html"},
+  "jsonReporter": {"fileName": "test-results/mutation/results.json"}
+}
