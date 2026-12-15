@@ -1,7 +1,7 @@
 const {test,expect}=require('./support/browser-test');
 const {BASE,loadDemo,openDashTab}=require('./helpers');
 const fs=require('node:fs'),vm=require('node:vm');
-const zip=require('../libs/jszip.min.js');
+const {getWordCounts}=require('./support/word-counts');
 const x=vm.runInNewContext(fs.readFileSync('libs/xlsx.bundle.min.js','utf8')+'\nXLSX');
 
 const {downloadFrom}=require('./dashboard-workflow-helpers');
@@ -18,9 +18,8 @@ async function checkFiles(page,count,scope){
   expect.soft(rows('Summary').find(r=>r[0]==='EC2 Instances')?.[1],scope+' Excel').toBe(count);
   const instances=rows('Inventory').filter(r=>r[3]==='EC2').map(r=>[r[4],r[7]]);
   expect.soft(instances,scope+' inventory').toEqual(count===1||count==='1 (partial)'?[['i-12345678','stopped']]:[]);
-  const doc=await zip.loadAsync(await downloadFrom(page,'#rptExportDOCX'));
-  const xml=await doc.file('word/document.xml').async('string');
-  expect.soft(xml.replace(/<[^>]*>/g,''),scope+' Word').toContain('EC2 Instances'+count);
+  const word=await downloadFrom(page,'#rptExportDOCX');
+  expect.soft(await getWordCounts(page,word,'EC2 Instances'),scope+' Word').toEqual([String(count)]);
 }
 
 test('report scope distinguishes known, failed and empty EC2 collections',async({page})=>{

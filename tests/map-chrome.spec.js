@@ -225,3 +225,24 @@ test('the landing heading and footer remain reachable in short landscape windows
     await expect(landing.locator('.landing-footer')).toBeInViewport();
   }
 });
+
+test('Design help stays beside the map controls and never blocks layout changes',async({page})=>{
+  await loadDemo(page);
+  for(const [width,height] of [[1400,900],[1280,632],[900,560]]){
+    await page.setViewportSize({width,height});
+    await page.locator('#designToggle').hover();
+    const help=page.locator('#designHelp');
+    await expect(help).toBeVisible();
+    const tip=await help.boundingBox();
+    const controls=await page.locator('.zoom-controls').boundingBox();
+    expect(tip.x).toBeGreaterThanOrEqual(0);
+    expect(tip.y).toBeGreaterThanOrEqual(0);
+    expect(tip.y+tip.height).toBeLessThanOrEqual(height);
+    expect(tip.x+tip.width).toBeLessThanOrEqual(controls.x);
+    await page.locator('#zoomLayoutSel [data-layout="executive"]').click({timeout:3000});
+    await expect(page.locator('.exec-card')).toHaveCount(12);
+    await expect(help).toBeHidden();
+    await page.locator('#zoomLayoutSel [data-layout="grid"]').click();
+    await expect(page.locator('.vpc-group')).toHaveCount(12);
+  }
+});

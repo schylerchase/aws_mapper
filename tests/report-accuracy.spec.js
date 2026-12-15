@@ -1,7 +1,7 @@
 const {test,expect}=require('./support/browser-test');
 const {BASE,openDashTab}=require('./helpers');
 const fs=require('node:fs'),vm=require('node:vm');
-const zip=require('../libs/jszip.min.js');
+const {getWordCounts}=require('./support/word-counts');
 const x=vm.runInNewContext(fs.readFileSync('libs/xlsx.bundle.min.js','utf8')+'\nXLSX');
 const VpcId='vpc-12345678',SubnetId='subnet-12345678',OwnerId='111111111111';
 
@@ -64,8 +64,8 @@ test('export summaries disclose VPC Lambda scope and preserve S3 location eviden
   });
   const html=(await download(page,'rptExportHTML')).toString();
   expect(html).toMatch(/1<\/[^>]+>\s*<[^>]+>VPC Lambda/);
-  const doc=await zip.loadAsync(await download(page,'rptExportDOCX'));
-  expect((await doc.file('word/document.xml').async('string')).replace(/<[^>]*>/g,'')).toContain('VPC Lambda1');
+  const word=await download(page,'rptExportDOCX');
+  expect(await getWordCounts(page,word,'VPC Lambda')).toEqual(['1']);
 });
 
 test('an empty network cannot erase an open map on flat import',async({page},info)=>{
@@ -138,9 +138,8 @@ for(const [status,count] of [['ERROR','Unknown'],['EMPTY',0],['OK',1]]){
       ['ARCH-C3','ARCH-C4','ARCH-C5','SOC2-CC6.10','PCI-6.3.1'].includes(r[1]));
     expect(lambdaRules.filter(r=>r[2]==='PASS')).toHaveLength(4);
     expect(lambdaRules.filter(r=>r[2]==='FAIL')).toHaveLength(1);
-    const word=await zip.loadAsync(await download(page,'rptExportDOCX'));
-    const xml=await word.file('word/document.xml').async('string');
-    expect(xml.replace(/<[^>]*>/g,'')).toContain('EC2 Instances'+count);
+    const word=await download(page,'rptExportDOCX');
+    expect(await getWordCounts(page,word,'EC2 Instances')).toEqual([String(count)]);
   });
 }
 

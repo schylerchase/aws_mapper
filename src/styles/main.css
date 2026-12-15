@@ -795,7 +795,13 @@
   .design-banner .db-close{background:none;border:none;color:var(--text-muted);font-size:14px;cursor:pointer;padding:0 4px;line-height:1}
   .design-banner .db-close:hover{color:var(--text-primary)}
   .design-help{position:absolute;bottom:calc(100% + 8px);right:0;width:220px;background:var(--panel-bg);border:1px solid var(--accent-orange);border-radius:6px;padding:10px 12px;font-family:var(--font-ui);font-size:9px;color:var(--text-secondary);line-height:1.6;display:none;z-index:60;box-shadow:0 4px 16px var(--shadow-color)}
-  .design-help.visible{display:block}
+  .zoom-controls{anchor-name:--map-controls}
+  .design-help.visible{
+    display:block;position:fixed;pointer-events:none;
+    right:128px;bottom:110px;
+    position-anchor:--map-controls;
+    right:calc(anchor(left) + 8px);bottom:anchor(bottom);
+  }
   .design-help .dh-title{font-weight:700;color:var(--accent-orange);font-size:10px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px}
   .design-help ul{list-style:none;padding:0;margin:0}
   .design-help li{padding:2px 0;color:var(--text-muted)}
