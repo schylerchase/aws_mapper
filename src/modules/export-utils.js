@@ -373,14 +373,24 @@ export function resolveColor(cssVar) {
   return hex;
 }
 
-/**
- * Download a Blob as a file.
- * In Electron, delegates to the native export dialog.
- * In browsers, creates a temporary anchor element for programmatic download.
- * @param {Blob} blob - The file content
- * @param {string} name - Suggested filename
- */
+// Keep native file results independent of background map and dashboard notices.
+export function beginFileFeedback() {
+  document.getElementById('nativeFileStatus')?.remove();
+  const status = document.createElement('div');
+  status.id = 'nativeFileStatus';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-atomic', 'true');
+  document.body.appendChild(status);
+  return (message, outcome = 'success') => {
+    if (!status.isConnected) return;
+    status.dataset.outcome = outcome;
+    status.textContent = message;
+    setTimeout(() => status.remove(), outcome === 'error' ? 6000 : 4000);
+  };
+}
+
 async function saveNativeBlob(blob, name, successMessage) {
+  const notify = beginFileFeedback();
   const ext = (name.match(/\.([^.]+)$/) || [])[1] || '*';
   const filters = [
     { name: ext.toUpperCase() + ' Files', extensions: [ext] },
@@ -390,16 +400,23 @@ async function saveNativeBlob(blob, name, successMessage) {
     const data = blob.type?.startsWith('text') ? await blob.text() : new Uint8Array(await blob.arrayBuffer());
     const savedPath = await window.electronAPI.exportFile(data, name, filters);
     if (!savedPath) {
-      showToast('Export cancelled');
+      notify('Export cancelled', 'cancelled');
       return;
     }
-    showToast(successMessage || 'Exported: ' + savedPath.split(/[\\/]/).pop());
+    notify(successMessage || 'Exported: ' + savedPath.split(/[\\/]/).pop());
   } catch (error) {
     console.error('Export failed:', error);
-    showToast('Export failed: ' + error.message);
+    notify('Export failed: ' + error.message, 'error');
   }
 }
 
+/**
+ * Download a Blob as a file.
+ * In Electron, delegates to the native export dialog.
+ * In browsers, creates a temporary anchor element for programmatic download.
+ * @param {Blob} blob - The file content
+ * @param {string} name - Suggested filename
+ */
 export function downloadBlob(blob, name, successMessage) {
   if (typeof window !== 'undefined' && window.electronAPI) return saveNativeBlob(blob, name, successMessage);
   // Browser download via temporary anchor element

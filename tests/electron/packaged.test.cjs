@@ -37,7 +37,13 @@ async function createInventory(root) {
 async function setDialogPath(app, kind, value) {
   await app.evaluate(({ dialog }, {kind, value}) => {
     if (kind === 'open') dialog.showOpenDialog = async () => ({ canceled: !value, filePaths: value ? [value] : [] });
-    else dialog.showSaveDialog = async () => ({ canceled: !value, filePath: value });
+    else {
+      globalThis.mapperSaveResult = 'pending';
+      dialog.showSaveDialog = async () => {
+        globalThis.mapperSaveResult = value ? 'chosen' : 'cancelled';
+        return { canceled: !value, filePath: value };
+      };
+    }
   }, {kind, value});
 }
 
@@ -187,7 +193,11 @@ test('packaged Windows Electron workflows', {skip: !exe, timeout: 420000}, async
       assert.equal(await page.evaluate(() => window.electronAPI.openFile()), null);
       await setDialogPath(app, 'save', null);
       await page.locator('#saveProjectBtn').click();
-      await expect(page.getByText('Save cancelled', {exact: true})).toBeVisible();
+      await expect.poll(() => app.evaluate(() => globalThis.mapperSaveResult)).toBe('cancelled');
+      assert.deepEqual(JSON.parse(await fs.readFile(project, 'utf8')), saved);
+      const notice = page.locator('#nativeFileStatus');
+      await expect(notice).toHaveText('Save cancelled');
+      await expect(notice).toBeVisible();
       await setDialogPath(app, 'save', path.join(root, 'absent-directory', 'sample.awsmap'));
       await page.locator('#saveProjectBtn').click();
       await expect(page.getByText(/^Could not save project\..*ENOENT/)).toBeVisible();

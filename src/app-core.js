@@ -7669,11 +7669,13 @@ function saveProject(){
   const name=(project.accountLabel||'aws-project').replace(/[^a-zA-Z0-9_-]/g,'_');
   const json=JSON.stringify(project,null,2);
   if(_isElectron){
+    const notify=window.AppModules.beginFileFeedback();
     window.electronAPI.saveFile(json, name + '.awsmap')
-      .then(savedPath => _showToast(savedPath
-        ? 'Saved ' + savedPath.split(/[\\/]/).pop()
-        : 'Save cancelled'))
-      .catch(error => _showToast('Could not save project. ' + error.message, 6000));
+      .then(savedPath => {
+        if(!savedPath)return notify('Save cancelled','cancelled');
+        notify('Saved ' + savedPath.split(/[\\/]/).pop());
+      })
+      .catch(error => notify('Could not save project. ' + error.message,'error'));
     return;
   }
   const blob=new Blob([json],{type:'application/json'});

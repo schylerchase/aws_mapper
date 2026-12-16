@@ -1573,6 +1573,16 @@
   .merge-acct-chip.hidden-chip{opacity:.35;text-decoration:line-through}
   .merge-acct-chip .mac-dot{display:block;align-self:center;width:7px;height:7px;border-radius:50%;flex:none}
   /* === TERRAFORM / CLOUDFORMATION EXPORT === */
+  #nativeFileStatus:not(:empty){
+    position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:1000;pointer-events:none;
+    width:max-content;max-width:calc(100vw - 32px);overflow-wrap:anywhere;
+    background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border);
+    border-left:4px solid var(--accent-green);padding:10px 16px;border-radius:6px;
+    box-shadow:0 4px 16px rgba(0,0,0,.35);font:600 13px/1.4 system-ui,sans-serif;
+  }
+  #nativeFileStatus[data-outcome="cancelled"]{border-left-color:var(--accent-orange)}
+  #nativeFileStatus[data-outcome="error"]{border-left-color:var(--accent-red)}
+
   .iac-modal{display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:600;background:rgba(0,0,0,.85);align-items:center;justify-content:center}
   .iac-modal.open{display:flex}
   .iac-box{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;width:min(900px,90vw);max-height:85vh;display:flex;flex-direction:column;box-shadow:0 8px 32px var(--shadow-heavy)}
