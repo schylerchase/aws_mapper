@@ -25,7 +25,7 @@ function verifyPackage(exe){
   console.log('Verified packaged Windows v'+expected+' and '+assets.length+' application files.');
 }
 
-const exe=path.resolve(process.env.AWS_MAPPER_ELECTRON_EXE || 'out/ui-preview/windows/win-unpacked/AWS Network Mapper.exe');
+const exe=path.resolve(process.argv[2] || process.env.AWS_MAPPER_ELECTRON_EXE || 'out/ui-preview/windows/win-unpacked/AWS Network Mapper.exe');
 verifyPackage(exe);
 const run=spawnSync(process.execPath,['--test','--test-concurrency=1','tests/electron/packaged.test.cjs','tests/electron/collector.test.cjs'],{
   stdio:'inherit',env:{...process.env,AWS_MAPPER_ELECTRON_EXE:exe}

@@ -146,10 +146,11 @@ function _docxExecSummary(isExec){
   }
   var regions=new Set(!acctF||acctF==='all'?c._regions||[]:[]);
   Object.keys(c).forEach(function(k){if(Array.isArray(c[k]))_sf(c[k]).forEach(function(r){if(r&&r._region&&r._region!=='unknown')regions.add(r._region)})});
+  for (const region of regions) if (!region || region==='global' || region==='unknown') regions.delete(region);
   const count = key => reportCount(c,key,_sf(c[key]),acctF);
   var counts=[['VPCs',count('vpcs')],['Subnets',count('subnets')],
     ['EC2 Instances',count('instances')],['RDS Databases',count('rdsInstances')],
-    ['Load Balancers',count('albs')],['Lambda Functions',count('lambdaFns')],
+    ['Load Balancers',count('albs')],['VPC Lambda',count('lambdaFns')],
     ['Security Groups',count('sgs')],['ECS Services',count('ecsServices')]];
   if(isExec){
     const values=['instances','rdsInstances','lambdaFns'].map(count);

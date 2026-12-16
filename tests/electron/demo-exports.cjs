@@ -12,8 +12,16 @@ async function saveAs(page,app,dialogPath,selector,destination){
   await dialogPath(app,'save',destination);
   await page.locator(selector).click();
   const prefix = selector === '#saveProjectBtn' ? 'Saved ' : 'Exported: ';
-  await expect(page.getByText(prefix + path.basename(destination), {exact: true})).toBeVisible();
-  return fs.readFile(destination);
+  await expect.poll(async()=>{
+    try{return (await fs.stat(destination)).size;}
+    catch(error){if(error.code==='ENOENT')return 0;throw error;}
+  },{message:'Native write of '+path.basename(destination)}).toBeGreaterThan(0);
+  const bytes=await fs.readFile(destination);
+  console.log('Native file written',path.basename(destination),bytes.length,'bytes');
+  const notice=page.locator('#nativeFileStatus');
+  await expect(notice).toHaveText(prefix + path.basename(destination));
+  await expect(notice).toBeVisible();
+  return bytes;
 }
 
 async function clearMap(page){

@@ -40,6 +40,17 @@ async function importFolder(files) {
 
 const vpcs = { Vpcs: [{ VpcId: 'vpc-12345678', CidrBlock: '172.20.0.0/16' }] };
 const account = { Account: '111122223333' };
+
+test('native import rejects mixed layouts and unsupported nested exports', async () => {
+  const regional = {'us-east-1/vpcs.json': vpcs};
+  await assert.rejects(importFolder({...regional, 'prod/us-west-2/vpcs.json': vpcs}), /Multiple export layouts/);
+  await assert.rejects(importFolder({...regional, 'wrapper/prod/us-west-2/vpcs.json': vpcs}), /nested/i);
+});
+
+test('native import recognizes multi-part region names', async () => {
+  const result = await importFolder({'us-gov-west-1/vpcs.json': vpcs});
+  assert.equal(result._structure, 'multi-region');
+});
 const iam = { RoleDetailList: [{ RoleName: 'mock-role' }] };
 
 test('folder IPC imports a region-named profile with nested regions and global files', async () => {

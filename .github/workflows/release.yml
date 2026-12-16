@@ -46,16 +46,18 @@ jobs:
           fi
 
   build:
+    permissions:
+      contents: read
     if: always() && !failure() && !cancelled()
     needs: [version]
     strategy:
       matrix:
         include:
           - os: macos-latest
-            build_cmd: npm run build:mac
+            build_cmd: npm run build:mac -- --publish never
           - os: ubuntu-latest
-            build_cmd: npm run build:linux
-          - os: windows-latest
+            build_cmd: npm run build:linux -- --publish never
+          - os: windows-2025
             build_cmd: npm run build:win
 
     runs-on: ${{ matrix.os }}
@@ -70,16 +72,16 @@ jobs:
 
       - run: npm ci
 
-      - name: Build Electron app
-        run: ${{ matrix.build_cmd }} -- --publish never
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build app and test the Windows portable EXE
+        run: ${{ matrix.build_cmd }}
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.os }}
+          if-no-files-found: error
           path: |
+            dist/portable.sha256
             dist/*.dmg
             dist/*.zip
             dist/*.exe
@@ -90,7 +92,7 @@ jobs:
 
   release:
     needs: [version, build]
-    if: always() && !failure() && !cancelled()
+    if: always() && !failure() && !cancelled() && needs.build.result == 'success'
     runs-on: ubuntu-latest
 
     steps:
@@ -98,6 +100,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: dist-*
           path: dist
           merge-multiple: true
 
@@ -122,6 +125,9 @@ jobs:
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Verify downloaded EXE against the Windows test result
+        run: node tests/electron/portable.cjs dist --verify-release
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

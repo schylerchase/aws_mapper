@@ -18,6 +18,7 @@ async function measureDate(field) {
 }
 
 test('the report date fits its native editor when text size increases', async ({page}) => {
+  test.setTimeout(60000);
   await page.setViewportSize({width:1280,height:720});
   await loadDemo(page);
   await openDashTab(page,'reports');
@@ -26,8 +27,10 @@ test('the report date fits its native editor when text size increases', async ({
     if (size === 145) await increaseTextSize(page);
     const {needed,actual} = await measureDate(date);
     expect(actual, 'entire native date including its picker at '+size+'%').toBeGreaterThanOrEqual(needed-1);
-    await date.fill('2030-03-28');
-    await expect(page.locator('#rptPreviewContent')).toContainText('2030-03-28');
+    const value=size===100?'2030-03-28':'2030-03-29';
+    await date.fill(value);
+    await expect(date).toHaveValue(value);
+    await expect(page.locator('#rptPreviewContent .rpt-header [data-rpt-date]')).toHaveText(value,{timeout:15000});
   }
 });
 

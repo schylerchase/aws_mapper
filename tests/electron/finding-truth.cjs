@@ -54,7 +54,7 @@ async function verifyNativeFindingTruth(root,app,page,helpers){
   const directory=path.join(root,'truth-inventory');
   await writeTruthFolder(directory);
   await helpers.setDialogPath(app,'open',directory);
-  await page.locator('#ctaImportFolder').click();
+  await page.getByRole('button',{name:'Upload folder',exact:true}).click();
   await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(cases.length);
   await page.evaluate(()=>openUnifiedDash('posture'));
   for(const c of cases){

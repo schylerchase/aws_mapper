@@ -21,6 +21,8 @@ test('Full Assessment preserves every rule result in its HTML, CSV bundle and Ex
   const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#ctaImportFolder').click()]);
   await picker.setFiles(root);
   await expect(page.locator('#mergeBanner')).toBeVisible();
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(1);
+  await expect(page.locator('#mapSvg')).not.toHaveClass(/map-moving|map-rendering/);
   await openDashTab(page,'compliance');
   await page.locator('#compViewToggle [data-view=rules]').click();
   const rows=await readScreen(page);

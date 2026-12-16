@@ -99,13 +99,33 @@ Modular report generator with drag-to-reorder sections, live preview, and standa
 | CSV / XLSX | Compliance findings and BUDR assessments |
 | .awsmap | Full project save/restore |
 
+### Automatic local checks
+
+In a trusted checkout containing `.githooks`, use Node.js 22.12 or newer, install dependencies with `npm ci`, and install Chromium with `npx playwright install chromium`. Run `npm run hooks:install` once per checkout. It sets this repository's `core.hooksPath` to `.githooks`, replacing any previous local hook path. Check that both hook files are present when switching to an older branch.
+
+- **Commit** checks staged whitespace, builds the staged web app and runs all unit tests, including report accuracy.
+- **Push** runs `npm run test:all` for each distinct outgoing file tree. This includes report downloads, account changes, simulated display scaling and strict UI checks. It also runs the simulated collector for the host (Bash with jq on macOS and Linux, PowerShell 7 on Windows) and the recovery-estimate mutation test. A nonzero exit blocks the operation. Surviving mutations are reported for review. Deletion-only pushes need no build.
+
+Tests use temporary copies and the checkout's installed dependencies. Refresh dependencies when the lockfile changes. On failure, inspect the printed folder for test results, correct the files, then retry. For a failed push, include the correction in a commit before retrying. To run just the staged checks manually, use `git hook run pre-commit`.
+
+GitHub still runs independent Linux and Windows checks, including Terraform validation and packaged Windows tests. Before distributing to engineers, verify the exact portable file on a managed PC, observe the [report exercise](tests/fixtures/REPORT-CHECK.md), and reconcile an approved live collection with the expected resources.
+
 ### Verifying a local build
 
 Run `npm run test:web:full` from the checkout to build the web app, run the unit tests, and exercise the synthetic workflows in Playwright. The strict browser run compares against saved screenshots with updates disabled. On Windows the visual suite includes all nine dashboard tabs, a selected database in its hosting subnet, and the load balancer drawer.
 
 Open `test-results/ui-coverage/control-outcomes.md` to see each control, expected result, passing scenario and assertion location. The gate requires the control’s own action before its expected assertion and reports unverified outcomes individually. `test-results/ui-coverage/feature-verification.md` summarizes the broader workflows. `test-results/ui-coverage/control-coverage.json` contains the detailed evidence. `controls` lists interactions. `outcomes.workflows` names the expected user-visible result and its passing test. `outcomes.placements` checks each expanded card family in Grid and Hub-Spoke. `outcomes.visuals` lists the screenshot comparisons. Failed browser tests also retain a screenshot and Playwright action trace in the output directory. A new dashboard or a declared or observed map card family without an outcome check fails the strict run.
 
-For map selection changes, put the same resource in two subnets and use separate records with the same display name. Click each placement and check the visible highlight, the full record, and where Back returns. For a visual failure, inspect the expected, actual, and diff images before accepting a reference change. For a Windows release check, run `npm run test:release:win` with the current unpacked Windows preview on disk. It runs the web gate, verifies the packaged version and renderer files against the checkout, then exercises the native app with a disposable profile. Set `AWS_MAPPER_ELECTRON_EXE` to test a different unpacked executable. A stale or missing package fails the command. CI performs the same packaged checks on Windows.
+For map selection changes, put the same resource in two subnets and use separate records with the same display name. Click each placement and check the visible highlight, the full record, and where Back returns. For a visual failure, inspect the expected, actual, and diff images before accepting a reference change.
+
+### Windows release candidates
+
+Use `npm run test:release:win` on Windows x64 with PowerShell 7 for the web tests, a fresh build, portable launch and unpacked desktop workflows. `npm run build:win` and the generic Windows build also test the portable EXE. Keep older EXEs out of `dist`. To retest just one portable file, put it in a folder by itself and run `npm run test:portable -- "<folder>"`.
+
+Windows CI opens the versioned portable EXE, checks for a responsive window and clean exit, then relaunches it to check the synthetic report across accounts. The release job repeats this on its own build and compares the downloaded file with the Windows SHA-256 in `portable.sha256` before publishing. This does not exercise the Setup installer.
+
+For an encrypted handoff, run `npm run test:handoff -- "<folder>"` on Windows before sending. The folder must contain `Send/<folder-name>.7z` and `Private/password.txt`. Install 7-Zip or set `SEVEN_ZIP` to its executable path. On macOS or Linux, append the SHA-256 from a passing Windows run for the exact EXE. This local comparison cannot qualify a new build. Keep the archive and password private.
+
 
 `npm run test:findings` checks known healthy, failing and unavailable evidence through folder import, the live findings and posture screens, and downloaded reports. It also replaces a successful synthetic collection with an access-denied run and then restores it. The collector uses a local simulated AWS CLI.
 

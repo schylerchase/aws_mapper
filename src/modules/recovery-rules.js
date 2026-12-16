@@ -20,7 +20,10 @@ function rds(db) {
   let profile = 'unknown';
   if (backup === false) profile = 'rds_no_backup';
   if (backup && multi !== null) profile = multi ? 'rds_multi_az' : 'rds_single_backup';
-  if (backup && db.Engine?.startsWith('aurora')) profile = 'rds_aurora';
+  if (backup && multi && db.Engine?.startsWith('aurora')) {
+    const restore = Date.parse(db.LatestRestorableTime);
+    profile = db.ReadReplicaDBInstanceIdentifiers?.length && restore <= Date.now() ? 'rds_aurora' : 'unknown';
+  }
   const replica=Boolean(db.ReadReplicaSourceDBInstanceIdentifier);
   if(replica && backup!==true)profile='unknown';
   const backupEvidence=replica && backup===false?null:backup;
@@ -50,19 +53,22 @@ export function getVolumeBackupCoverage(ctx, resource, id) {
 }
 
 function instanceCoverage(ctx, inst) {
-  const ids = (inst.BlockDeviceMappings || []).map(b => b.Ebs?.VolumeId).filter(Boolean);
+  const mappings = Array.isArray(inst.BlockDeviceMappings) ? inst.BlockDeviceMappings : [];
+  const disks = mappings.filter(b => !b?.VirtualName || b.Ebs);
+  const ids = disks.map(b => b?.Ebs?.VolumeId).filter(id => typeof id==='string' && id.trim());
+  const incomplete = disks.length !== ids.length;
   const coverage = ids.map(id => getVolumeBackupCoverage(ctx,inst,id));
   let covered = null;
   if (coverage.some(v => v.covered === false)) covered = false;
-  else if (coverage.length && coverage.every(v => v.covered === true)) covered = true;
-  else if (!ids.length && !ctx._postureSources && Array.isArray(inst.BlockDeviceMappings)) covered = false;
+  else if (!incomplete && coverage.length && coverage.every(v => v.covered === true)) covered = true;
+  else if (!disks.length && !ctx._postureSources && Array.isArray(inst.BlockDeviceMappings)) covered = false;
   const time = covered && coverage.every(v => v.time != null) ? Math.min(...coverage.map(v => v.time)) : null;
   const elapsed = time == null ? null : Date.now() - time;
   const age = elapsed == null ? null : Math.floor(elapsed / 864e5);
   const fresh = elapsed == null ? null : elapsed <= 7 * 864e5;
   const attached = (ctx.volumes || []).filter(v => ids.includes(v.VolumeId) && sameResourceScope(inst,v));
   const encrypted=attached.some(v=>v.Encrypted===false)?false:
-    ids.length && ids.every(id=>attached.some(v=>v.VolumeId===id && v.Encrypted===true))?true:null;
+    !incomplete && ids.length && ids.every(id=>attached.some(v=>v.VolumeId===id && v.Encrypted===true))?true:null;
   const minutes=elapsed==null?null:elapsed/60000;
   return {covered,age,fresh,minutes,encrypted};
 }
@@ -102,7 +108,8 @@ function cache(ec) {
   const ha=memcached?false:redis?(failover??(standalone?false:null)):null;
   let profile = 'unknown';
   if (memcached) profile = 'ecache_no_snap';
-  else if (redis && ha===true) profile = 'ecache_multi';
+  else if (redis && backup===false) profile = 'ecache_no_snap';
+  else if (redis && ha===true && backup) profile = 'ecache_multi';
   else if (redis && ha===false && backup !== null) profile = backup ? 'ecache_single' : 'ecache_no_snap';
   return { profile, signals: { MultiNode: multi, Snapshots: backup, AutoFailover: failover }, rules: [
     result('HA-4',ha,memcached ? 'HIGH' : 'MEDIUM',memcached ?

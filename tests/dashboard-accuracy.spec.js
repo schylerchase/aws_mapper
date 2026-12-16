@@ -8,9 +8,9 @@ const box = {};
 vm.runInNewContext(fs.readFileSync(require.resolve('../libs/xlsx.bundle.min.js'), 'utf8'), box);
 const { XLSX } = box;
 const accounts = [
-  { index: 0, account: '', findings: 4280, resources: 3208, backups: 682 },
+  { index: 0, account: '', findings: 4287, resources: 3208, backups: 682 },
   { index: 1, account: '111122223333', findings: 2923, resources: 2112, backups: 452 },
-  { index: 2, account: '444455556666', findings: 1357, resources: 1096, backups: 230 },
+  { index: 2, account: '444455556666', findings: 1364, resources: 1096, backups: 230 },
 ];
 
 async function download(page, selector) {
@@ -47,6 +47,17 @@ async function exportCompliance(page, format, count) {
 test.beforeEach(async ({ page }) => {
   await loadDemo(page);
   await page.locator('#inventoryBtn').click();
+});
+
+test('west region S3 findings match each suspended bucket exactly once', async ({page})=>{
+  const {expected,actual}=await page.evaluate(id=>({
+    expected:_rlCtx.s3bk.filter(b=>b._accountId===id && b.BucketRegion==='us-west-2' &&
+      b.Versioning?.Status==='Suspended').map(b=>b.Name).sort(),
+    actual:_complianceFindings.filter(f=>f._accountId===id && f.control==='CKV_AWS_21')
+      .map(f=>f.resource).sort()
+  }),accounts[2].account);
+  expect(expected).toHaveLength(7);
+  expect(actual).toEqual(expected);
 });
 
 for (const { index, account, findings, resources, backups } of accounts) {
@@ -132,8 +143,8 @@ test('Empty exports stay empty and reopening clears the account', async ({ page 
   await page.locator('#inventoryBtn').click();
   await tab(page, 'Compliance');
   await expect(page.locator('#udashAcctBar .active')).toHaveText('All');
-  await expect(page.locator('#compSevPills')).toContainText('All (4280)');
-  await expect(page.locator('.comp-tier-header').first()).toContainText('2279 findings across 602 resources');
+  await expect(page.locator('#compSevPills')).toContainText(`All (${accounts[0].findings})`);
+  await expect(page.locator('.comp-tier-header').first()).toContainText('2286 findings across 602 resources');
   await expect(page.locator('.comp-action-card .ac-count').first()).toHaveText('604');
   await tab(page, 'BUDR');
   await page.locator('#budrSearch').click();

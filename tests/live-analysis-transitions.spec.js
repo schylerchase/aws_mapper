@@ -1,5 +1,6 @@
 const {test,expect}=require('./support/browser-test');
 const {BASE}=require('./helpers');
+const {paceDownloads}=require('./dashboard-workflow-helpers');
 const {readScreen,compareRows,readSheet,readDocument}=require('./support/rule-report-checks.cjs');
 const JSZip=require('../libs/jszip.min.js');
 const fs=require('node:fs');
@@ -39,6 +40,7 @@ function checkScopes(text,active,where){
   }
 }
 async function scopedDownload(page,selector,active){
+  await paceDownloads(page);
   const [file]=await Promise.all([page.waitForEvent('download'),page.locator(selector).click()]);
   expect(await file.failure()).toBeNull();
   checkScopes(file.suggestedFilename(),active,selector+' download filename');

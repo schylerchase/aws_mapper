@@ -795,7 +795,13 @@
   .design-banner .db-close{background:none;border:none;color:var(--text-muted);font-size:14px;cursor:pointer;padding:0 4px;line-height:1}
   .design-banner .db-close:hover{color:var(--text-primary)}
   .design-help{position:absolute;bottom:calc(100% + 8px);right:0;width:220px;background:var(--panel-bg);border:1px solid var(--accent-orange);border-radius:6px;padding:10px 12px;font-family:var(--font-ui);font-size:9px;color:var(--text-secondary);line-height:1.6;display:none;z-index:60;box-shadow:0 4px 16px var(--shadow-color)}
-  .design-help.visible{display:block}
+  .zoom-controls{anchor-name:--map-controls}
+  .design-help.visible{
+    display:block;position:fixed;pointer-events:none;
+    right:128px;bottom:110px;
+    position-anchor:--map-controls;
+    right:calc(anchor(left) + 8px);bottom:anchor(bottom);
+  }
   .design-help .dh-title{font-weight:700;color:var(--accent-orange);font-size:10px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px}
   .design-help ul{list-style:none;padding:0;margin:0}
   .design-help li{padding:2px 0;color:var(--text-muted)}
@@ -1567,6 +1573,16 @@
   .merge-acct-chip.hidden-chip{opacity:.35;text-decoration:line-through}
   .merge-acct-chip .mac-dot{display:block;align-self:center;width:7px;height:7px;border-radius:50%;flex:none}
   /* === TERRAFORM / CLOUDFORMATION EXPORT === */
+  #nativeFileStatus:not(:empty){
+    position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:1000;pointer-events:none;
+    width:max-content;max-width:calc(100vw - 32px);overflow-wrap:anywhere;
+    background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border);
+    border-left:4px solid var(--accent-green);padding:10px 16px;border-radius:6px;
+    box-shadow:0 4px 16px rgba(0,0,0,.35);font:600 13px/1.4 system-ui,sans-serif;
+  }
+  #nativeFileStatus[data-outcome="cancelled"]{border-left-color:var(--accent-orange)}
+  #nativeFileStatus[data-outcome="error"]{border-left-color:var(--accent-red)}
+
   .iac-modal{display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:600;background:rgba(0,0,0,.85);align-items:center;justify-content:center}
   .iac-modal.open{display:flex}
   .iac-box{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;width:min(900px,90vw);max-height:85vh;display:flex;flex-direction:column;box-shadow:0 8px 32px var(--shadow-heavy)}

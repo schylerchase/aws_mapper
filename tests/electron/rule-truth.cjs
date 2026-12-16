@@ -32,10 +32,16 @@ async function verifyNativeCollectorMatrix(root,app,page,setDialogPath,writtenFi
   await page.evaluate(()=>{localStorage.clear();sessionStorage.clear();localStorage.setItem('aws_mapper_onboarded','1');});
   await page.reload();
   await setDialogPath(app,'open',folder);
-  await page.locator('#ctaImportFolder').click();
-  await expect(page.locator('#mapSvg .vpc-group').first()).toBeAttached();
+  await page.getByRole('button',{name:'Upload folder',exact:true}).click();
+  await expect(page.locator('#mergeBanner')).toBeVisible();
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(1);
   const save = async (selector,ext) => fs.readFile(await writtenFile(root,app,page,selector,'collector-matrix.'+ext));
-  const {rows} = await verifyRuleCase(page,collectorCase,save);
+  const {rows,html} = await verifyRuleCase(page,collectorCase,save);
   checkCollectionScopes(rows);
+  await page.locator('#importReportInput').setInputFiles({name:'matrix.html',mimeType:'text/html',buffer:html});
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(0);
+  await openDashTab(page,'compliance');
+  await page.locator('#compViewToggle [data-view=rules]').click();
+  compareRows(rows,await readScreen(page),'reopened native collector report');
 }
 module.exports = {verifyPackagedRules};

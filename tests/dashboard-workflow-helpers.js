@@ -66,4 +66,4 @@ async function checkSortHeaders(page) {
   }
 }
 
-module.exports = {openDashboard, downloadFrom, checkSortHeaders};
+module.exports = {openDashboard, downloadFrom, checkSortHeaders, paceDownloads};

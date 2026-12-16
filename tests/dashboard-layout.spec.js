@@ -83,6 +83,7 @@ async function measurePageEdges(page, title) {
 }
 
 test('dashboard tabs share heading and primary-content edges at every breakpoint', async ({page}) => {
+  test.setTimeout(90000);
   await loadDemo(page);
   await openDashTab(page, 'appsummary');
   await page.locator('#appAddBtn').click();

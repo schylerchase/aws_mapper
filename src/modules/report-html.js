@@ -739,17 +739,21 @@ export function _rptVisibleContexts() {
 
 export function _rptAccountOptions() {
   const accounts = new Map();
-  for (const {accountId,accountLabel} of _rptVisibleContexts()) {
-    if (accountId && !accounts.has(accountId)) accounts.set(accountId,{id:accountId,label:accountLabel || accountId});
+  for (const {accountId} of _rptVisibleContexts()) {
+    if (accountId && !accounts.has(accountId)) accounts.set(accountId,{id:accountId,label:_rptAccountLabel(accountId)});
   }
   return Array.from(accounts.values());
 }
 
 export function _rptAccountLabel(accountId) {
   if (!accountId) return '';
-  const ctx = _rptVisibleContexts().find(function(c) { return c.accountId === accountId; });
+  const visible = _rptVisibleContexts();
+  const ctx = visible.find(c => c.accountId === accountId);
   if (ctx?.accountLabel === ctx?.region && ctx?.region) return accountId;
-  if (ctx && ctx.accountLabel && ctx.accountLabel !== ctx.accountId) return ctx.accountLabel;
+  if (ctx?.accountLabel && ctx.accountLabel !== accountId) {
+    const duplicate=visible.some(c=>c.accountId!==accountId && c.accountLabel===ctx.accountLabel);
+    return duplicate ? ctx.accountLabel+' ('+accountId+')' : ctx.accountLabel;
+  }
   return accountId;
 }
 
@@ -836,7 +840,7 @@ export function _rptExecSummary(ctx, opts) {
     {key:'vpcs',label:'VPCs'},{key:'subnets',label:'Subnets'},
     {key:'instances',label:'EC2'},{key:'rdsInstances',label:'RDS'},
     {key:'albs',label:'Load balancers'},{key:'ecsServices',label:'ECS'},
-    {key:'lambdaFns',label:'Lambda'},{key:'sgs',label:'Sec Groups'}
+    {key:'lambdaFns',label:'VPC Lambda'},{key:'sgs',label:'Sec Groups'}
   ];
   let h = '<section class="rpt-section" id="s-exec-summary"><h2>Executive Summary</h2>';
   h += '<div class="stat-grid">';
@@ -1465,10 +1469,10 @@ export function _rptInventory(ctx, opts) {
     h += '<th>Region</th>';
     h += '</tr></thead><tbody>';
     items.forEach(function(r) {
-      const acctId = r._raw && r._raw._accountId ? r._raw._accountId : (r.account || '');
+      const acctId = r._raw?._accountId || r._accountId || r.account || '';
       const anchor=opts?.inventoryLinks?.anchors.get(r) || 'res-'+r.id;
       h += '<tr id="'+esc(anchor)+'" data-resource-id="'+esc(r.id)+'" data-account="'+esc(acctId)+'">';
-      h += '<td>'+esc(r.account || '')+'</td>';
+      h += '<td>'+esc(_rptAccountLabel(acctId))+'</td>';
       h += '<td>'+esc(r.name || '')+'</td>';
       h += '<td>'+_rptLink(r.type, r.id, r.region, r.id)+'</td>';
       if (hasConfig) h += '<td>'+esc(r.config || '')+'</td>';

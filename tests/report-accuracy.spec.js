@@ -1,7 +1,7 @@
 const {test,expect}=require('./support/browser-test');
 const {BASE,openDashTab}=require('./helpers');
 const fs=require('node:fs'),vm=require('node:vm');
-const zip=require('../libs/jszip.min.js');
+const {getWordCounts}=require('./support/word-counts');
 const x=vm.runInNewContext(fs.readFileSync('libs/xlsx.bundle.min.js','utf8')+'\nXLSX');
 const VpcId='vpc-12345678',SubnetId='subnet-12345678',OwnerId='111111111111';
 
@@ -23,10 +23,10 @@ function inventory(status){
   };
 }
 
-async function upload(page,info,status){
+async function upload(page,info,status,input=inventory(status)){
   const root=info.outputPath('aws-export-test'),dir=root+'/us-east-1';
   fs.mkdirSync(dir,{recursive:true});
-  const log=Object.entries(inventory(status)).map(([key,obj])=>{
+  const log=Object.entries(input).map(([key,obj])=>{
     const file=key+'.json',count=Object.values(obj)[0].length;
     fs.writeFileSync(dir+'/'+file,JSON.stringify(obj));
     return {file,count,status:key==='ec2-instances'?status:count?'OK':'EMPTY'};
@@ -45,6 +45,52 @@ async function download(page,id){
   await page.click('#'+id);
   return fs.readFileSync(await (await file).path());
 }
+
+test('export summaries disclose VPC Lambda scope and preserve S3 location evidence',async({page},info)=>{
+  const data=inventory('OK');
+  data['lambda-functions'].Functions.push({FunctionName:'outside'});
+  data['s3-buckets']={Buckets:[
+    {Name:'west',BucketRegion:'eu-west-2'}, {Name:'east',LocationConstraint:null},
+    {Name:'legacy',LocationConstraint:'EU'}, {Name:'unspecified',CreationDate:'2025-01-01'}
+  ]};
+  await upload(page,info,'OK',data);
+  await openDashTab(page,'reports');
+  const book=x.read(await download(page,'rptExportXLSX'),{type:'buffer'});
+  const rows=k=>x.utils.sheet_to_json(book.Sheets[k],{header:1});
+  expect(rows('Summary').find(r=>r[0]==='VPC Lambda')[1]).toBe(1);
+  const buckets=rows('Inventory').filter(r=>r[3]==='S3 Bucket');
+  expect(Object.fromEntries(buckets.map(r=>[r[4],r[1]]))).toEqual({
+    west:'eu-west-2',east:'us-east-1',legacy:'eu-west-1',unspecified:'unknown'
+  });
+  const html=(await download(page,'rptExportHTML')).toString();
+  expect(html).toMatch(/1<\/[^>]+>\s*<[^>]+>VPC Lambda/);
+  const word=await download(page,'rptExportDOCX');
+  expect(await getWordCounts(page,word,'VPC Lambda')).toEqual(['1']);
+});
+
+test('an empty network cannot erase an open map on flat import',async({page},info)=>{
+  await upload(page,info,'OK');
+  const loaded=await page.evaluate(()=>importFolder({_structure:'flat',files:{
+    'vpcs.json':{Vpcs:[]},'subnets.json':{Subnets:[]},'s3-buckets.json':{Buckets:[{Name:'archive'}]}
+  }}));
+  expect(loaded).toBe(false);
+  await expect(page.locator('.subnet-node')).toHaveCount(1);
+  await expect(page.locator('#uploadStatus')).toContainText('preserved');
+});
+
+test('saved inventory with duplicate labels keeps distinct account identifiers',async({page},info)=>{
+  await upload(page,info,'OK');
+  const ids=[OwnerId,'222222222222'];
+  const result=await page.evaluate(ids=>{
+    _loadedContexts=ids.map(accountId=>({accountId,accountLabel:'prod',visible:true}));
+    _inventoryData=ids.map(_accountId=>({_accountId,account:'prod',type:'RDS',id:'billing',region:'us-east-1'}));
+    const doc=new DOMParser().parseFromString(_rptInventory(null,{}),'text/html');
+    return {options:_rptAccountOptions(),rows:[...doc.querySelectorAll('tr[data-account]')].map(r=>
+      [r.dataset.account,r.cells[0].textContent])};
+  },ids);
+  expect(result.options).toEqual(ids.map(id=>({id,label:`prod (${id})`})));
+  expect(result.rows).toEqual(ids.map(id=>[id,`prod (${id})`]));
+});
 
 async function checkInventory(page){
   await openDashTab(page,'budr');
@@ -92,9 +138,8 @@ for(const [status,count] of [['ERROR','Unknown'],['EMPTY',0],['OK',1]]){
       ['ARCH-C3','ARCH-C4','ARCH-C5','SOC2-CC6.10','PCI-6.3.1'].includes(r[1]));
     expect(lambdaRules.filter(r=>r[2]==='PASS')).toHaveLength(4);
     expect(lambdaRules.filter(r=>r[2]==='FAIL')).toHaveLength(1);
-    const word=await zip.loadAsync(await download(page,'rptExportDOCX'));
-    const xml=await word.file('word/document.xml').async('string');
-    expect(xml.replace(/<[^>]*>/g,'')).toContain('EC2 Instances'+count);
+    const word=await download(page,'rptExportDOCX');
+    expect(await getWordCounts(page,word,'EC2 Instances')).toEqual([String(count)]);
   });
 }
 
