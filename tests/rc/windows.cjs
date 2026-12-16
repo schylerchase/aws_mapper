@@ -24,6 +24,8 @@ async function native(launcher,kind,file=''){
 async function dialog(session,action,kind,file){
   const {page,launcher}=session;
   const operation=action();
+  // The updater opens through the native menu only after bringToFront resolves.
+  if(kind==='update')await operation;
   await Promise.all([operation,native(launcher,kind,file)]);
   await page.waitForFunction(()=>document.hasFocus(),null,{timeout:10000});
   session.check();

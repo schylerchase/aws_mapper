@@ -101,6 +101,31 @@ $filter=New-Object System.Windows.Automation.PropertyCondition($auto::ProcessIdP
 function OwnedWindows {
   $auto::RootElement.FindAll($tree::Children,$filter)
 }
+function Select-MapperWindow($windows,[IntPtr]$handle,[int]$expectedProcess){
+  if($handle -eq [IntPtr]::Zero){return}
+  $matchesByHandle=@($windows | Where-Object {
+    $_.Current.ProcessId -eq $expectedProcess -and
+    $_.Current.ClassName -like 'Chrome_WidgetWin*' -and
+    !$_.Current.IsOffscreen -and
+    [IntPtr]$_.Current.NativeWindowHandle -eq $handle
+  })
+  if($matchesByHandle.Count -eq 1){return $matchesByHandle[0]}
+}
+
+function Wait-MapperWindow {
+  $until=[DateTime]::UtcNow.AddSeconds(4)
+  do {
+    $owner.Refresh()
+    if($owner.HasExited){throw "Mapper exited during $kind"}
+    $handle=$owner.MainWindowHandle
+    if($kind -eq 'update'){$handle=[MapperWindows]::GetForegroundWindow()}
+    $main=Select-MapperWindow (OwnedWindows) $handle $child.ProcessId
+    if($main){return $main}
+    Start-Sleep -Milliseconds 100
+  }while([DateTime]::UtcNow -lt $until)
+  throw "No matching visible Mapper window during $kind. No input sent."
+}
+
 function FindDialog {
   $until=[DateTime]::UtcNow.AddSeconds(14)
   do {
@@ -116,7 +141,7 @@ function FindDialog {
 }
 function ConfirmFocus($win){
   if([MapperWindows]::GetForegroundWindow() -ne [IntPtr]$win.Current.NativeWindowHandle){
-    throw 'Mapper dialog lost foreground ownership'
+    throw "Mapper lost focus during $kind on $($win.Current.ClassName). Input stopped."
   }
   if($win.Current.ProcessId -ne $child.ProcessId){throw 'Different process owns the dialog'}
 }
@@ -154,14 +179,13 @@ function InvokeButton($win,$id){
   $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 if($kind -eq 'measure' -or $kind -eq 'clear'){
-  $main=OwnedWindows | Where-Object {$_.Current.ClassName -like 'Chrome_WidgetWin*'} | Select-Object -First 1
-  if(!$main){throw 'Missing application window'}
+  $main=Wait-MapperWindow
   if(OwnedWindows | Where-Object {$_.Current.ClassName -eq '#32770'}){throw 'Unexpected native dialog'}
   [MapperWindows]::GetDpiForWindow([IntPtr]$main.Current.NativeWindowHandle)
   exit 0
 }
 if($kind -eq 'update'){
-  $main=OwnedWindows | Where-Object {$_.Current.ClassName -like 'Chrome_WidgetWin*'} | Select-Object -First 1
+  $main=Wait-MapperWindow
   ConfirmFocus $main
   Add-Type -AssemblyName System.Windows.Forms
   if(![MapperWindows]::OpenUpdate([IntPtr]$main.Current.NativeWindowHandle)){
