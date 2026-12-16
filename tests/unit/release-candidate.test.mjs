@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {generateKeyPairSync} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import proof from '../rc/proof.cjs';
 import archive from '../rc/archive.cjs';
 import portable from '../rc/native.cjs';
@@ -62,7 +63,8 @@ test('build, version and native x64 alone cannot publish or qualify a handoff',a
 // Covers: tests/rc/nasa.ps1 tests/rc/desktop.ps1 tests/rc/permissions.cjs tests/parallels/guest.ps1 tests/parallels/package.cjs tests/rc/tools.cjs
 test('only NASA runs the desktop suite and cleanup must finish before approval',()=>{
   const launcher=fs.readFileSync('tests/rc/nasa.ps1','utf8');
-  assert.match(launcher,/COMPUTERNAME -ne \$machine/);
+  assert.match(launcher,/\[Net\.Dns\]::GetHostName\(\) -ne \$machine -or \$env:COMPUTERNAME -notin @\(\$machine,\$shortName\)/);
+  assert.match(launcher,/\$shortName=\$machine\.Substring\(0,\[Math\]::Min\(15,\$machine\.Length\)\)/);
   assert.match(launcher,/Invoke-NasaQa\.ps1[\s\S]*--revision=\$revision[\s\S]*rev-parse HEAD/);
   assert.match(launcher,/NASA cleanup incomplete[\s\S]*NASA\.pending\.json[\s\S]*Private\\NASA\.json/);
   const ps=fs.readFileSync('tests/rc/desktop.ps1','utf8');
@@ -234,4 +236,20 @@ test('failed connection still closes the test launcher and dialogs stay scoped t
   assert.match(source('desktop.ps1'),/finally\s*\{[\s\S]*taskkill.exe \/PID \$launcher.Id \/T/);
   assert.match(source('windows.cjs'),/MAPPER_LAUNCHER:String\(launcher\.pid\)/);
   assert.match(source('dialog.ps1'),/MAPPER_LAUNCHER/);
+});
+
+// Covers: tests/rc/nasa.ps1
+test('NASA requires the exact full hostname even when Windows truncates the short name',()=>{
+  const source=fs.readFileSync('tests/rc/nasa.ps1','utf8').replaceAll('\r\n','\n');
+  const guard=source.slice(source.indexOf('$shortName='),source.indexOf('if ([Runtime.InteropServices'));
+  assert.match(guard,/throw 'This checkout requires NASA'/);
+  if(process.platform!=='win32')return;
+  const script="$ErrorActionPreference='Stop'\n$machine='ABCDEFGHIJKLMNOP'\n"+
+    guard.replace('[Net.Dns]::GetHostName()','$env:QA_TEST_HOST');
+  const run=(full,short)=>spawnSync('pwsh.exe',['-NoProfile','-NonInteractive','-Command',script],
+    {env:{...process.env,QA_TEST_HOST:full,COMPUTERNAME:short},timeout:15000}).status;
+  assert.equal(run('ABCDEFGHIJKLMNOP','ABCDEFGHIJKLMNO'),0);
+  assert.equal(run('ABCDEFGHIJKLMNOP','ABCDEFGHIJKLMNOP'),0);
+  assert.equal(run('ABCDEFGHIJKLMNOX','ABCDEFGHIJKLMNO'),1);
+  assert.equal(run('ABCDEFGHIJKLMNOP','WRONG'),1);
 });

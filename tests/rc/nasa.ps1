@@ -9,7 +9,10 @@ param(
 $ErrorActionPreference='Stop'
 $homeQA=Join-Path $env:LOCALAPPDATA 'NasaQA'
 $machine=(Get-Content -Raw -LiteralPath (Join-Path $homeQA 'Keys\machine.txt')).Trim()
-if ($env:COMPUTERNAME -ne $machine) { throw 'This checkout requires NASA' }
+$shortName=$machine.Substring(0,[Math]::Min(15,$machine.Length))
+if ([Net.Dns]::GetHostName() -ne $machine -or $env:COMPUTERNAME -notin @($machine,$shortName)) {
+  throw 'This checkout requires NASA'
+}
 if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { throw 'Windows x64 required' }
 if ($Mode -ne 'create' -and $SourceExe) { throw 'Only create accepts a source EXE' }
 $Folder=[IO.Path]::GetFullPath($Folder)
