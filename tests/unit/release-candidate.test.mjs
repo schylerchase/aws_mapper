@@ -54,10 +54,14 @@ test('build, version and native x64 alone cannot publish or qualify a handoff',a
   assert.match(full,/--forbid-only/);
   assert.doesNotMatch(full,/\.spec\.js/);
   const yaml=fs.readFileSync('.github/workflows/release.yml','utf8');
-  const promote=yaml.split('\n  release:\n')[1];
-  assert.match(promote,/workflow_dispatch.*inputs.candidate_run != ''/);
-  assert.match(promote,/head_sha == \$sha[\s\S]*actions\/download-artifact[\s\S]*run-id:[\s\S]*vars.MAPPER_DEV_PUBLIC_KEY[\s\S]*node tests\/rc\/promotion.cjs[\s\S]*--verify-release[\s\S]*action-gh-release/);
-  assert.doesNotMatch(promote,/npm run build/);
+  const lf=yaml.replaceAll('\r\n','\n');
+  for(const source of [lf,lf.replaceAll('\n','\r\n')]){
+    const promote=source.split(/\r?\n  release:\r?\n/)[1];
+    assert.ok(promote,'Missing release job in the workflow');
+    assert.match(promote,/workflow_dispatch.*inputs.candidate_run != ''/);
+    assert.match(promote,/head_sha == \$sha[\s\S]*actions\/download-artifact[\s\S]*run-id:[\s\S]*vars.MAPPER_DEV_PUBLIC_KEY[\s\S]*node tests\/rc\/promotion.cjs[\s\S]*--verify-release[\s\S]*action-gh-release/);
+    assert.doesNotMatch(promote,/npm run build/);
+  }
 });
 
 // Covers: tests/parallels/run.cjs tests/parallels/guest.ps1 tests/parallels/package.cjs
