@@ -5489,7 +5489,7 @@ function renderExecutiveOverview(ctx,camera){
 
     // Card background
     cG.append('rect').attr('x',cx).attr('y',cy).attr('width',CARD_W).attr('height',CARD_H)
-      .attr('rx',6).attr('fill','rgba(30,41,59,.85)').attr('stroke','var(--vpc-stroke)').attr('stroke-width',1.5);
+      .attr('rx',6).attr('fill','var(--bg-card)').attr('stroke','var(--vpc-stroke)').attr('stroke-width',1.5);
     
     // Header bar
     cG.append('rect').attr('x',cx).attr('y',cy).attr('width',CARD_W).attr('height',card.header)
@@ -5501,12 +5501,12 @@ function renderExecutiveOverview(ctx,camera){
     
     // CIDR
     cG.append('text').attr('x',cx+12).attr('y',cy+card.header+card.metadata/2).attr('dominant-baseline','central')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(8px * var(--txt-scale,1))').attr('fill','var(--text-muted)')
+      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('fill','var(--text-secondary)')
       .text(vs.vpc.CidrBlock||'N/A');
     
     // Subnet count
     cG.append('text').attr('x',cx+CARD_W-10).attr('y',cy+card.header+card.metadata/2).attr('dominant-baseline','central').attr('data-map-action','vpc-subnets').attr('text-anchor','end')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(8px * var(--txt-scale,1))').attr('fill','var(--text-secondary)')
+      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('fill','var(--text-secondary)')
       .text(mapCollectionState(ctx,'subnets',vs.vpc)==='complete'?vs.subnets.length+' subnet'+(vs.subnets.length!==1?'s':''):vs.subnets.length?vs.subnets.length+' subnets loaded':'Subnets unknown')
       .on('click',event=>showCount(event,'Subnets',vs.subnets));
     
@@ -5522,15 +5522,15 @@ function renderExecutiveOverview(ctx,camera){
       barG.append('rect').attr('x',cx).attr('y',by).attr('width',CARD_W).attr('height',card.row-1)
         .attr('fill','transparent');
       barG.append('text').attr('x',cx+12).attr('y',by+card.row/2).attr('dominant-baseline','central')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6.5px * var(--txt-scale,1))').attr('fill',rt.col).text(rt.label);
+        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('fill','var(--text-primary)').text(rt.label);
       barG.append('rect').attr('x',cx+card.barLabelWidth).attr('y',by+card.row/2-4.5).attr('width',barMaxW).attr('height',9)
-        .attr('rx',2).attr('fill','rgba(255,255,255,.03)');
+        .attr('rx',2).attr('fill','var(--hover-bg-subtle)');
       const bw=Math.max(4,(rt.resources.length/maxCount)*barMaxW);
       barG.append('rect').attr('x',cx+card.barLabelWidth).attr('y',by+card.row/2-4.5).attr('width',bw).attr('height',9)
         .attr('rx',2).attr('fill',rt.col).attr('fill-opacity',.3);
       barG.append('text').attr('x',cx+CARD_W-12).attr('text-anchor','end').attr('y',by+card.row/2).attr('dominant-baseline','central')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6.5px * var(--txt-scale,1))').attr('font-weight','600')
-        .attr('fill',rt.col).text(rt.resources.length);
+        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('font-weight','600')
+        .attr('fill','var(--text-primary)').text(rt.resources.length);
       barG.on('click',event=>showCount(event,rt.type,rt.resources));
       barG.on('mouseenter',function(){d3.select(this).selectAll('rect').filter(function(d,i){return i===2}).attr('fill-opacity',.6)})
         .on('mouseleave',function(){d3.select(this).selectAll('rect').filter(function(d,i){return i===2}).attr('fill-opacity',.3)});
@@ -5542,16 +5542,16 @@ function renderExecutiveOverview(ctx,camera){
     if(vs.gateways.length){
       const gwG2=cG.append('g').style('cursor','pointer').attr('data-map-action','vpc-gateways');
       gwG2.append('text').attr('x',gwX).attr('y',gwY).attr('dominant-baseline','central')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6.5px * var(--txt-scale,1))').attr('fill','var(--text-muted)')
+        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('fill','var(--text-secondary)')
         .text(vs.gateways.length+' gateway'+(vs.gateways.length!==1?'s':''));
       gwG2.append('title').text('Gateways for this VPC. Shared transit and peering targets and VPC endpoints are counted separately.');
       gwG2.on('click',event=>showCount(event,'Gateways',vs.gateways));
-      gwX+=layout.measure(vs.gateways.length+' gateway'+(vs.gateways.length!==1?'s':''),6.5)+12;
+      gwX+=layout.measure(vs.gateways.length+' gateway'+(vs.gateways.length!==1?'s':''),10)+12;
     }
     if(vs.endpoints.length){
       const vpceG2=cG.append('g').style('cursor','pointer').attr('data-map-action','vpc-endpoints');
       vpceG2.append('text').attr('x',gwX).attr('y',gwY).attr('dominant-baseline','central')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(6.5px * var(--txt-scale,1))').attr('fill','var(--text-muted)')
+        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('fill','var(--text-secondary)')
         .text(vs.endpoints.length+' endpoint'+(vs.endpoints.length!==1?'s':''));
       vpceG2.on('click',event=>showCount(event,'Endpoints',vs.endpoints));
     }
@@ -5562,12 +5562,12 @@ function renderExecutiveOverview(ctx,camera){
         event.stopPropagation();
         openResourceList({type:'VPC Resources',vpcId:vs.vpc.VpcId,groups:resTypes});
       });
-      const tw=layout.measure(vs.total+' listed',7,700)+12, th=Math.ceil(10*gTxtScale)+6;
+      const tw=layout.measure(vs.total+' listed',10,700)+12, th=Math.ceil(10*gTxtScale)+6;
       badge.append('rect').attr('x',cx+CARD_W-tw-8).attr('y',gwY-th/2).attr('width',tw).attr('height',th)
         .attr('rx',3).attr('fill','rgba(99,102,241,.15)').attr('stroke','rgba(99,102,241,.4)').attr('stroke-width',.5);
       badge.append('text').attr('x',cx+CARD_W-tw/2-8).attr('y',gwY).attr('dominant-baseline','central').attr('text-anchor','middle')
-        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))').attr('font-weight','700')
-        .attr('fill','#818cf8').text(vs.total+' listed');
+        .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))').attr('font-weight','700')
+        .attr('fill','var(--text-primary)').text(vs.total+' listed');
     }
     
     // Tooltip on hover
@@ -5587,10 +5587,10 @@ function renderExecutiveOverview(ctx,camera){
     .on('click',function(event){event.stopPropagation();openResourceList({type:'VPCs',resources:[vs.vpc]})});
   });
   
-  const hdrG=g.append('g');
+  const hdrG=g.append('g').attr('class','exec-header');
   const _hdrX=startX-12,_hdrY=8;
   hdrG.append('rect').attr('x',_hdrX).attr('y',_hdrY).attr('width',_hdrTotalW).attr('height',_hdrH)
-    .attr('rx',8).attr('fill','rgba(17,24,39,.85)').attr('stroke','var(--border)');
+    .attr('rx',8).attr('fill','var(--bg-secondary)').attr('stroke','var(--border)');
   hdrG.append('text').attr('x',startX).attr('y',_hdrY+layout.titleHeight/2).attr('dominant-baseline','central')
     .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(14px * var(--txt-scale,1))').attr('font-weight','700')
     .attr('fill','var(--text-primary)').text('Executive Overview');
@@ -5600,7 +5600,7 @@ function renderExecutiveOverview(ctx,camera){
   if(_regionLabel){
     hdrG.append('text').attr('x',_hdrX+_hdrTotalW-12).attr('y',_hdrY+layout.titleHeight/2).attr('dominant-baseline','central').attr('text-anchor','end')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))')
-      .attr('fill','var(--text-muted)').text(_regionLabel);
+      .attr('fill','var(--text-secondary)').text(_regionLabel);
   }
   const _gridY=_hdrY+layout.titleHeight+gapNote;
   _hdrStats.forEach((s,i)=>{
@@ -5609,21 +5609,21 @@ function renderExecutiveOverview(ctx,camera){
     const cy=_gridY+row*(_hdrCardH+_hdrGapY);
     const mcG=hdrG.append('g').style('cursor','pointer').attr('data-map-action','header-'+(typeof s.t==='string'?s.t.toLowerCase():'tgw'));
     mcG.append('rect').attr('x',cx).attr('y',cy).attr('width',_hdrCardW).attr('height',_hdrCardH)
-      .attr('rx',4).attr('fill','rgba(255,255,255,.03)').attr('class','hdr-stat-bg');
+      .attr('rx',4).attr('fill','var(--hover-bg-subtle)').attr('class','hdr-stat-bg');
     mcG.append('rect').attr('x',cx).attr('y',cy+4).attr('width',3).attr('height',_hdrCardH-8)
       .attr('fill',s.c).attr('rx',1);
     mcG.append('text').attr('x',cx+10).attr('y',cy+4+layout.valueHeight/2).attr('dominant-baseline','central')
       .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(12px * var(--txt-scale,1))').attr('font-weight','700')
-      .attr('fill',s.c).text(s.v);
+      .attr('fill','var(--text-primary)').text(s.v);
     mcG.append('text').attr('x',cx+10).attr('y',cy+6+layout.valueHeight+layout.labelHeight/2).attr('dominant-baseline','central')
-      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(7px * var(--txt-scale,1))')
-      .attr('fill','var(--text-muted)').text(s.caption);
+      .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(10px * var(--txt-scale,1))')
+      .attr('fill','var(--text-secondary)').text(s.caption);
     mcG.on('click', function(event) {
       event.stopPropagation();
       openResourceList(s.t);
     });
-    mcG.on('mouseenter',function(){d3.select(this).select('.hdr-stat-bg').attr('fill','rgba(255,255,255,.08)')})
-      .on('mouseleave',function(){d3.select(this).select('.hdr-stat-bg').attr('fill','rgba(255,255,255,.03)')});
+    mcG.on('mouseenter',function(){d3.select(this).select('.hdr-stat-bg').attr('fill','var(--hover-bg-strong)')})
+      .on('mouseleave',function(){d3.select(this).select('.hdr-stat-bg').attr('fill','var(--hover-bg-subtle)')});
   });
   const _compY=_gridY+_hdrGridH+4;
   let _compFindings=[];
@@ -5632,13 +5632,13 @@ function renderExecutiveOverview(ctx,camera){
   const _compColor=_compN===0?'#22c55e':_compN<=20?'#eab308':_compN<=50?'#f97316':'#ef4444';
   const _compG=hdrG.append('g').style('cursor','pointer').attr('data-map-action','findings');
   _compG.append('rect').attr('x',startX).attr('y',_compY).attr('width',_hdrTotalW-24).attr('height',layout.findingsHeight)
-    .attr('rx',4).attr('fill','rgba(255,255,255,.03)').attr('class','comp-bar-bg');
+    .attr('rx',4).attr('fill','var(--hover-bg-subtle)').attr('class','comp-bar-bg');
   _compG.append('circle').attr('cx',startX+12).attr('cy',_compY+layout.findingsHeight/2).attr('r',4).attr('fill',_compColor);
   _compG.append('text').attr('x',startX+22).attr('y',_compY+layout.findingsHeight/2).attr('dominant-baseline','central')
     .attr('font-family','Segoe UI,system-ui,sans-serif').style('font-size','calc(9px * var(--txt-scale,1))')
-    .attr('fill',_compColor).text(_compN===0?'No confirmed findings':_compN+' finding'+(_compN===1?'':'s'));
+    .attr('fill','var(--text-primary)').text(_compN===0?'No confirmed findings':_compN+' finding'+(_compN===1?'':'s'));
   _compG.on('click',function(event){event.stopPropagation();openMapCompliance(_compFindings)});
-  _compG.on('mouseenter',function(){d3.select(this).select('.comp-bar-bg').attr('fill','rgba(255,255,255,.08)')})
+  _compG.on('mouseenter',function(){d3.select(this).select('.comp-bar-bg').attr('fill','var(--hover-bg-strong)')})
     .on('mouseleave',function(){d3.select(this).select('.comp-bar-bg').attr('fill','rgba(255,255,255,.03)')});
   
   // Hide stats bar in executive overview (stats are shown in the header)
@@ -7729,13 +7729,13 @@ function _resetProjectWorkspace(project,preserveHistory=false){
   _classificationOverrides=Object.assign(Object.create(null),project.classificationOverrides||{});
   _classificationData=[];
 }
-function _loadProjectData(project,onReady,preserveHistory=false){
-  if(!_isLoadableProject(project)){_showToast('Invalid project file');return}
+function _loadProjectData(project,onReady,preserveHistory=false,notify=msg=>_showToast(msg)){
+  if(!_isLoadableProject(project)){notify('Invalid project file','error');return}
   _resetProjectWorkspace(project,preserveHistory);
   _sessionDirty=true;
   const finishLoad=()=>{_autoSaveSession();_renderNoteBadges();_renderComplianceBadges();
-    if(project.designChanges&&project.designChanges.length){if(!_designMode)enterDesignMode();if(project.designRegion)_designRegion=project.designRegion;project.designChanges.forEach(ch=>{addDesignChange(ch,_buildRlCtxFromTextareas());applyDesignChanges()});if(_designDebounce){clearTimeout(_designDebounce);_designDebounce=null}_showToast('Loaded with '+project.designChanges.length+' design changes')}
-    else{_showToast(project.multiViewMode?'Loaded '+_loadedContexts.length+' accounts in merge view':'Project loaded')}
+    if(project.designChanges&&project.designChanges.length){if(!_designMode)enterDesignMode();if(project.designRegion)_designRegion=project.designRegion;project.designChanges.forEach(ch=>{addDesignChange(ch,_buildRlCtxFromTextareas());applyDesignChanges()});if(_designDebounce){clearTimeout(_designDebounce);_designDebounce=null}notify('Loaded with '+project.designChanges.length+' design changes')}
+    else{notify(project.multiViewMode?'Loaded '+_loadedContexts.length+' accounts in merge view':'Project loaded')}
     if(onReady)onReady();
   };
   if(project._version==='2.0'&&project.accounts&&project.accounts.length){
@@ -7747,18 +7747,26 @@ function _loadProjectData(project,onReady,preserveHistory=false){
   }
   renderMap(finishLoad);
 }
+function openProjectText(content){
+  const notify=window.AppModules.beginFileFeedback();
+  try{_loadProjectData(JSON.parse(content),null,false,notify)}
+  catch(error){notify('Failed to load: '+error.message,'error')}
+}
 function loadProject(file){
   if(_fileTooLarge(file,_MAX_PROJECT_FILE_SIZE,'Project file'))return;
   const reader=new FileReader();
-  reader.onload=function(e){
-    try{_loadProjectData(JSON.parse(e.target.result))}catch(ex){_showToast('Failed to load: '+ex.message)}
-  };reader.readAsText(file);
+  reader.onload=()=>openProjectText(reader.result);
+  reader.onerror=()=>window.AppModules.beginFileFeedback()('Failed to load: '+reader.error.message,'error');
+  reader.readAsText(file);
 }
 function _showToast(msg,type){showToast(msg,type)}
 document.getElementById('saveProjectBtn').addEventListener('click',saveProject);
 document.getElementById('loadProjectBtn').addEventListener('click',()=>{
   if(_isElectron){
-    window.electronAPI.openFile().then(c=>{if(c){try{_loadProjectData(JSON.parse(c))}catch(ex){_showToast('Failed to load: '+ex.message)}}}).catch(e=>{_showToast('Open failed: '+e.message);console.error('Open failed:',e)});
+    window.electronAPI.openFile().then(c=>{if(c!=null)openProjectText(c)}).catch(e=>{
+      window.AppModules.beginFileFeedback()('Open failed: '+e.message,'error');
+      console.error('Open failed:',e);
+    });
   } else {document.getElementById('loadProjectInput').click()}
 });
 document.getElementById('loadProjectInput').addEventListener('change',function(){if(this.files[0])loadProject(this.files[0]);this.value=''});
@@ -8343,9 +8351,7 @@ if(_isElectron){
   _unsubs.push(window.electronAPI.onMenuOpen(()=>document.getElementById('loadProjectBtn').click()));
   _unsubs.push(window.electronAPI.onMenuScanAWS(()=>_openScanModal()));
   _unsubs.push(window.electronAPI.onMenuToggleTheme(()=>toggleTheme()));
-  _unsubs.push(window.electronAPI.onFileOpened((content)=>{
-    try{_loadProjectData(JSON.parse(content))}catch(ex){_showToast('Failed to load file: '+ex.message)}
-  }));
+  _unsubs.push(window.electronAPI.onFileOpened(openProjectText));
 
   // Update available / show persistent banner with download/install controls
   _unsubs.push(window.electronAPI.onUpdateAvailable(({version,currentVersion})=>{
@@ -17565,6 +17571,22 @@ function _rptCapturePNG(){
   });
 }
 
+function cloneMapForExport(svgEl){
+  const clone=svgEl.cloneNode(true);
+  // Chromium can prohibit reading local stylesheet rules even when they are applied.
+  if(_rptCollectStyles().includes('--text-primary:'))return clone;
+  const copies=clone.querySelectorAll('*');
+  const keys=['fill','stroke','stroke-width','stroke-dasharray','font-family','font-size','font-weight'];
+  svgEl.querySelectorAll('*').forEach((source,index)=>{
+    if(!(source instanceof SVGGraphicsElement))return;
+    const style=getComputedStyle(source),copy=copies[index];
+    for(const key of keys)copy.style.setProperty(key,style.getPropertyValue(key));
+    if(source instanceof SVGTextElement)copy.style.opacity=style.opacity;
+    if(source.matches('.legend,.route-label-g'))copy.style.display=style.display;
+  });
+  return clone;
+}
+
 function _rptPrepClone(clone,root){
   var cloneRoot=clone.querySelector('.map-root');
   if(cloneRoot) cloneRoot.removeAttribute('transform');
@@ -17593,13 +17615,14 @@ function _rptPrepClone(clone,root){
 
 async function _generateReport(){
   var btn=document.getElementById('rptExportHTML');
+  const notify=window.AppModules.beginFileFeedback();
   btn.textContent='Generating...';btn.disabled=true;
   try{
     if(_rptInputTimer)_renderRptPreview();
     const preview=document.getElementById('rptPreviewContent');
     const render=preview._activeRender;
     var enabled=_rptEnabledModules();
-    if(!enabled.length){_showToast('No sections enabled');return;}
+    if(!enabled.length){notify('No sections enabled','error');return;}
     var hasArch=enabled.indexOf('architecture')>=0;
     var pngDataUrl=hasArch?await _rptCapturePNG():null;
     var html=await _rptFullHTML(enabled,pngDataUrl);
@@ -17612,7 +17635,7 @@ async function _generateReport(){
     await downloadBlob(new Blob([html],{type:'text/html'}),filename);
   }catch(e){
     console.error('Report generation failed:',e);
-    _showToast('Report generation failed: '+e.message);
+    notify('Report generation failed: '+e.message,'error');
   }finally{
     btn.textContent='Generate HTML Report';btn.disabled=false;
   }
@@ -18545,7 +18568,7 @@ document.getElementById('expPng').addEventListener('click',()=>{
     const maxDim=16000;
     const scale=Math.min(3, maxDim/cw, maxDim/ch);
     const w=Math.round(cw*scale),h=Math.round(ch*scale);
-    const clone=svgEl.cloneNode(true);
+    const clone=cloneMapForExport(svgEl);
     clone.setAttribute('xmlns','http://www.w3.org/2000/svg');
     clone.setAttribute('width',w);clone.setAttribute('height',h);
     clone.setAttribute('viewBox',`${bb.x-pad/2} ${bb.y-pad/2} ${cw} ${ch}`);

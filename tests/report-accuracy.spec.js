@@ -109,6 +109,7 @@ async function checkInventory(page){
 }
 
 for(const [status,count] of [['ERROR','Unknown'],['EMPTY',0],['OK',1]]){
+  // Covers: src/exports/exports-docx.js src/exports/exports-xlsx.js src/modules/export-utils.js
   test('exported totals and resource states with EC2 '+status,async({page},info)=>{
     await upload(page,info,status);
     if(await page.locator('#sidebarToggle').getAttribute('aria-expanded')==='false')await page.locator('#sidebarToggle').click();

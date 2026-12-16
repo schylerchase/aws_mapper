@@ -72,10 +72,14 @@ for(const failure of ['scope changed','section failed']){
       await page.locator('#rptAccountFilter').selectOption('222222222222');
       await page.evaluate(()=>window.finishSummary());
     }
+    const warning=page.getByText(/Report generation failed/i).first();
+    await expect(warning).toBeVisible({timeout:15000});
+    await page.evaluate(()=>window.AppModules.showToast('Project loaded'));
+    await expect(warning).toBeVisible();
     await expect(page.locator('#rptExportHTML')).toBeEnabled();
-    await expect.soft(page.getByText(/Report generation failed/i).first()).toBeVisible({timeout:2000});
     expect(downloads).toEqual([]);
     const retry=(await downloadFrom(page,'#rptExportHTML')).toString();
+    await expect(warning).toHaveCount(0);
     expect(retry).not.toContain('Error rendering section');
     if(failure==='scope changed')expect(retry).not.toContain('i-12345678');
   });

@@ -702,7 +702,10 @@ function buildLandingZoneLayout(ctx){
 function buildLucidExport(){
   const inventory=typeof _rlCtx==='undefined'?null:_rlCtx;
   if(!inventory?.vpcs?.length){_showToast('Render map first');return null}
-  if(hasOverlappingNetworkIds(inventory)){_showToast('Select one account or region to export resources with overlapping IDs.');return null}
+  if(hasOverlappingNetworkIds(inventory)){
+    window.AppModules.beginFileFeedback()('Select one account or region to export resources with overlapping IDs.', 'error');
+    return null;
+  }
   const {vpcs,subnets,rts,sgs,nacls,igws,nats,vpces:vpceList,volumes,snapshots,s3bk,zones,
     instances,albs,tgs,enis,wafAcls,rdsInstances,ecsServices,lambdaFns,cfDistributions,recsByZone={}}=inventory;
   const graph=getMapTopology(inventory),{subRT,peerings}=graph;

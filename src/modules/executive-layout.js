@@ -29,17 +29,17 @@ function wrapName(value,available,measure){
 }
 
 function cardLayout(stats,scale,measure){
-  const barLabelWidth=Math.max(52,20+Math.max(0,...stats.flatMap(s=>s.bars.map(b=>measure(b.label,6.5)))));
-  const valueWidth=Math.max(20,6+Math.max(0,...stats.flatMap(s=>s.bars.map(b=>measure(b.resources.length,6.5,600)))));
-  const footerWidths=stats.map(s=>measure(s.gateways.length+' gateways',6.5)+measure(s.endpoints.length+' endpoints',6.5)+measure(s.total+' listed',7,700)+55);
+  const barLabelWidth=Math.max(52,20+Math.max(0,...stats.flatMap(s=>s.bars.map(b=>measure(b.label,10)))));
+  const valueWidth=Math.max(20,6+Math.max(0,...stats.flatMap(s=>s.bars.map(b=>measure(b.resources.length,10,600)))));
+  const footerWidths=stats.map(s=>measure(s.gateways.length+' gateways',10)+measure(s.endpoints.length+' endpoints',10)+measure(s.total+' listed',10,700)+55);
   const width=Math.max(300,barLabelWidth+valueWidth+120,...footerWidths,...stats.map(s=>measure(s.region,10)+190),
-    ...stats.map(s=>measure(s.vpc.CidrBlock||'N/A',8)+measure(s.subnets.length+' subnets loaded',8)+34));
+    ...stats.map(s=>measure(s.vpc.CidrBlock||'N/A',10)+measure(s.subnets.length+' subnets loaded',10)+34));
   const names=stats.map(s=>{
     const name=s.vpc.Tags?.find(t=>t.Key==='Name')?.Value || s.vpc.VpcId || '';
     return wrapName(name,width-26-(s.region?measure(s.region,10)+12:0),measure);
   });
   const line=Math.ceil(16*scale), header=Math.max(32,Math.max(1,...names.map(n=>n.length))*line+10);
-  const metadata=Math.max(24,Math.ceil(12*scale)+10), row=Math.max(16,Math.ceil(9*scale)+5);
+  const metadata=Math.max(24,Math.ceil(12*scale)+10), row=Math.max(16,Math.ceil(12*scale)+5);
   const footer=Math.max(26,Math.ceil(10*scale)+10);
   return {width,names,line,header,metadata,row,footer,barLabelWidth,valueWidth,
     height:Math.max(220,header+metadata+4+Math.max(0,...stats.map(s=>s.bars.filter(b=>b.resources.length).length))*row+footer+8)};
@@ -48,8 +48,8 @@ function cardLayout(stats,scale,measure){
 export function executiveLayout(stats,tiles,region,scale){
   const measure=textMeasure(scale), card=cardLayout(stats,scale,measure);
   const titleHeight=Math.max(32,Math.ceil(19*scale)+9);
-  const valueHeight=Math.ceil(16*scale), labelHeight=Math.ceil(10*scale);
-  const tileWidth=Math.max(58,...tiles.map(tile=>Math.max(measure(tile.v,12,700),measure(tile.caption,7))+20));
+  const valueHeight=Math.ceil(16*scale), labelHeight=Math.ceil(13*scale);
+  const tileWidth=Math.max(58,...tiles.map(tile=>Math.max(measure(tile.v,12,700),measure(tile.caption,10))+20));
   const tileHeight=Math.max(38,valueHeight+labelHeight+10);
   const headerWidth=Math.max(200,measure('Executive Overview',14,700)+measure(region,10)+36,
     Math.min(8,tiles.length)*(tileWidth+6)-6+24);

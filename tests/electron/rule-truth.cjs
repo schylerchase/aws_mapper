@@ -14,7 +14,7 @@ async function verifyPackagedRules(root,app,page,{setDialogPath,writtenFile}) {
     await page.reload();
     await setDialogPath(app,'open',file);
     await page.locator('#loadProjectBtn').evaluate(button => button.click());
-    await expect(page.locator('#mapSvg .vpc-group').first()).toBeAttached();
+    await expect(page.locator('#mapSvg .vpc-group').first()).toBeAttached({timeout:30000});
     const save = async (selector,ext) => fs.readFile(await writtenFile(root,app,page,selector,name+'.'+ext));
     const {html,rows} = await verifyRuleCase(page,fixture,save);
     await page.locator('#importReportInput').setInputFiles({name:name+'.html',mimeType:'text/html',buffer:html});

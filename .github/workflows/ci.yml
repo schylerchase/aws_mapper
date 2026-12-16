@@ -18,6 +18,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -25,6 +28,12 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      - name: Require changed tests for implementation files
+        env:
+          TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TEST_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/required-tests.cjs
 
       - name: Check required collector files are included in hosted builds
         if: runner.os == 'Linux'

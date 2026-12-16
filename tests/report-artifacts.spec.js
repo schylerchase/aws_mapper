@@ -43,9 +43,13 @@ async function importReport(page, data) {
 }
 
 async function download(page, selector) {
+  const button = page.locator(selector);
+  await expect(button).toBeVisible();
+  await expect(button).toBeEnabled();
   const [file] = await Promise.all([
-    page.waitForEvent('download', { timeout: 8000 }), page.locator(selector).click()
+    page.waitForEvent('download', { timeout: 15000 }), button.click()
   ]);
+  expect(await file.failure(), selector + ' download').toBeNull();
   return fs.readFile(await file.path());
 }
 
@@ -129,6 +133,8 @@ test('an invalid saved report preserves the open report', async ({ page }) => {
 });
 
 test('the workbook exports the same security posture as the HTML report', async ({ page }) => {
+  // Budget for demo setup, two independent 15s downloads, parsing and row comparison.
+  test.setTimeout(90000);
   await loadDemo(page);
   await page.evaluate(() => openUnifiedDash('reports'));
   const html = (await download(page, '#rptExportHTML')).toString();

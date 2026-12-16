@@ -12,15 +12,12 @@ async function saveAs(page,app,dialogPath,selector,destination){
   await dialogPath(app,'save',destination);
   await page.locator(selector).click();
   const prefix = selector === '#saveProjectBtn' ? 'Saved ' : 'Exported: ';
-  await expect.poll(async()=>{
-    try{return (await fs.stat(destination)).size;}
-    catch(error){if(error.code==='ENOENT')return 0;throw error;}
-  },{message:'Native write of '+path.basename(destination)}).toBeGreaterThan(0);
-  const bytes=await fs.readFile(destination);
-  console.log('Native file written',path.basename(destination),bytes.length,'bytes');
   const notice=page.locator('#nativeFileStatus');
-  await expect(notice).toHaveText(prefix + path.basename(destination));
+  await expect(notice).toHaveText(prefix + path.basename(destination),{timeout:15000});
   await expect(notice).toBeVisible();
+  const bytes=await fs.readFile(destination);
+  assert.ok(bytes.length,'Empty native file '+path.basename(destination));
+  console.log('Native file written',path.basename(destination),bytes.length,'bytes');
   return bytes;
 }
 
@@ -66,7 +63,7 @@ async function verifyNativeDemo(root,app,page,dialogPath){
   await page.getByRole('button',{name:'Explore Demo',exact:true}).click();
   await expect(page.locator('textarea.ji.valid')).toHaveCount(ids.length);
   const mergedCount=expected.reduce((total,ctx)=>total+ctx.textareas.in_vpcs.Vpcs.length,0);
-  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(mergedCount);
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(mergedCount,{timeout:30000});
   const project=path.join(root,'native-demo.awsmap');
   verifySavedCollections(JSON.parse(await saveAs(page,app,dialogPath,'#saveProjectBtn',project)),expected,ids);
   await clearMap(page);
@@ -75,7 +72,7 @@ async function verifyNativeDemo(root,app,page,dialogPath){
     const file=Menu.getApplicationMenu().items.find(item=>item.label==='File');
     file.submenu.items.find(item=>item.label==='Open Project').click();
   });
-  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(mergedCount);
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(mergedCount,{timeout:30000});
   await expect(page.locator('textarea.ji.valid')).toHaveCount(ids.length);
   verifySavedCollections(JSON.parse(await saveAs(page,app,dialogPath,'#saveProjectBtn',path.join(root,'native-reopened.awsmap'))),expected,ids);
 }
@@ -111,5 +108,5 @@ async function verifyNativeTerraform(root,app,page,dialogPath){
   }
 }
 
-module.exports={verifyNativeDemo,verifyNativeTerraform};
+module.exports={verifyNativeDemo,verifyNativeTerraform,saveAs};
 

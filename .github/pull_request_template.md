@@ -1,3 +1,10 @@
+## Implementation tests
+
+- For shipped changes, record the old and new versions and why the change is a patch, feature or breaking change.
+
+- List each changed behavior, its expected result, the test that asserts it and how you saw it fail before the fix or with a deliberate fault.
+- Check each `// Covers:` path against the assertion. Include error cases, both themes for UI changes, and the saved artifact when an export changes. Record unmeasured states and any missing human checks.
+
 ## Report accuracy
 
 - What should the source data show? Include a worked example with account, region, IDs, state and totals.

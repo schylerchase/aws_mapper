@@ -14,7 +14,10 @@ export function exportVsdx(showToast) {
   if(typeof JSZip==='undefined'){showToast('JSZip not loaded');return}
   const inventory=typeof _rlCtx==='undefined'?null:_rlCtx;
   if(!inventory?.vpcs?.length){showToast('Render map first');return}
-  if(hasOverlappingNetworkIds(inventory)){showToast('Select one account or region to export resources with overlapping IDs.');return}
+  if(hasOverlappingNetworkIds(inventory)){
+    window.AppModules.beginFileFeedback()('Select one account or region to export resources with overlapping IDs.', 'error');
+    return;
+  }
   const {vpcs,subnets,sgByVpc,subNacl,instBySub,eniBySub,albBySub}=inventory;
   const topology=getMapTopology(inventory),{subRT,peerings}=topology;
   const subByVpc={};

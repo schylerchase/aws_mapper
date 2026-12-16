@@ -1,3 +1,4 @@
+const {validateStaged,validateRange}=require('./required-tests.cjs');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
@@ -7,12 +8,14 @@ function git(args,env=process.env){
   return execFileSync('git',args,{env,encoding:'utf8'}).trim();
 }
 
-function getPushTrees(input,resolve){
+function getPushTrees(input,resolve,check=()=>{}){
   const trees=new Set();
   for(const line of input.split(/\r?\n/).filter(Boolean)){
-    const [,oid]=line.split(' ');
+    const [,oid,,base]=line.split(' ');
     if(!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid))throw Error('Invalid Git push input');
-    if(!/^0+$/.test(oid))trees.add(resolve(oid));
+    if(/^0+$/.test(oid))continue;
+    check(base,oid);
+    trees.add(resolve(oid));
   }
   return trees;
 }
@@ -58,6 +61,16 @@ function runChecks(cwd,stage){
       execFileSync('npm',['run',check],{...options,shell:process.platform==='win32'});
     }
   }
+  if(stage==='push')runParallels(cwd,env);
+}
+
+function runParallels(cwd,env){
+  const enabled=git(['config','--local','--type=bool','--default=false','--get','mapper.parallelsPrePush']);
+  if(enabled==='true'){
+    const vm=git(['config','--local','--get','mapper.parallelsVm']);
+    env.MAPPER_PARALLELS_START=git(['config','--local','--type=bool','--default=false','--get','mapper.parallelsAutoStart']);
+    execFileSync(process.execPath,['tests/parallels/run.cjs',vm],{cwd,env,stdio:'inherit'});
+  }
 }
 
 function verify(stage,tree){
@@ -76,10 +89,11 @@ function verify(stage,tree){
 function main(stage){
   if(stage==='commit'){
     execFileSync('git',['diff','--cached','--check'],{stdio:'inherit'});
+    validateStaged();
     return verify(stage);
   }
   if(stage!=='push')throw Error('Expected commit or push');
-  const trees=getPushTrees(fs.readFileSync(0,'utf8'),oid=>git(['rev-parse','--verify',oid+'^{tree}']));
+  const trees=getPushTrees(fs.readFileSync(0,'utf8'),oid=>git(['rev-parse','--verify',oid+'^{tree}']),validateRange);
   for(const tree of trees)verify(stage,tree);
 }
 

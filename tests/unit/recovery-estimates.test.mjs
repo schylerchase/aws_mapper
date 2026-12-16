@@ -17,6 +17,7 @@ function snapshot(age) {
     signals: {Snapshots: true, SnapAgeMinutes: age}};
 }
 
+// Covers: src/modules/recovery-rules.js stryker.config.json
 test('snapshot protection changes only after seven days and unknown age stays unknown', () => {
   for (const [age, tier] of [[0, 'protected'], [10080, 'protected'],
     [10081, 'at_risk'], [undefined, 'unknown']]) {

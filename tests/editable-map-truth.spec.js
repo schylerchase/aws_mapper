@@ -52,6 +52,7 @@ test('downloaded diagrams retain an attachment without routes and distinguish lo
   expect(details.find(s=>s['Zone ID']==='ZTEST').Records).toBe('1 loaded / 4 reported');
 });
 
+// Covers: src/exports/exports-lucid.js src/exports/exports-visio.js
 test('overlapping network identities withhold both editable downloads until a single inventory is opened',async({page})=>{
   const fixture=cases[0],owner='222222222222',other=structuredClone(fixture.project.textareas);
   for(const row of [...other.in_vpcs.Vpcs,...other.in_subnets.Subnets])row.OwnerId=owner;
@@ -66,9 +67,12 @@ test('overlapping network identities withhold both editable downloads until a si
   const files=[];
   page.on('download',file=>files.push(file.suggestedFilename()));
   await page.locator('#ebToggle').click();
+  const warning=page.getByText(/Select one account or region to export resources with overlapping IDs/);
   for(const id of ['expVsdx','expLucidDl']){
     await page.locator('#'+id).click();
-    await expect(page.getByText(/Select one account or region to export resources with overlapping IDs/)).toBeVisible();
+    await page.evaluate(()=>window.AppModules.showToast('Loaded 2 accounts in merge view'));
+    await expect(warning).toBeVisible();
+    if(id==='expVsdx')await expect(warning).toHaveCount(0,{timeout:8000});
   }
   assert.deepEqual(files,[]);
   await load(fixture.project);

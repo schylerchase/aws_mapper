@@ -1,5 +1,7 @@
 const {test,expect}=require('./support/browser-test');
 const {BASE}=require('./helpers');
+const fs=require('node:fs/promises');
+const {saveAs}=require('./electron/demo-exports.cjs');
 
 test.beforeEach(async({page})=>{
   await page.addInitScript(()=>{
@@ -21,6 +23,36 @@ test.beforeEach(async({page})=>{
     name:'confirm.awsmap',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))
   });
   await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(1);
+});
+
+test('native checks never read a partial project during a slow save',async({page},testInfo)=>{
+  const file=testInfo.outputPath('slow-save.awsmap');
+  await fs.mkdir(testInfo.outputDir,{recursive:true});
+  await page.exposeFunction('writeProject',async json=>{
+    await fs.writeFile(file,json.slice(0,10));
+    await new Promise(resolve=>setTimeout(resolve,750));
+    await fs.appendFile(file,json.slice(10));
+    return file;
+  });
+  await page.evaluate(()=>{window.electronAPI.saveFile=window.writeProject;});
+  const bytes=await saveAs(page,null,async()=>{},'#saveProjectBtn',file);
+  expect(bytes).toEqual(await fs.readFile(file));
+  expect(JSON.stringify(JSON.parse(bytes).textareas)).toContain('vpc-confirm');
+});
+
+// Covers: src/app-core.js
+test('a broken project keeps the current map and its error survives a background refresh',async({page})=>{
+  await page.locator('#loadProjectInput').setInputFiles({
+    name:'broken.awsmap',mimeType:'application/json',buffer:Buffer.from('{broken')
+  });
+  const error=page.getByText(/^Failed to load:/);
+  await expect(error).toBeVisible();
+  await page.evaluate(()=>window.AppModules.showToast('Background refresh'));
+  await expect(error).toBeVisible();
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(1);
+  await page.locator('#loadProjectInput').setInputFiles('tests/fixtures/report-scope.awsmap');
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(3);
+  await expect(error).toHaveCount(0);
 });
 
 test('a background message cannot erase native save cancellation',async({page})=>{

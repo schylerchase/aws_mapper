@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.8.35-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-2.8.36-blue" alt="Version">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Browser-lightgrey" alt="Platform">
 </p>
@@ -99,9 +99,23 @@ Modular report generator with drag-to-reorder sections, live preview, and standa
 | CSV / XLSX | Compliance findings and BUDR assessments |
 | .awsmap | Full project save/restore |
 
+### App versions
+
+Use `npm run version:bump -- patch --production` for fixes.
+Use `minor` for a feature and `major` for a breaking change.
+Rerunning tests on unchanged files does not need a new version.
+
+Bump once per change to the shipped app and stage the updated package, lockfile, index and README together. The earlier `preview:iteration` command already includes a patch increase. The hooks check the staged version and reject mismatches. A conventional `feat` message requires at least a minor increment. A breaking change marked with `!` or a `BREAKING CHANGE` footer requires a major increment. Keep test-only and documentation changes at the current version. A release candidate needs fresh checks against its actual EXE after a version change.
+
 ### Automatic local checks
 
-In a trusted checkout containing `.githooks`, use Node.js 22.12 or newer, install dependencies with `npm ci`, and install Chromium with `npx playwright install chromium`. Run `npm run hooks:install` once per checkout. It sets this repository's `core.hooksPath` to `.githooks`, replacing any previous local hook path. Check that both hook files are present when switching to an older branch.
+In a trusted checkout containing `.githooks`, use a current Node.js 22 release, install dependencies with `npm ci`, and install Chromium with `npx playwright install chromium`. Run `npm run hooks:install` once per checkout. It sets this repository's `core.hooksPath` to `.githooks`, replacing any previous local hook path. Check that all three hook files are present when switching to an older branch.
+
+Every implementation change needs a new or updated automated test in the same change. Put a line such as `// Covers: src/modules/report-html.js src/styles/main.css` immediately above the relevant `test(...)`. Name exact repository paths separated by spaces. Add or change a direct `assert` or Playwright `expect` check inside a runnable `test(...)` callback. Document the expected outcome and show that breaking it fails the test. A reviewer checks that the assertion actually exercises each named change.
+
+The rule compares the index before commit, each destination before push (new branches use the common ancestor with local `origin/main`), and the PR against its common ancestor with the target branch. GitHub also checks pushes to the main branches against their prior revision. It recognizes top-level browser specs, unit tests, the two collector tests and the packaged desktop suite. Test fixtures, test helpers, documentation, static image/font assets, generated JS bundles and the lockfile cannot satisfy the rule by themselves. The Windows runner under `tests/parallels` is implementation code.
+
+Run `npm run test:contrast` for both themes. The suite checks the landing page, settings, workspace, help, export menus, infrastructure options, details, all dashboard tabs, report preview and saved HTML. It also measures Grid, Hub-Spoke and Executive diagrams and their exported labels. Check the per-screen JSON in Playwright output for measurements and inconclusive results. Manually inspect images, overlays and states that automation cannot measure.
 
 - **Commit** checks staged whitespace, builds the staged web app and runs all unit tests, including report accuracy.
 - **Push** runs `npm run test:all` for each distinct outgoing file tree. This includes report downloads, account changes, simulated display scaling and strict UI checks. It also runs the simulated collector for the host (Bash with jq on macOS and Linux, PowerShell 7 on Windows) and the recovery-estimate mutation test. A nonzero exit blocks the operation. Surviving mutations are reported for review. Deletion-only pushes need no build.
@@ -109,6 +123,26 @@ In a trusted checkout containing `.githooks`, use Node.js 22.12 or newer, instal
 Tests use temporary copies and the checkout's installed dependencies. Refresh dependencies when the lockfile changes. On failure, inspect the printed folder for test results, correct the files, then retry. For a failed push, include the correction in a commit before retrying. To run just the staged checks manually, use `git hook run pre-commit`.
 
 GitHub still runs independent Linux and Windows checks, including Terraform validation and packaged Windows tests. Before distributing to engineers, verify the exact portable file on a managed PC, observe the [report exercise](tests/fixtures/REPORT-CHECK.md), and reconcile an approved live collection with the expected resources.
+
+### Local Windows checks on an Apple silicon Mac
+
+Use a dedicated, trusted Windows 11 ARM VM named `Windows 11 Dev` with Parallels Tools, a signed-in desktop and network access for test dependencies. The runner copies its own files to the guest temporary directory and does not require a shared folder. If you use a share, keep it separate from credentials and release archives. In a trusted checkout, install the local hooks described above. Find the Dev UUID with `prlctl list -a -o uuid,name,status` and replace the entire example value below, keeping the braces. These settings apply only to this checkout.
+
+```sh
+git config --local mapper.parallelsVm '{DEV-VM-UUID}'
+npm run test:parallels
+```
+
+The manual command builds a temporary unsigned x64 portable EXE from the working copies of Git-tracked inputs. Stage new inputs before testing. It downloads a checksum-pinned Windows Node runtime, uses the locked npm dependencies and transfers a temporary bundle through Parallels. It prints the launcher SHA-256, verifies the running program and app archive, checks launch and relaunch, runs the packaged desktop workflows, and tests a focused set of browser scenarios against the same build's staged web files. These cover report scope, downloads, file feedback, editable diagrams and display scaling in both themes. Test folders are removed after each run. No handoff archive or password is needed.
+
+To require this check on every outgoing tree after the host checks, enable the following options. The first line permits starting a stopped Dev VM. Leave it out if you prefer to start Windows yourself. Sign in if prompted. A VM that was already running stays running. For a VM started by the test, the runner requests a normal shutdown only when it can confirm a single idle session and no visible app windows.
+
+```sh
+git config --local mapper.parallelsAutoStart true
+git config --local mapper.parallelsPrePush true
+```
+
+The check blocks the push on a missing or mismatched VM, setup failure, failed test or missing required evidence. To return to manual Windows checks, run `git config --local mapper.parallelsPrePush false`. The host suite still runs. Keep both GitHub PR checks and native x64 release qualification. Windows ARM emulation and synthetic browser workflows cannot establish managed-device acceptance or human usability.
 
 ### Verifying a local build
 

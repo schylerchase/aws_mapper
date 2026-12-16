@@ -13,7 +13,7 @@ export function showToast(msg, duration = 3000) {
     _toastEl = document.createElement('div');
     _toastEl.style.cssText = `
       position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:300;pointer-events:none;
-      background:var(--accent-green);color:#000;padding:8px 20px;border-radius:6px;
+      background:var(--accent-green);color:var(--on-accent);padding:8px 20px;border-radius:6px;
       font-family:Segoe UI,system-ui,sans-serif;font-size:12px;font-weight:600;
       box-shadow:0 4px 12px rgba(0,0,0,.4);transition:opacity .3s
     `;

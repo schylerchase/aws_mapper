@@ -56,6 +56,7 @@ test('a change during execution cannot produce a passing checksum',t=>{
   assert.equal(existsSync(proof),false);
 });
 
+// Covers: .github/workflows/release.yml scripts/test-packaged.cjs
 test('Windows testing precedes release upload and the final digest check precedes publication',()=>{
   const yaml=readFileSync('.github/workflows/release.yml','utf8');
   const build=JSON.parse(readFileSync('package.json','utf8')).scripts['build:win'];

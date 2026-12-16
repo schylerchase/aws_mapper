@@ -121,6 +121,7 @@ async function verifyNativeAccountSwitch(root,app,page,{setDialogPath,writtenFil
   await page.reload();
   await setDialogPath(app,'open',dir);
   await page.getByRole('button',{name:'Upload folder',exact:true}).click();
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(fixture.expected.vpcs.length,{timeout:30000});
   await expectVisibleVpcs(page,fixture.expected.vpcs);
   await chip(bravo).click();
   await expectVisibleVpcs(page,cases[0].expected.vpcs);

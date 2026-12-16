@@ -150,6 +150,7 @@ async function verifyScanRecovery(page) {
   await expect(page.locator('#mapSvg .vpc-group')).toHaveText(/Desktop fixture/);
 }
 
+// Covers: main.js
 test('packaged Windows Electron workflows', {skip: !exe, timeout: 420000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'awsmapper-packaged-'));
   const inventory = await createInventory(root);
