@@ -10,8 +10,8 @@ on:
         description: "Completed build run ID to promote. Leave empty to build only."
         type: string
         required: false
-      dev_receipt:
-        description: "Signed Windows-Dev.json for that exact portable EXE"
+      nasa_receipt:
+        description: "Signed NASA.json for that exact portable EXE"
         type: string
         required: false
   workflow_call:
@@ -109,6 +109,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Require the release tag and signed NASA result
+        env:
+          NASA_RECEIPT: ${{ inputs.nasa_receipt }}
+          NASA_PUBLIC_KEY: ${{ vars.MAPPER_NASA_PUBLIC_KEY }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test -n "$NASA_RECEIPT"
+          test -n "$NASA_PUBLIC_KEY"
+
       - name: Require the successful original build at this revision
         env:
           SOURCE_RUN: ${{ inputs.candidate_run }}
@@ -134,10 +143,10 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Verify signed Windows 11 Dev evidence for this exact portable EXE
+      - name: Verify signed NASA evidence for this exact portable EXE
         env:
-          DEV_RECEIPT: ${{ inputs.dev_receipt }}
-          DEV_PUBLIC_KEY: ${{ vars.MAPPER_DEV_PUBLIC_KEY }}
+          NASA_RECEIPT: ${{ inputs.nasa_receipt }}
+          NASA_PUBLIC_KEY: ${{ vars.MAPPER_NASA_PUBLIC_KEY }}
         run: node tests/rc/promotion.cjs
 
       - name: Verify downloaded EXE against the Windows test result

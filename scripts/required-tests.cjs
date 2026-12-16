@@ -8,7 +8,7 @@ const generated=new Set(['dist/app.bundle.js','dist/core.bundle.js','package-loc
 
 function implementation(path){
   if(generated.has(path)||/\.(?:md|txt|png|jpe?g|ico|icns|woff2?)$/i.test(path))return false;
-  if(path.startsWith('tests/'))return path.startsWith('tests/parallels/');
+  if(path.startsWith('tests/'))return path.startsWith('tests/rc/')||path.startsWith('tests/parallels/');
   return true;
 }
 

@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import {generateKeyPairSync} from 'node:crypto';
 import proof from '../rc/proof.cjs';
 import archive from '../rc/archive.cjs';
+import portable from '../rc/native.cjs';
+import JSZip from '../../libs/jszip.min.js';
 import truth from '../rc/truth.cjs';
-import qa from '../../scripts/local-qa.cjs';
-import runner from '../parallels/run.cjs';
+import checks from '../rc/qualify.cjs';
+import browser from '../rc/full-ui.cjs';
 import promotion from '../rc/promotion.cjs';
 import cli from '../rc/cli.cjs';
-import {tools} from '../rc/tools.cjs';
+import permissions from '../rc/permissions.cjs';
 import Progress from '../rc/progress.cjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,17 +30,7 @@ test('a scripted click and an indirect result cannot count as browser input',()=
   assert.equal(record.scenarios[0].simulatedElectron,true);
 });
 
-// Covers: scripts/local-qa.cjs
-test('all version tag destinations require a passing archive before push',()=>{
-  const id='a'.repeat(40),zero='0'.repeat(40);
-  const input=(ref,oid=id)=>'refs/heads/main '+oid+' refs/'+ref+' '+zero+'\n';
-  const seen=[];
-  qa.checkReleaseTags(input('heads/main')+input('tags/v2.8.36',zero)+input('tags/v2.8.37'),(...args)=>seen.push(args));
-  assert.deepEqual(seen,[[id,'v2.8.37']]);
-  assert.throws(()=>qa.checkReleaseTags(input('tags/v2.8.37'),()=>{throw Error('no Dev run');}),/no Dev run/);
-});
-
-// Covers: package.json .github/workflows/release.yml
+// Covers: package.json .github/workflows/release.yml tests/rc/cli.cjs tests/rc/promotion.cjs
 test('build, version and native x64 alone cannot publish or qualify a handoff',async()=>{
   const scripts=JSON.parse(fs.readFileSync('package.json')).scripts;
   for(const alias of ['test:release:win','test:handoff'])assert.equal(scripts[alias],'node tests/rc/cli.cjs qualify');
@@ -49,7 +41,10 @@ test('build, version and native x64 alone cannot publish or qualify a handoff',a
   assert.match(legacy,/main\(\['qualify', \.\.\.process.argv.slice\(2\)\]\)/);
   assert.doesNotMatch(legacy,/checkArchive\(/);
   const gate=fs.readFileSync('tests/rc/cli.cjs','utf8');
-  assert.match(gate,/test:collector:bash[\s\S]*test:all[\s\S]*saveControlEvidence\(base\)[\s\S]*await qualify/);
+  assert.match(gate,/win32.*x64/);
+  assert.match(gate,/nasa\.ps1/);
+  assert.equal(scripts['qa:import'],'node scripts/local-qa.cjs import');
+  assert.ok(!Object.hasOwn(scripts,'test:parallels'));
   const full=fs.readFileSync('tests/rc/full-ui.cjs','utf8');
   assert.match(full,/--forbid-only/);
   assert.doesNotMatch(full,/\.spec\.js/);
@@ -59,38 +54,55 @@ test('build, version and native x64 alone cannot publish or qualify a handoff',a
     const promote=source.split(/\r?\n  release:\r?\n/)[1];
     assert.ok(promote,'Missing release job in the workflow');
     assert.match(promote,/workflow_dispatch.*inputs.candidate_run != ''/);
-    assert.match(promote,/head_sha == \$sha[\s\S]*actions\/download-artifact[\s\S]*run-id:[\s\S]*vars.MAPPER_DEV_PUBLIC_KEY[\s\S]*node tests\/rc\/promotion.cjs[\s\S]*--verify-release[\s\S]*action-gh-release/);
+    assert.match(promote,/head_sha == \$sha[\s\S]*actions\/download-artifact[\s\S]*run-id:[\s\S]*vars.MAPPER_NASA_PUBLIC_KEY[\s\S]*node tests\/rc\/promotion.cjs[\s\S]*--verify-release[\s\S]*action-gh-release/);
     assert.doesNotMatch(promote,/npm run build/);
   }
 });
 
-// Covers: tests/parallels/run.cjs tests/parallels/guest.ps1 tests/parallels/package.cjs
-test('archive mode includes required real desktop and offline collector stages before cleanup',()=>{
-  const calls=[];
-  const artifact={file:import.meta.filename,size:100,rc:true};
-  const out=runner.testBundle('{dev}',artifact,(_,cmd)=>{calls.push(cmd);return 'ok';});
-  assert.deepEqual(Object.keys(out),['Setup','Native','Portable','Desktop','Collector','Reports']);
-  assert.match(calls[2],/Confirm-FileHash.*\$env:PORTABLE_SHA256[\s\S]*tests\/rc\/native.cjs/);
-  assert.match(calls[5],/Confirm-FileHash.*pwsh.zip[\s\S]*collector.test.cjs/);
-  assert.ok(calls.every(cmd=>cmd.length<3600));
-  assert.throws(()=>runner.testBundle('{dev}',artifact,(_,cmd)=>{
-    if(cmd.includes('tests/rc/native.cjs'))throw Error('failed native');
-  }),/failed native/);
+// Covers: tests/rc/nasa.ps1 tests/rc/desktop.ps1 tests/rc/permissions.cjs tests/parallels/guest.ps1 tests/parallels/package.cjs tests/rc/tools.cjs
+test('only NASA runs the desktop suite and cleanup must finish before approval',()=>{
+  const launcher=fs.readFileSync('tests/rc/nasa.ps1','utf8');
+  assert.match(launcher,/COMPUTERNAME -ne \$machine/);
+  assert.match(launcher,/Invoke-NasaQa\.ps1[\s\S]*--revision=\$revision[\s\S]*rev-parse HEAD/);
+  assert.match(launcher,/NASA cleanup incomplete[\s\S]*NASA\.pending\.json[\s\S]*Private\\NASA\.json/);
+  const ps=fs.readFileSync('tests/rc/desktop.ps1','utf8');
+  assert.match(ps,/Confirm-FileHash \$env:EXE \$env:PORTABLE_SHA256[\s\S]*Start-Process -FilePath \$env:EXE/);
+  assert.match(ps,/Confirm-FileHash .*app\.asar.*\$asarHash/);
+  assert.doesNotMatch(launcher+ps,/prlctl|arm64|Windows 11 Dev/i);
+  assert.throws(()=>permissions.check(path.join(os.tmpdir(),'missing-'+Date.now())));
 });
 
-// Covers: tests/rc/tools.cjs tests/rc/progress.cjs tests/rc/full-ui.cjs tests/rc/qualify.cjs tests/support/bash-collector-fixture.cjs
-test('the Windows collector tools are pinned and every browser outcome is reported',t=>{
-  assert.deepEqual(tools.map(([name])=>name),['git.zip','python.zip']);
-  for(const [,url,hash] of tools){
-    assert.match(url,/^https:\/\//);
-    assert.match(hash,/^[a-f0-9]{64}$/);
+// Covers: tests/rc/qualify.cjs
+test('a skipped, missing, duplicate or failed TAP result blocks signing',()=>{
+  const tap='# pass 15\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n';
+  assert.equal(checks.passed(tap),15);
+  const title='portable Tools menu explains replacement without checking for updates';
+  assert.equal(checks.desktopPassed('    ok 2 - '+title+'\r\n'+tap),15);
+  assert.throws(()=>checks.desktopPassed('    not ok 2 - '+title+'\n'+tap));
+  assert.throws(()=>checks.desktopPassed(tap));
+  for(const bad of [tap+tap,'',tap.replace('skipped 0','skipped 1'),tap.replace('fail 0','fail 1')]){
+    assert.throws(()=>checks.passed(bad));
   }
-  assert.match(fs.readFileSync('tests/rc/proof.cjs','utf8'),/endsWith\('-snapshots'\)/);
   const runner=fs.readFileSync('tests/rc/qualify.cjs','utf8');
-  for(const entry of ['build/icon.iconset/icon_16x16.png','scripts/export-aws-data.sh','scripts/export-aws-data.ps1']){
-    assert.ok(runner.includes("'"+entry+"'"),'Windows bundle is missing '+entry);
-    assert.ok(fs.statSync(entry).isFile());
-  }
+  assert.match(runner,/runChecks\(before\)[\s\S]*inspect\(base,'after'\)[\s\S]*deepEqual\(after.files,before.files[\s\S]*proof.sign/);
+  assert.match(runner,/portable Tools menu explains replacement/);
+  assert.match(runner,/MAPPER_RC_SCAN:'1'[\s\S]*Verified collector launcher/);
+});
+
+// Covers: tests/rc/full-ui.cjs
+test('the browser suite must contain exactly the discovered tests at the requested concurrency',()=>{
+  const report=()=>({suites:[{specs:Array.from({length:605},(_,id)=>({id,tests:[{projectId:'chromium'}]}))}],
+    config:{metadata:{actualWorkers:24}},stats:{expected:605}});
+  const changed=report();
+  assert.equal(browser.reconcile(report(),changed,24),605);
+  assert.throws(()=>browser.reconcile(report(),changed,12));
+  changed.suites[0].specs[0].id=606;
+  assert.throws(()=>browser.reconcile(report(),changed,24));
+  assert.throws(()=>browser.reconcile({suites:[]},changed,24));
+});
+
+// Covers: tests/rc/progress.cjs
+test('progress contains every browser outcome and refuses stale evidence',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'qa-progress-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const file=path.join(dir,'progress');
@@ -101,11 +113,11 @@ test('the Windows collector tools are pinned and every browser outcome is report
   progress.onTestEnd({title:'b'},{status:'passed'});
   assert.deepEqual(fs.readFileSync(file,'utf8').trim().split('\n').map(line=>JSON.parse(line)),
     [{completed:1,total:2,status:'failed',test:'a'},{completed:2,total:2,status:'passed',test:'b'}]);
-  assert.throws(()=>progress.onBegin({},suite),/EEXIST/);
+  assert.throws(()=>progress.onBegin({},suite),error=>error.code==='EEXIST');
 });
 
 // Covers: playwright.config.js
-test('only the Windows Dev release run gets the longer assertion deadline',()=>{
+test('only the NASA release run gets the longer assertion deadline',()=>{
   function deadline(platform,mode){
     const config=fs.readFileSync('playwright.config.js','utf8');
     const sandbox={module:{},process:{platform,env:{MAPPER_RELEASE:mode}},require:()=>({defineConfig:options=>options})};
@@ -117,23 +129,27 @@ test('only the Windows Dev release run gets the longer assertion deadline',()=>{
   assert.equal(deadline('darwin','yes'),5000);
 });
 
+// Covers: tests/rc/watch.cjs
 test('non-updater diagnostics fail the native test',()=>{
   for(const line of ['ERROR: could not write','WARNING: render failed','Uncaught Exception','ENOENT','FATAL'])assert.ok(watch.diagnostic(line));
-  assert.equal(watch.diagnostic('Started application'),false);
+  assert.ok(!watch.diagnostic('Started application'));
 });
 
 const sha='a'.repeat(64);
-const specimen={version:'2.8.37',archive:sha,exe:sha,kit:sha,child:sha,asar:sha,policy:sha};
+const specimen={version:'2.8.37',commit:'a'.repeat(40),archive:sha,exe:sha,kit:sha,child:sha,asar:sha,policy:sha};
 const native={exe:sha,launches:2,errors:[],cases:truth.expectedCases(),
   layouts:['light-grid','light-executive','light-landingzone','dark-grid','dark-executive','dark-landingzone'],
   screens:['light','dark'].map(theme=>({theme,width:1500,height:900,dpi:192,scale:2})),
   flags:['update-menu','dialogs','cancel','overwrite','folder','keyboard','persisted','gpu-default','clean-exit']};
-const coverage={total:400,controls:815,browserEvents:743,scriptOnly:71,indirect:1,simulated:23};
-const results={native,desktop:15,browser:400,coverage,kit:2,collector:1,vm:'Windows 11 Dev',run:'b'.repeat(32)};
+const coverage={total:605,controls:815,browserEvents:743,scriptOnly:71,indirect:1,simulated:23};
+const results={native,desktop:15,browser:605,coverage,kit:2,collector:1,host:'NASA',platform:'win32-x64',unit:564,bash:5,mutation:{killed:5,survived:1,total:6,noCoverage:0,timeout:0},terraform:true,workers:12,discovered:605,run:'b'.repeat(32)};
 
+// Covers: tests/rc/proof.cjs tests/rc/archive.cjs
 test('an exact archive cannot be represented by a typed digest or an earlier result',()=>{
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
   const record=proof.sign(specimen,results,privateKey);
+  assert.equal(record.data.schema,2);
+  assert.throws(()=>proof.verify({...record,data:{...record.data,schema:1}},specimen,publicKey));
   assert.equal(proof.verify(record,specimen,publicKey).exe,sha);
   assert.throws(()=>proof.verify(sha,specimen,publicKey));
   for(const key of Object.keys(specimen)){
@@ -145,7 +161,7 @@ test('an exact archive cannot be represented by a typed digest or an earlier res
 
 test('skipped, duplicate, mismatched, unmeasured and simulated evidence cannot pass',()=>{
   for(const invalid of [{desktop:14},{browser:72},{collector:0},{kit:1},{coverage:{...coverage,scriptOnly:0}},
-    {vm:'Windows 11'},{native:null}]){
+    {host:'Windows 11 Dev'},{discovered:606},{mutation:false},{terraform:false},{unit:0},{workers:2},{platform:'win32-arm64'},{native:null}]){
     assert.throws(()=>proof.validate(specimen,{...results,...invalid}));
   }
   for(const invalid of [{exe:'b'.repeat(64)},{flags:[]},{errors:['unexpected warning']},
@@ -156,6 +172,7 @@ test('skipped, duplicate, mismatched, unmeasured and simulated evidence cannot p
   }
 });
 
+// Covers: tests/rc/truth.cjs
 test('report key rejects a leaked instance, an unknown shown as zero and a false running state',()=>{
   const check=(scope,count,instances)=>truth.checkWorkbook(scope,[['EC2 Instances',count]],instances);
   const row=[0,0,0,'EC2','i-12345678',0,0,'stopped'];
@@ -163,6 +180,7 @@ test('report key rejects a leaked instance, an unknown shown as zero and a false
   check('222222222222','Unknown',[]);
   check('333333333333',0,[]);
   assert.throws(()=>check('222222222222',0,[]));
+  assert.throws(()=>check('111111111111',0,[row]));
   assert.throws(()=>check('333333333333',0,[row]));
   assert.throws(()=>check('all','1 (partial)',[[...row.slice(0,7),'running']]));
 });
@@ -182,4 +200,38 @@ test('archive rejects extra, duplicate, unencrypted and redirected files',()=>{
   }
   assert.throws(()=>archive.checkListing(listing(entries).replace('Encrypted = +','Encrypted = -'),entries));
   assert.throws(()=>archive.checkListing(listing(entries).replace('-rw','lrw'),entries));
+});
+
+// Covers: tests/rc/qualify.cjs tests/rc/proof.cjs
+test('a successful mutation command alone cannot qualify a candidate',()=>{
+  const report=statuses=>({files:{'src\\modules\\recovery-estimates.js':{mutants:statuses.map(status=>({status}))}}});
+  assert.deepEqual(checks.mutationResults(report(['Killed','Survived'])),
+    {total:2,killed:1,survived:1,timeout:0,noCoverage:0});
+  assert.throws(()=>checks.mutationResults(report(['Survived'])));
+  assert.throws(()=>checks.mutationResults(report([])));
+  assert.throws(()=>checks.mutationResults(report(['Killed','RuntimeError'])));
+  assert.throws(()=>checks.mutationResults({files:{}}));
+});
+
+// Covers: tests/rc/archive.cjs
+test('same version collector kit must contain current files regardless of ZIP metadata',async()=>{
+  const kit=(text,date,name='export-aws-data.sh')=>new JSZip().file(name,text,{date:new Date(date)})
+    .generateAsync({type:'nodebuffer'});
+  const current=await kit('new','2025-01-01'),stale=await kit('old','2025-01-01');
+  await archive.compareKit(await kit('new','2024-01-01'),current);
+  await assert.rejects(archive.compareKit(stale,current),/Stale engineer kit/);
+  await assert.rejects(archive.compareKit(await kit('new','2025-01-01','other.sh'),current));
+});
+
+// Covers: tests/rc/native.cjs tests/rc/desktop.ps1 tests/rc/windows.cjs tests/rc/dialog.ps1
+test('failed connection still closes the test launcher and dialogs stay scoped to its PID',async()=>{
+  let stopped=0;
+  const start=async()=>{throw Error('No private automation port')};
+  const stop=async()=>{stopped++};
+  await assert.rejects(portable.runSession(start,stop),/No private automation port/);
+  assert.equal(stopped,1);
+  const source=file=>fs.readFileSync('tests/rc/'+file,'utf8');
+  assert.match(source('desktop.ps1'),/finally\s*\{[\s\S]*taskkill.exe \/PID \$launcher.Id \/T/);
+  assert.match(source('windows.cjs'),/MAPPER_LAUNCHER:String\(launcher\.pid\)/);
+  assert.match(source('dialog.ps1'),/MAPPER_LAUNCHER/);
 });

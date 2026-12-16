@@ -1,12 +1,11 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
-const os=require('node:os');
 const assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
 const {extractFile}=require('@electron/asar');
 const {version,build}=require('../../package.json');
-const {policy}=require('./proof.cjs');
+const {revision}=require('./proof.cjs');
 const name=build.productName+' '+version+'.exe';
 const kit='aws-mapper-export-kit.zip';
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
@@ -14,10 +13,7 @@ const digest=file=>sha(fs.readFileSync(file));
 
 function tool(){
   if(process.env.SEVEN_ZIP)return process.env.SEVEN_ZIP;
-  const cache=path.join(os.homedir(),'Library/Caches/electron-builder/7zip@1.0.0');
-  const entry=fs.existsSync(cache)&&fs.readdirSync(cache,{withFileTypes:true})
-    .find(e=>e.isDirectory()&&e.name.startsWith('7zip-darwin-'+process.arch+'-'));
-  return entry?path.join(cache,entry.name,'bin','7zz'):'7zz';
+  return path.join(process.env.ProgramFiles,'7-Zip','7z.exe');
 }
 
 function zip(args,input){
@@ -47,7 +43,8 @@ function open(base,dir){
   const archive=location(base);
   const password=path.join(base,'Private','password.txt');
   for(const f of [archive,password])assert.ok(fs.lstatSync(f).isFile(),'Expected regular handoff file');
-  assert.equal(fs.statSync(password).mode&0o077,0,'Keep password.txt private');
+  if(process.platform==='win32')require('./permissions.cjs').check(path.join(base,'Private'));
+  else assert.equal(fs.statSync(password).mode&0o077,0,'Keep password.txt private');
   const input=fs.readFileSync(password);
   assert.ok(input.toString().trim().length>0);
   const before=digest(archive);
@@ -75,20 +72,38 @@ function assetsFor(html){
   return assets;
 }
 
-function inspect(dir,identity){
+async function kitMembers(bytes){
+  const zip=await require('../../libs/jszip.min.js').loadAsync(bytes,{checkCRC32:true});
+  const members=[];
+  for(const [name,item] of Object.entries(zip.files)){
+    if(item.dir)continue;
+    if(item.unsafeOriginalName)assert.equal(name,item.unsafeOriginalName);
+    members.push([name,sha(await item.async('nodebuffer'))]);
+  }
+  assert.ok(members.length,'Empty collector kit');
+  return members.sort();
+}
+
+async function compareKit(embedded,built){
+  assert.deepEqual(await kitMembers(embedded),await kitMembers(built),'Stale engineer kit');
+}
+
+async function inspect(dir,identity){
   const payload=path.join(dir,'app-64.7z'),asar=path.join(dir,'app.asar');
   extract(path.join(dir,name),'$PLUGINSDIR/app-64.7z',payload);
   const child=extract(payload,build.productName+'.exe',path.join(dir,'child.exe'));
   const app=extract(payload,'resources/app.asar',asar);
   assert.equal(JSON.parse(extractFile(asar,'package.json')).version,version);
-  assert.equal(sha(extractFile(asar,'dist/'+kit)),identity.kit,'Wrong collector kit');
+  const embedded=extractFile(asar,path.join('dist',kit));
+  assert.equal(sha(embedded),identity.kit,'Wrong collector kit');
+  await compareKit(embedded,fs.readFileSync(path.join('dist',kit)));
   for(const file of assetsFor(fs.readFileSync('index.html','utf8'))){
-    assert.equal(sha(extractFile(asar,file)),digest(file),'Candidate differs from '+file);
+    assert.equal(sha(extractFile(asar,path.normalize(file))),digest(file),'Candidate differs from '+file);
   }
   for(const file of ['check-aws-access.ps1','export-aws-data.ps1','export-aws-data.sh']){
     assert.equal(sha(zip(['e','-so',payload,'resources/app.asar.unpacked/scripts/'+file])),digest('scripts/'+file));
   }
-  return {...identity,child,asar:app,version,policy:policy()};
+  return {...identity,child,asar:app,...revision()};
 }
 
-module.exports={open,inspect,assetsFor,checkListing,digest,location,name,kit,zip};
+module.exports={compareKit,open,inspect,assetsFor,checkListing,digest,location,name,kit,zip};

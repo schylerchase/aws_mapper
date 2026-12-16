@@ -37,7 +37,7 @@
     "test:all": "npm run test:web:full",
     "test:packaged": "node scripts/test-packaged.cjs",
     "test:contrast": "npm run build:web && playwright test tests/app-contrast.spec.js --retries=0",
-    "test:parallels": "node tests/parallels/run.cjs",
+    "qa:import": "node scripts/local-qa.cjs import",
     "test:portable": "node tests/electron/portable.cjs",
     "test:win:x64": "npm run test:web:full && npm run build:win && node scripts/test-packaged.cjs \"dist/win-unpacked/AWS Network Mapper.exe\"",
     "test:release:win": "node tests/rc/cli.cjs qualify",

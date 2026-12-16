@@ -32,10 +32,12 @@ test('comments, placeholders, skipped tests, fixtures and deletions cannot satis
   assert.throws(()=>checkChanges([app,spec('',good)]),/feature.js/);
 });
 
+// Covers: scripts/required-tests.cjs
 test('the policy covers UI, desktop, build, collection scripts and automation, including new folders',()=>{
   const paths=['index.html','main.js','src/styles/main.css','build.js','scripts/collect.ps1',
     'scripts/collect.sh','tools/filter.py','new/engine.go','.githooks/pre-commit',
-    'tests/parallels/run.cjs','.github/workflows/ci.yml','package.json'];
+    'tests/rc/qualify.cjs','tests/rc/nasa.ps1','.github/workflows/ci.yml','package.json'];
+  assert.throws(()=>checkChanges([{path:'tests/rc/cli.cjs'}]),/Missing tests for tests\/rc\/cli/);
   for(const path of paths)assert.throws(()=>checkChanges([{path}]),/Missing tests/);
   checkChanges(['README.md','docs/usage.md','dist/core.bundle.js','package-lock.json'].map(path=>({path})));
   const after='// Covers: '+paths.join(' ')+"\ntest('ui',async()=>{await expect(page.locator('button')).toBeVisible()})";

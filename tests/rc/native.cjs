@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {spawn}=require('node:child_process');
+const {spawn,execFileSync}=require('node:child_process');
 const {once}=require('node:events');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {chromium,expect}=require('@playwright/test');
@@ -178,6 +178,27 @@ async function exercise(s,theme,evidence){
   assert.equal(await native(launcher,'clear'),dpi);
 }
 
+async function runSession(start,stop){
+  try{await start();}
+  finally{await stop();}
+}
+
+async function shutdown(browser,launcher,exited){
+  try{
+    if(browser){
+      for(const page of browser.contexts()[0]?.pages()||[])await page.close();
+      await browser.close();
+      if(launcher.exitCode===null)await Promise.race([exited,sleep(15000,null,{ref:false})]);
+      assert.equal(launcher.exitCode,0,'Portable launcher did not exit cleanly');
+    }
+  }finally{
+    if(launcher.pid&&launcher.exitCode===null&&launcher.signalCode===null){
+      execFileSync('taskkill.exe',['/PID',String(launcher.pid),'/T','/F'],{timeout:15000,windowsHide:true});
+      await exited;
+    }
+  }
+}
+
 async function withPortable(env,profile,work){
   assert.equal(hash(),PORTABLE_SHA256);
   const portFile=path.join(profile,'DevToolsActivePort');
@@ -186,22 +207,18 @@ async function withPortable(env,profile,work){
     '--user-data-dir='+profile],{env,stdio:['ignore','pipe','pipe']});
   const watch=monitor(launcher);
   const exited=once(launcher,'close');
-  const browser=await connect(launcher,portFile);
-  try{
+  let browser;
+  await runSession(async()=>{
+    browser=await connect(launcher,portFile);
     const session=await startup(browser,launcher,watch);
     await work(session);
     await session.review(session.page);
-  }finally{
-    for(const page of browser.contexts()[0]?.pages()||[])await page.close();
-    await browser.close();
-    if(launcher.exitCode===null)await Promise.race([exited,sleep(15000,null,{ref:false})]);
-    assert.equal(launcher.exitCode,0,'Portable launcher did not exit cleanly');
-  }
+  },()=>shutdown(browser,launcher,exited));
   watch.check();
   assert.equal(hash(),PORTABLE_SHA256);
 }
 
-module.exports={withPortable};
+module.exports={withPortable,runSession};
 
 async function main(){
   assert.equal(process.platform,'win32');

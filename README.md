@@ -113,58 +113,45 @@ In a trusted checkout containing `.githooks`, use a current Node.js 22 release, 
 
 Every implementation change needs a new or updated automated test in the same change. Put a line such as `// Covers: src/modules/report-html.js src/styles/main.css` immediately above the relevant `test(...)`. Name exact repository paths separated by spaces. Add or change a direct `assert` or Playwright `expect` check inside a runnable `test(...)` callback. Document the expected outcome and show that breaking it fails the test. A reviewer checks that the assertion actually exercises each named change.
 
-The rule compares the index before commit, each destination before push (new branches use the common ancestor with local `origin/main`), and the PR against its common ancestor with the target branch. GitHub also checks pushes to the main branches against their prior revision. It recognizes top-level browser specs, unit tests, the two collector tests and the packaged desktop suite. Test fixtures, test helpers, documentation, static image/font assets, generated JS bundles and the lockfile cannot satisfy the rule by themselves. The Windows runner under `tests/parallels` is implementation code.
+The rule compares the index before commit, each destination before push (new branches use the common ancestor with local `origin/main`), and the PR against its common ancestor with the target branch. GitHub also checks pushes to the main branches against their prior revision. It recognizes top-level browser specs, unit tests, the two collector tests and the packaged desktop suite. Test fixtures, test helpers, documentation, static image/font assets, generated JS bundles and the lockfile cannot satisfy the rule by themselves. The candidate runner under `tests/rc` is implementation code.
 
 Run `npm run test:contrast` for both themes. The suite checks the landing page, settings, workspace, help, export menus, infrastructure options, details, all dashboard tabs, report preview and saved HTML. It also measures Grid, Hub-Spoke and Executive diagrams and their exported labels. Check the per-screen JSON in Playwright output for measurements and inconclusive results. Manually inspect images, overlays and states that automation cannot measure.
 
-- **Commit** checks staged whitespace, builds the staged web app and runs all unit tests, including report accuracy.
-- **Push** runs `npm run test:all` for each distinct outgoing file tree. This includes report downloads, account changes, simulated display scaling and strict UI checks. It also runs the simulated collector for the host (Bash with jq on macOS and Linux, PowerShell 7 on Windows) and the recovery-estimate mutation test. A nonzero exit blocks the operation. Surviving mutations are reported for review. Deletion-only pushes need no build.
+- **Commit** checks staged whitespace, test links and version consistency.
+- **Transfer** uses a dedicated `qa/nasa-*` branch. The hook checks the outgoing changes, then allows this destination to carry the unqualified revision. This push alone does not start Windows. Direct Codex Remote to run that exact commit in NASA's isolated workspace. There is no polling service.
+- **Other pushes** require an imported NASA signature for each exact outgoing commit. Version tags must match the signed version. A missing result or changed revision blocks the push. Deletion-only updates do not require a build. GitHub's independent Linux and Windows PR checks still apply.
 
-Tests use temporary copies and the checkout's installed dependencies. Refresh dependencies when the lockfile changes. On failure, inspect the printed folder for test results, correct the files, then retry. For a failed push, include the correction in a commit before retrying. To run just the staged checks manually, use `git hook run pre-commit`.
+Keep the public Ed25519 verification value from NASA's `verification.pub` in this checkout's `mapper.nasaPublicKey` Git setting and the GitHub repository variable `MAPPER_NASA_PUBLIC_KEY`. Import only the signed result with `npm run qa:import -- "<path-to-NASA.json>"` or through standard input. Never copy the private signing key. The Dev VM is for manual use only.
 
-GitHub runs independent Linux and Windows checks, including Terraform validation and packaged Windows tests. Before distributing to engineers, run the automated usability and report checks with synthetic data and verify the exact portable EXE in the handoff on Windows x64. See [Windows release candidates](#windows-release-candidates).
+Use the [engineer exercise](tests/fixtures/REPORT-CHECK.md) for an optional walkthrough with the synthetic project.
 
-Use the [engineer exercise](tests/fixtures/REPORT-CHECK.md) for an optional usability walkthrough with the synthetic project.
+### Inspecting NASA checks
 
-### Local Windows checks on an Apple silicon Mac
+NASA builds the web app and runs unit, collector, Terraform, mutation and Playwright checks. The strict browser run compares against saved screenshots with updates disabled. On Windows the visual suite includes all nine dashboard tabs, a selected database in its hosting subnet, and the load balancer drawer.
 
-Use a dedicated, trusted Windows 11 ARM VM named `Windows 11 Dev` with Parallels Tools, a signed-in desktop and network access for test dependencies. The runner copies its own files to the guest temporary directory and does not require a shared folder. If you use a share, keep it separate from credentials and release archives. In a trusted checkout, install the local hooks described above. Find the Dev UUID with `prlctl list -a -o uuid,name,status` and replace the entire example value below, keeping the braces. These settings apply only to this checkout.
-
-```sh
-git config --local mapper.parallelsVm '{DEV-VM-UUID}'
-npm run test:parallels
-```
-
-The manual command builds a temporary unsigned x64 portable EXE from the working copies of Git-tracked inputs. Stage new inputs before testing. It downloads a checksum-pinned Windows Node runtime, uses the locked npm dependencies and transfers a temporary bundle through Parallels. It prints the launcher SHA-256, verifies the running program and app archive, checks launch and relaunch, runs the packaged desktop workflows, and tests a focused set of browser scenarios against the same build's staged web files. These cover report scope, downloads, file feedback, editable diagrams and display scaling in both themes. Test folders are removed after each run. No handoff archive or password is needed.
-
-To require this check on every outgoing tree after the host checks, enable the following options. The first line permits starting a stopped Dev VM. Leave it out if you prefer to start Windows yourself. Sign in if prompted. A VM that was already running stays running. For a VM started by the test, the runner requests a normal shutdown only when it can confirm a single idle session and no visible app windows.
-
-```sh
-git config --local mapper.parallelsAutoStart true
-git config --local mapper.parallelsPrePush true
-```
-
-The check blocks the push on a missing or mismatched VM, setup failure, failed test or missing required evidence. To return to manual Windows checks, run `git config --local mapper.parallelsPrePush false`. The host suite still runs. Keep both GitHub PR checks and the final native x64 test. Windows 11 Dev runs the x64 app under ARM emulation.
-
-### Verifying a local build
-
-Run `npm run test:web:full` from the checkout to build the web app, run the unit tests, and exercise the synthetic workflows in Playwright. The strict browser run compares against saved screenshots with updates disabled. On Windows the visual suite includes all nine dashboard tabs, a selected database in its hosting subnet, and the load balancer drawer.
-
-Open `test-results/ui-coverage/control-outcomes.md` to see each control, expected result, passing scenario and assertion location. The gate requires the control’s own action before its expected assertion and reports unverified outcomes individually. `test-results/ui-coverage/feature-verification.md` summarizes the broader workflows. `test-results/ui-coverage/control-coverage.json` contains the detailed evidence. `controls` lists interactions. `outcomes.workflows` names the expected user-visible result and its passing test. `outcomes.placements` checks each expanded card family in Grid and Hub-Spoke. `outcomes.visuals` lists the screenshot comparisons. Failed browser tests also retain a screenshot and Playwright action trace in the output directory. A new dashboard or a declared or observed map card family without an outcome check fails the strict run.
+During the run, open `test-results/ui-coverage/control-outcomes.md` to see each control, expected result, passing scenario and assertion location. The gate requires the control’s own action before its expected assertion and reports unverified outcomes individually. `test-results/ui-coverage/feature-verification.md` summarizes the broader workflows. `test-results/ui-coverage/control-coverage.json` contains the detailed evidence. `controls` lists interactions. `outcomes.workflows` names the expected user-visible result and its passing test. `outcomes.placements` checks each expanded card family in Grid and Hub-Spoke. `outcomes.visuals` lists the screenshot comparisons. Failed browser tests also retain a screenshot and Playwright action trace in the output directory. A new dashboard or a declared or observed map card family without an outcome check fails the strict run.
 
 For map selection changes, put the same resource in two subnets and use separate records with the same display name. Click each placement and check the visible highlight, the full record, and where Back returns. For a visual failure, inspect the expected, actual, and diff images before accepting a reference change.
 
 ### Windows release candidates
 
-Every portable candidate must pass on the pinned **Windows 11 Dev** VM. From the Mac, choose one command.
+Every portable candidate must pass on **NASA**, the designated Windows x64 desktop. Use the signed-in account with PowerShell 7, Windows PowerShell, Git for Windows with Bash, jq, Node.js, Terraform and 7-Zip. The per-user `%LOCALAPPDATA%\NasaQA` folder holds the trusted cleanup wrapper `Invoke-NasaQa.ps1`, protected signing keys and a reviewed copy of `tests/rc/nasa.ps1` named `Invoke-MapperRelease.ps1`. Install updates from the approved transfer commit and check the script against that revision before use.
 
-- `npm run rc:create -- "<new-folder>"` builds and encrypts a new candidate in a temporary directory. Supply a versioned EXE as the second argument to package an existing Windows x64 build. The destination appears only after all checks pass.
-- `npm run test:handoff -- "<existing-folder>"` tests the EXE extracted from `Send/<folder-name>.7z` using `Private/password.txt`. The equivalent command is `npm run test:release:win -- "<existing-folder>"`. Keep the password on the Mac.
-- `npm run rc:verify -- "<folder>"` reopens the archive and verifies the signed result in `Private/Windows-Dev.json`. Requalify after a change to the archive, app or tests. Only share the encrypted archive with the intended recipients. Keep the private folder and local signing key private.
+```powershell
+$runner = Join-Path $env:LOCALAPPDATA 'NasaQA\Invoke-MapperRelease.ps1'
+& $runner -Commit $commit -Mode create -Folder $folder -Workers 24
+& $runner -Commit $commit -Mode verify -Folder $folder
+```
 
-The Mac runs the project suite. Dev starts the extracted portable EXE with an isolated profile and default graphics settings. It checks Windows dialogs, saved files, reopening, display scale, theme persistence, warnings and reports in both themes. Additional checks run against the packaged app extracted by the launcher, including an offline PowerShell collection with simulated AWS responses. Browser checks cover additional screens, contrast and injected failures. Browser events, scripted clicks and indirect observations are counted separately. These checks do not certify every button, a live account, or the Setup installer.
+Use the full approved commit hash and a new local folder outside the temporary job. Use 24 browser workers on a dedicated host or 12 when shared. Each run clones the pinned commit in a disposable directory. Automatic cleanup removes temporary dependencies, test profiles, extracted files and build outputs on success or failure. The wrapper retains evidence separately. Only a successful run followed by cleanup places `Private\NASA.json` in the candidate folder.
 
-A pre-push build, `npm run test:portable`, and the hosted `npm run test:win:x64` are separate checks. For publication, use the Windows build from the successful original GitHub workflow run on the release commit. Qualify that EXE inside the archive locally. Configure `MAPPER_DEV_PUBLIC_KEY` from the **public** verification file under the local Git directory's `mapper-dev-qa` folder. Dispatch the release workflow from the corresponding tag with the original run ID and the compact signed JSON. The job verifies the public signature and exact portable hash before publishing original artifacts. Never submit the password, archive, signing key or private logs.
+- `npm run rc:create -- "<new-folder>"` builds and encrypts a new candidate from the pinned checkout on NASA. An optional second argument supplies an existing portable EXE instead of rebuilding it.
+- `npm run test:handoff -- "<folder>"` or `npm run test:release:win -- "<folder>"` runs the full suite again on the existing encrypted archive. The installed command uses `-Mode qualify`.
+- `npm run rc:verify -- "<folder>"` reopens `Send\<folder-name>.7z` and checks its contents against the signature and revision. A folder or archive alone never means QA passed. Run this final check before distribution. Keep the archive, password and signing key on NASA during QA.
+
+The runner launches the extracted portable EXE with isolated profiles and checks native dialogs, the update menu, relaunch, scale, theme persistence and exported reports. Other desktop tests use the payload from that launcher. Collector tests use synthetic AWS responses. The broader browser suite measures contrast, workflows and injected failures. Its interaction report distinguishes browser events, scripted clicks and indirect observations. The results apply to the portable app and the scenarios recorded.
+
+For publication, use `-SourceExe` with the original portable EXE from the successful GitHub build of the release commit. Qualify that exact file inside the archive on NASA. Dispatch the release workflow from the corresponding tag with the original run ID and the compact signed JSON as `nasa_receipt`. It verifies the public signature and exact portable hash before publishing the original artifacts. Never submit the password, archive, private key or private logs.
 
 
 `npm run test:findings` checks known healthy, failing and unavailable evidence through folder import, the live findings and posture screens, and downloaded reports. It also replaces a successful synthetic collection with an access-denied run and then restores it. The collector uses a local simulated AWS CLI.
