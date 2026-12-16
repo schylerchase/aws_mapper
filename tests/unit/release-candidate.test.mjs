@@ -253,3 +253,23 @@ test('NASA requires the exact full hostname even when Windows truncates the shor
   assert.equal(run('ABCDEFGHIJKLMNOX','ABCDEFGHIJKLMNO'),1);
   assert.equal(run('ABCDEFGHIJKLMNOP','WRONG'),1);
 });
+
+// Covers: tests/rc/nasa.ps1
+test('the cleanup wrapper cannot redirect the candidate into its results directory',()=>{
+  const source=fs.readFileSync('tests/rc/nasa.ps1','utf8').replaceAll('\r\n','\n');
+  const invocation=source.slice(source.indexOf('$runCandidate='),source.indexOf('if (!$candidateState.evidence'));
+  assert.match(invocation,/\.GetNewClosure\(\)\s+& \$runner -Run \$runCandidate/);
+  if(process.platform!=='win32')return;
+  const script=[
+    "$ErrorActionPreference='Stop'",
+    "$Commit='trusted'; $Mode='create'; $Folder='new candidate'; $Workers=24; $SourceExe='portable'",
+    '$candidateState=@{}',
+    "$runner={param($Run) $folder='Results'; & $Run 'scratch' 'logs'}",
+    '$candidateTask={param($temp,$logs,$revision,$action,$folder,$number,$source)',
+    "if((@($temp,$logs,$revision,$action,$folder,$number,$source) -join '|') -cne 'scratch|logs|trusted|create|new candidate|24|portable'){exit 1}}",
+    invocation,
+    "if($candidateState.scratch -ne 'scratch' -or $candidateState.evidence -ne 'logs'){exit 1}"
+  ].join('\n');
+  const run=spawnSync('pwsh.exe',['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',timeout:20000});
+  assert.equal(run.status,0,run.stderr);
+});

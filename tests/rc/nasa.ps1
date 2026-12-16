@@ -58,13 +58,15 @@ $candidateTask={
 $candidateState=@{}
 $lock=[IO.File]::Open((Join-Path $homeQA 'candidate.lock'),'OpenOrCreate','ReadWrite','None')
 try {
-  & $runner -Run {
+  # Capture launcher inputs before the cleanup wrapper defines its own $folder.
+  $runCandidate={
     param($scratch,$evidence)
     $candidateState.evidence=$evidence
     $candidateState.scratch=$scratch
     & pwsh.exe -NoProfile -NonInteractive -Command $candidateTask -Args $scratch,$evidence,$Commit,$Mode,$Folder,$Workers,$SourceExe
     if ($LASTEXITCODE) { throw 'NASA release checks failed' }
-  }
+  }.GetNewClosure()
+  & $runner -Run $runCandidate
   if (!$candidateState.evidence -or (Test-Path -LiteralPath $candidateState.scratch)) { throw 'NASA cleanup incomplete' }
   if ($Mode -ne 'verify') {
     $result=Join-Path $candidateState.evidence 'NASA.pending.json'
