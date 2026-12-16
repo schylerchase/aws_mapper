@@ -116,7 +116,12 @@ for(const [layout,scheme] of [['grid','dark'],['landingzone','light']]){
       const footer=await bounds(page.locator('#statsBar'));
       expect(clip.y+clip.height,'the toolbar must not cover the selected placement').toBeLessThan(footer.top);
       const screenshot={maxDiffPixels:80,animations:'disabled'};
-      await expect(page).toHaveScreenshot('selected-lower-subnet.png',{...screenshot,clip});
+      const labels=page.locator('#mapSvg .map-root text').filter({hasText:/^(UNKNOWN|AZ: 1B)$/i});
+      const opacity=await labels.evaluateAll(nodes=>nodes.filter(n=>n.getBoundingClientRect().width>0)
+        .map(n=>getComputedStyle(n).opacity));
+      expect(opacity.length).toBeGreaterThanOrEqual(3);
+      expect([...new Set(opacity)]).toEqual(['1']);
+      await expect(page).toHaveScreenshot('selected-lower-subnet-contrast.png',{...screenshot,clip});
       await expect(panel).toHaveScreenshot('selected-rds-drawer.png',screenshot);
       await recordVisualComparison(test.info(),'map/selected-copy');
       await recordVisualComparison(test.info(),'drawer/RDS');

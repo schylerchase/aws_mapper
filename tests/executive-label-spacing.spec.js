@@ -6,6 +6,10 @@ function inspectLabels(svg){
   const bounds=el=>el.getBoundingClientRect(), tolerance=0.5;
   const overlaps=(a,b)=> Math.min(a.right,b.right)-Math.max(a.left,b.left)>tolerance &&
     Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>tolerance;
+  function checkInside(name,inner,outer){
+    const excess=[outer.left-inner.left,outer.top-inner.top,inner.right-outer.right,inner.bottom-outer.bottom];
+    if(excess.some(n=>n>tolerance))failures.push(name+' overflow (left/top/right/bottom) '+excess.join('/'));
+  }
   const texts=[...svg.querySelectorAll('.map-root text')];
   const boxes=texts.map(bounds);
   texts.forEach((el,i)=>{
@@ -16,9 +20,11 @@ function inspectLabels(svg){
     if(bar && overlaps(boxes[i],bounds(bar)))failures.push(el.textContent+' overlaps its resource bar');
     const frame=owner?.querySelector(':scope > rect');
     if(!frame)return;
-    const label=boxes[i], container=bounds(frame);
-    if(label.left<container.left-tolerance||label.top<container.top-tolerance||
-       label.right>container.right+tolerance||label.bottom>container.bottom+tolerance)failures.push(el.textContent+' outside its panel');
+    checkInside(el.textContent,boxes[i],bounds(frame));
+    if(owner.dataset.mapAction==='vpc-total'){
+      const card=owner.closest('.exec-card').querySelector(':scope > rect');
+      checkInside(el.textContent+' badge',bounds(frame),bounds(card));
+    }
   });
   return failures;
 }
@@ -29,10 +35,13 @@ async function checkScale(page,steps,expected){
   await expect.poll(()=>page.locator('#mapSvg').evaluate(inspectLabels)).toEqual([]);
 }
 
+// Covers: src/modules/executive-layout.js src/app-core.js
 test('Executive keeps dense card labels and totals separate throughout text resizing',async({page})=>{
+  test.setTimeout(90000);
   await loadDemo(page);
   await page.getByRole('button',{name:'Executive',exact:true}).click();
   await expect(page.locator('.exec-card')).toHaveCount(12);
+  await expect(page.locator('.exec-card [data-map-action="vpc-total"]')).toHaveCount(12);
   await expect(page.locator('#mapSvg')).not.toHaveClass(/map-rendering|map-moving/);
   const transform=()=>page.locator('.map-root').getAttribute('transform');
   const camera=await transform();

@@ -116,6 +116,7 @@ for(const theme of ['light','dark'])test.describe('App contrast '+theme,()=>{
     expect(png).toMatch(/^data:image\/png;base64,/);
     const result=await page.evaluate(diagramContrast,png);
     expect(result.failures,'live, preview, downloaded PNG ratios').toEqual([]);
+    expect(result.previewLabels,'visible preview labels').toEqual(result.labels);
     expect(result.labels).toEqual(expect.arrayContaining(cases[0].expected.vpcs));
     if(layout!=='executive'){
       expect(result.labels).toEqual(expect.arrayContaining(['PUBLIC','PRIVATE','No resources mapped']));
@@ -125,7 +126,6 @@ for(const theme of ['light','dark'])test.describe('App contrast '+theme,()=>{
       'vpc-hub','vpc-spoke','vpc-isolated','tgw-transit','tgw-backup','3 listed'
     ]));
     expect(result.labels.filter(name=>name==='TGW')).toHaveLength(3);
-    expect(result.previewLabels).toEqual(result.labels);
     const blank=await page.evaluate(()=>{
       const c=document.createElement('canvas');
       const label=document.querySelector('.exec-card text');

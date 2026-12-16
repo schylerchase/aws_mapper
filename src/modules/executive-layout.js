@@ -28,6 +28,14 @@ function wrapName(value,available,measure){
   return lines.length?lines:[''];
 }
 
+function totalBadgeHeight(scale){
+  const canvas=document.createElement('canvas').getContext('2d');
+  canvas.font='700 '+10*scale+'px "Segoe UI",system-ui,sans-serif';
+  const metrics=canvas.measureText('0123456789 listed');
+  const height=metrics.fontBoundingBoxAscent+metrics.fontBoundingBoxDescent;
+  return Math.ceil(Math.max(10*scale,Number.isFinite(height)?height:14*scale))+6;
+}
+
 function cardLayout(stats,scale,measure){
   const barLabelWidth=Math.max(52,20+Math.max(0,...stats.flatMap(s=>s.bars.map(b=>measure(b.label,10)))));
   const valueWidth=Math.max(20,6+Math.max(0,...stats.flatMap(s=>s.bars.map(b=>measure(b.resources.length,10,600)))));
@@ -40,8 +48,9 @@ function cardLayout(stats,scale,measure){
   });
   const line=Math.ceil(16*scale), header=Math.max(32,Math.max(1,...names.map(n=>n.length))*line+10);
   const metadata=Math.max(24,Math.ceil(12*scale)+10), row=Math.max(16,Math.ceil(12*scale)+5);
-  const footer=Math.max(26,Math.ceil(10*scale)+10);
-  return {width,names,line,header,metadata,row,footer,barLabelWidth,valueWidth,
+  const badgeHeight=totalBadgeHeight(scale);
+  const footer=Math.max(26,badgeHeight+4);
+  return {width,names,line,header,metadata,row,footer,badgeHeight,barLabelWidth,valueWidth,
     height:Math.max(220,header+metadata+4+Math.max(0,...stats.map(s=>s.bars.filter(b=>b.resources.length).length))*row+footer+8)};
 }
 

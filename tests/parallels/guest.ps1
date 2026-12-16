@@ -22,6 +22,38 @@ if($LASTEXITCODE){throw 'Runtime extraction failed'}
 npm.cmd ci --cache .\npm-cache --ignore-scripts --no-audit --no-fund --loglevel=error
 if($LASTEXITCODE){throw 'Guest dependency setup failed'}
 
+# Stage: Native
+$env:MAPPER_CHILD=$childHash
+$env:MAPPER_ASAR=$asarHash
+$env:PORTABLE_PROFILE=Join-Path $d 'release-profile'
+$env:AWS_CONFIG_FILE=Join-Path $d 'no-config'
+$env:AWS_SHARED_CREDENTIALS_FILE=Join-Path $d 'no-creds'
+$env:AWS_SDK_LOAD_CONFIG='0'
+Confirm-FileHash $env:EXE $env:PORTABLE_SHA256
+node.exe tests/rc/native.cjs
+if($LASTEXITCODE){throw 'Archived EXE failed native acceptance'}
+Confirm-FileHash $env:EXE $env:PORTABLE_SHA256
+
+# Stage: Collector
+$env:MAPPER_RC_SCAN='1'
+$env:MAPPER_CHILD=$childHash
+$env:MAPPER_ASAR=$asarHash
+Confirm-FileHash $env:EXE $env:PORTABLE_SHA256
+Confirm-FileHash '.\pwsh.zip' '1820febe6f9567c8bab21be601dacb902777c1185e1beb81843c3a6f902d6b9d'
+New-Item -ItemType Directory -Path .\pwsh -Force | Out-Null
+tar.exe -xf pwsh.zip -C pwsh
+if($LASTEXITCODE){throw 'PowerShell setup failed'}
+$env:Path=(Join-Path $d 'pwsh')+';'+$env:Path
+node.exe --test --test-reporter=tap tests/electron/collector.test.cjs | Tee-Object -FilePath collector.tap
+if($LASTEXITCODE){throw 'Offline collector failed'}
+$tap=Get-Content -LiteralPath collector.tap -Raw
+if($tap -notmatch '(?m)^# pass 1\s*$' -or $tap -notmatch '(?m)^# skipped 0\s*$'){throw 'Missing collector test'}
+
+node.exe --test --test-reporter=tap tests/collector/powershell.test.cjs | Tee-Object -FilePath kit.tap
+if($LASTEXITCODE){throw 'Standalone PowerShell kit failed'}
+$kit=Get-Content -LiteralPath kit.tap -Raw
+if($kit -notmatch '(?m)^# pass 2\s*$' -or $kit -notmatch '(?m)^# skipped 0\s*$'){throw 'Missing kit tests'}
+
 # Stage: Portable
 function Save-RunningPayload {
   $limit=[DateTime]::UtcNow.AddSeconds(90)
@@ -70,8 +102,11 @@ function Test-Desktop {
     Tee-Object -FilePath desktop.tap
   if($LASTEXITCODE){throw 'Desktop checks failed'}
   $tap=Get-Content -LiteralPath desktop.tap -Raw
-  if($tap -notmatch '(?m)^# pass (\d+)\s*$' -or [int]$Matches[1] -lt 14 -or $tap -notmatch '(?m)^# skipped 0\s*$'){
+  if($tap -notmatch '(?m)^# pass (\d+)\s*$' -or [int]$Matches[1] -lt 15 -or $tap -notmatch '(?m)^# skipped 0\s*$'){
     throw 'Missing or skipped desktop checks'
+  }
+  if($tap -notmatch '(?m)^\s*ok \d+ - portable Tools menu explains replacement without checking for updates\s*$'){
+    throw 'Missing portable update menu result'
   }
 }
 
@@ -82,6 +117,11 @@ function Test-Reports {
   $env:PLAYWRIGHT_BROWSERS_PATH=Join-Path $d 'browsers'
   node.exe node_modules/playwright/cli.js install chromium --only-shell
   if($LASTEXITCODE){throw 'Chromium setup failed'}
+  if($env:MAPPER_RELEASE -eq 'yes'){
+    node.exe tests/rc/full-ui.cjs
+    if($LASTEXITCODE){throw 'Full Windows browser suite failed'}
+    return
+  }
   $env:AWS_MAPPER_REQUIRE_UI_COVERAGE='1'
   $env:AWS_MAPPER_LIVE_WORKSPACE='1'
   $env:PLAYWRIGHT_JSON_OUTPUT_FILE=Join-Path $d 'browser.json'

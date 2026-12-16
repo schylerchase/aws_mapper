@@ -156,12 +156,33 @@ test('packaged Windows Electron workflows', {skip: !exe, timeout: 420000}, async
   const inventory = await createInventory(root);
   const win = process.env.SystemRoot || 'C:\\Windows';
   const env = { ...process.env, PATH: [path.join(win, 'System32'), win].join(path.delimiter) };
+  env.PORTABLE_EXECUTABLE_FILE = exe;
   const app = await _electron.launch({ executablePath: exe, timeout: 30000, env,
     args: ['--user-data-dir=' + path.join(root, 'profile'), '--disable-gpu', '--proxy-server=127.0.0.1:9'] });
   try {
-    await app.evaluate(({ app }) => {
-      const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json');
-      load('electron-updater').autoUpdater.checkForUpdates = async () => null;
+    await t.test('portable Tools menu explains replacement without checking for updates', async () => {
+      const result = await app.evaluate(async ({app, Menu, dialog}) => {
+        const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json');
+        const updater = load('electron-updater').autoUpdater;
+        const messages = [];
+        let checks = 0;
+        const count = () => checks++;
+        const original = dialog.showMessageBox;
+        updater.on('checking-for-update', count);
+        dialog.showMessageBox = async (_, options) => { messages.push(options.message); return {response:0}; };
+        try {
+          const tools = Menu.getApplicationMenu().items.find(item => item.label === 'Tools');
+          tools.submenu.items.find(item => item.label === 'Check for Updates...').click();
+          await new Promise(resolve => setTimeout(resolve, 6500));
+          return {checks, messages};
+        } finally {
+          dialog.showMessageBox = original;
+          updater.removeListener('checking-for-update', count);
+        }
+      });
+      assert.equal(result.checks, 0);
+      assert.equal(result.messages.length, 1);
+      assert.match(result.messages[0], /portable copy.*replace the EXE/i);
     });
     const page = await app.firstWindow();
     await page.waitForLoadState('domcontentloaded');

@@ -65,6 +65,15 @@ if(Test-Path -LiteralPath $d){
       Start-Sleep -Seconds 2
     }
   }
+  foreach($item in Get-ChildItem -LiteralPath $d -Force | Where-Object Name -ne 'owner'){
+    for($n=0;$n -lt 10 -and (Test-Path -LiteralPath $item.FullName);$n++){
+      try {Remove-Item -LiteralPath $item.FullName -Recurse -Force}
+      catch {
+        if($n -eq 9){throw}
+        Start-Sleep -Seconds 2
+      }
+    }
+  }
   Remove-Item -LiteralPath $d -Recurse -Force
   if(Test-Path -LiteralPath $d){throw 'Guest cleanup incomplete'}
 }
@@ -79,6 +88,7 @@ $childHash='${bundle.child}'
 $asarHash='${bundle.asar}'
 $env:PORTABLE_SHA256='${bundle.exe}'
 $env:PORTABLE_VERSION='${bundle.version}'
+$env:MAPPER_RELEASE='${bundle.rc?'yes':'no'}'
 `;
   for(let i=0;i<parts.length;i+=2)commands[parts[i]]=header+common+parts[i+1];
   return commands;
@@ -95,20 +105,46 @@ function cleanupBundle(vm,command,execute){
   }
 }
 
+function runStage(vm,base,command,stage,timeout,execute){
+  const token=randomUUID();
+  const marker='STAGE_OK_'+token;
+  const file="$log=Join-Path $d 'stage-"+token+".log'\n";
+  const capture=base+file+"& {\n"+command.slice(base.length)+"\nWrite-Output '"+marker+"'\n} | Tee-Object -FilePath $log";
+  try{
+    const result=execute(vm,capture,'ignore',timeout);
+    return result?.replace(marker,'').trim();
+  }catch(error){
+    if(!/PrlJob_Get(?:Result|RetCode): Invalid argument/.test(error.message))throw error;
+    const recovery=base+file+`if((Get-Content -LiteralPath (Join-Path $d 'owner') -Raw) -ne $runId){throw 'Unrecognized QA folder'}
+Get-Content -LiteralPath $log`;
+    const lines=execute(vm,recovery,'ignore',30000).trimEnd().split(/\r?\n/);
+    if(lines.at(-1)!==marker)throw Error('Missing Windows stage completion for '+stage);
+    console.log('[Windows Dev] Recovered completed '+stage+' output after a lost connection.');
+    return lines.slice(0,-1).join('\n');
+  }
+}
+
 function testBundle(vm,bundle,execute=guest){
   const runId=randomUUID();
   const base=`$runId='${runId}'\n$d=Join-Path $env:TEMP 'MapperQA-${runId}'\n`;
   const commands=guestCommands(base,bundle);
+  const output={};
   console.log('[Windows Dev] Transferring to MapperQA-'+runId);
   const fd=fs.openSync(bundle.file,'r');
   let failure;
   try{
     execute(vm,base+'$left='+bundle.size+'\n'+receive,fd,600000);
     const stages=['Setup','Portable','Desktop','Reports'];
+    if(bundle.rc){
+      stages.splice(1,0,'Native');
+      stages.splice(4,0,'Collector');
+    }
     for(const stage of stages){
       if(!commands[stage])throw Error('Missing stage '+stage);
       console.log('[Windows Dev]',stage);
-      console.log(execute(vm,commands[stage],'ignore',stage==='Reports'?1800000:600000));
+      const timeout=bundle.rc&&stage==='Reports'?7200000:stage==='Setup'||stage==='Desktop'?600000:1800000;
+      output[stage]=runStage(vm,base,commands[stage],stage,timeout,execute);
+      console.log(output[stage]);
     }
   }catch(error){
     failure=error;
@@ -118,6 +154,7 @@ function testBundle(vm,bundle,execute=guest){
     catch(error){throw Error([failure?.message,'Guest cleanup failed: '+error.message].filter(Boolean).join('\n'));}
   }
   if(failure)throw failure;
+  return output;
 }
 
 const idleCheck=`
@@ -149,7 +186,7 @@ async function runSession(vm,autoStart,bundle){
   if(started)execFileSync('prlctl',['start',vm],{timeout:120000});
   try{
     await waitForDesktop(vm);
-    testBundle(vm,bundle);
+    return testBundle(vm,bundle);
   }catch(error){
     console.error('[Windows Dev] Session failed:',error.message);
     throw error;
@@ -180,4 +217,4 @@ async function main(pin){
 }
 
 if(require.main===module)main(process.argv[2]).catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={getState,checkResult,testBundle};
+module.exports={getState,checkResult,testBundle,runSession};

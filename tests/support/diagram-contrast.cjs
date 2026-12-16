@@ -4,7 +4,20 @@ async function diagramContrast(png){
   const svg=document.querySelector('#rptPreviewContent .diagram-img').src;
   const data=Uint8Array.from(atob(svg.split(',')[1]),c=>c.charCodeAt(0));
   const source=new DOMParser().parseFromString(new TextDecoder().decode(data),'image/svg+xml');
-  const previewLabels=[...source.querySelectorAll('text')].map(el=>el.textContent).filter(t=>t.trim());
+  const textNodes=svg=>[...svg.querySelectorAll('text')].filter(el=>el.textContent.trim());
+  const originals=textNodes(live);
+  const copies=textNodes(source.querySelector('.map-root'));
+  if(copies.length!==originals.length)throw Error('Preview changed the number of text nodes');
+  const labels=[],previewLabels=[];
+  const trimmed=source.cloneNode(true);
+  const trimmedLabels=textNodes(trimmed.querySelector('.map-root'));
+  originals.forEach((el,i)=>{
+    if(copies[i].textContent!==el.textContent)throw Error('Preview changed a label: '+el.textContent);
+    if(el.getBoundingClientRect().width>0){
+      labels.push(el);
+      previewLabels.push(copies[i].textContent);
+    }else trimmedLabels[i].style.setProperty('visibility','hidden','important');
+  });
   const [left,top,width,height]=source.documentElement.getAttribute('viewBox').split(/\s+/).map(Number);
   const canvas=document.createElement('canvas');
   canvas.width=Math.round(width*2);canvas.height=Math.round(height*2);
@@ -15,12 +28,18 @@ async function diagramContrast(png){
     ctx.drawImage(img,0,0,canvas.width,canvas.height);
     return ctx.getImageData(0,0,canvas.width,canvas.height).data;
   }
+  if(labels.length!==originals.length){
+    const encode=doc=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(doc));
+    const baseline=await render(encode(source));
+    const hidden=await render(encode(trimmed));
+    if(baseline.some((value,i)=>value!==hidden[i]))throw Error('Preview revealed a hidden map label');
+  }
   for(const label of source.querySelectorAll('text'))label.style.visibility='hidden';
   const withoutText='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(source));
   const background=await render(withoutText);
   const preview=await render(svg);
   const exported=await render(png);
-  const labels=[...live.querySelectorAll('text')].filter(el=>el.textContent.trim() && el.getBoundingClientRect().width>0);
+  // The preview and file use their original encodings for contrast.
   const failures=labels.map(check).filter(Boolean);
   return {labels:labels.map(el=>el.textContent),previewLabels,failures};
 

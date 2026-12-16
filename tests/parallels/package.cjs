@@ -64,4 +64,4 @@ function prepare(dir){
   return {...manifest,file,size:fs.statSync(file).size,hash:sha256(file)};
 }
 
-module.exports={prepare,guestFiles};
+module.exports={prepare,guestFiles,copyTracked,sha256,runtime,nodeHash,build};

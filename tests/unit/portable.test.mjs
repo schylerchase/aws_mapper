@@ -6,6 +6,86 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import qa from '../electron/portable.cjs';
 import handoff from '../electron/handoff.cjs';
+import vm from 'node:vm';
+import {EventEmitter} from 'node:events';
+import {createRequire} from 'node:module';
+
+function updateRuntime(env, configured) {
+  const updater = new EventEmitter(), ipc = new Map(), dialogs = [], timers = [], calls = [], notices = [];
+  const nodeRequire = createRequire(import.meta.url);
+  let menu;
+  updater.checkForUpdates = async () => {
+    calls.push('check');
+    updater.emit('update-not-available');
+    return {isUpdateAvailable:false};
+  };
+  updater.downloadUpdate = async () => { calls.push('download'); };
+  updater.quitAndInstall = () => calls.push('install');
+  const electron = {
+    app:{isPackaged:true,setName(){},on(){},commandLine:{appendSwitch(){}},
+      getVersion:()=>'1.0.0',whenReady:()=>({then:start=>start()})},
+    BrowserWindow:class {
+      webContents={on(){},send:(...args)=>notices.push(args)};
+      loadFile(){} on(){}
+    },
+    dialog:{showMessageBox:(_,options)=>dialogs.push(options)},
+    Menu:{buildFromTemplate:t=>t,setApplicationMenu:t=>{menu=t;}},
+    ipcMain:{handle(){},on:(name,fn)=>ipc.set(name,fn)}
+  };
+  const modules = {electron,'electron-updater':{autoUpdater:updater},
+    fs:{promises:{},existsSync:file=>configured && file===join('/resources','app-update.yml')}};
+  vm.runInNewContext(readFileSync('main.js','utf8'),{
+    __dirname:process.cwd(),console,URL,Buffer,ArrayBuffer,
+    process:{platform:'win32',resourcesPath:'/resources',env},
+    require:name=>modules[name]??nodeRequire(name),setTimeout:fn=>timers.push(fn)
+  });
+  const manual=menu.find(m=>m.label==='Tools').submenu.find(i=>i.label?.startsWith('Check for Updates')).click;
+  return {updater,ipc,manual,calls,dialogs,notices,start:()=>Promise.all(timers.map(run=>run()))};
+}
+
+// Covers: main.js
+test('a failed installed update reports one safe error and allows a retry',async()=>{
+  const app=updateRuntime({},true);
+  const check=app.updater.checkForUpdates;
+  app.updater.checkForUpdates=async()=>{
+    const error=Error('ENOENT: synthetic/resources/app-update.yml');
+    app.updater.emit('error',error);
+    throw error;
+  };
+  await app.manual();
+  assert.deepEqual(app.notices,[['update:error']]);
+  assert.equal(app.dialogs.length,0);
+  app.updater.checkForUpdates=check;
+  await app.manual();
+  assert.equal(app.dialogs.length,1);
+  assert.match(app.dialogs[0].message,/latest version/i);
+});
+
+for(const [name,env,configured] of [
+  ['portable',{PORTABLE_EXECUTABLE_FILE:'Mapper.exe'},false],
+  ['portable with installer metadata',{PORTABLE_EXECUTABLE_DIR:'C:\\Apps'},true],
+  ['unconfigured',{},false]
+]) test(name+' copy skips automatic updates and explains manual replacement',async()=>{
+  const app=updateRuntime(env,configured);
+  await app.start();
+  await app.manual();
+  app.ipc.get('update:download')();
+  app.ipc.get('update:install')();
+  assert.deepEqual(app.calls,[]);
+  assert.deepEqual(app.notices,[]);
+  assert.equal(app.dialogs.length,1);
+  assert.match(app.dialogs[0].message,/replace|newer copy/i);
+  if(name.startsWith('portable'))assert.match(app.dialogs[0].message,/portable/i);
+});
+
+test('installed copy checks on startup and confirms only a successful manual check',async()=>{
+  const app=updateRuntime({},true);
+  await app.start();
+  assert.equal(app.dialogs.length,0);
+  await app.manual();
+  assert.deepEqual(app.calls,['check','check']);
+  assert.match(app.dialogs[0]?.message??'',/latest version/i);
+});
 
 function fixture(t){
   const dir=mkdtempSync(join(tmpdir(),'mapper portable '));

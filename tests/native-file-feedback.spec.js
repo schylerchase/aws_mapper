@@ -9,6 +9,8 @@ test.beforeEach(async({page})=>{
     window.files=[];
     window.electronAPI=new Proxy({
       isElectron:true,
+      onUpdateError:fn=>{window.updateFailed=fn;return ()=>{};},
+      onUpdateAvailable:fn=>{window.updateAvailable=fn;return ()=>{};},
       saveFile:async()=>{window.cancelled=true;return null;},
       exportFile:async(data,name)=>{
         window.files.push({name,content:new TextDecoder().decode(data)});
@@ -39,6 +41,29 @@ test('native checks never read a partial project during a slow save',async({page
   expect(bytes).toEqual(await fs.readFile(file));
   expect(JSON.stringify(JSON.parse(bytes).textareas)).toContain('vpc-confirm');
 });
+
+for (const theme of ['light','dark']) {
+  // Covers: src/app-core.js
+  test('update warnings are readable and safe in '+theme,async({page})=>{
+    await page.setViewportSize({width:900,height:600});
+    await page.evaluate(t=>{
+      document.documentElement.dataset.theme=t;
+      window.updateAvailable({version:'3.0.0',currentVersion:'2.0.0'});
+      window.updateFailed('ENOENT: synthetic/resources/app-update.yml');
+    },theme);
+    const warning=page.locator('#updateWarning[role="alert"]');
+    await expect(warning).toBeInViewport({ratio:1});
+    await expect(warning).toHaveText('Update failed. Try again from Tools → Check for Updates.');
+    await expect(page.locator('body')).not.toContainText('app-update.yml');
+    await expect(page.locator('#updateBanner')).toHaveCount(0);
+    const result=await warning.evaluate(require('./support/text-contrast.cjs').textContrast);
+    expect(result.passed).toBeGreaterThan(0);
+    expect(result.failed).toEqual([]);
+    await page.evaluate(()=>window.updateAvailable({version:'3.0.0',currentVersion:'2.0.0'}));
+    await expect(warning).toHaveCount(0);
+    await expect(page.locator('#updateBanner button').first()).toBeEnabled();
+  });
+}
 
 // Covers: src/app-core.js
 test('a broken project keeps the current map and its error survives a background refresh',async({page})=>{

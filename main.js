@@ -6,7 +6,18 @@ const { spawn, execFile } = require('child_process');
 const { promisify } = require('util');
 const execFileAsync = promisify(execFile);
 const os = require('os');
-const { autoUpdater } = require('electron-updater');
+let autoUpdater;
+
+function updateLimitation() {
+  const { PORTABLE_EXECUTABLE_FILE, PORTABLE_EXECUTABLE_DIR } = process.env;
+  if (process.platform === 'win32' && (PORTABLE_EXECUTABLE_FILE || PORTABLE_EXECUTABLE_DIR)) {
+    return 'To update this portable copy, close AWS Mapper and replace the EXE with a newer copy.';
+  }
+  if (!app.isPackaged || !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) {
+    return 'Automatic updates are unavailable for this build. Get a newer copy from the person who provided it.';
+  }
+  return '';
+}
 
 app.setName('AWS Network Mapper');
 
@@ -504,51 +515,38 @@ function setupAutoUpdater() {
     mainWindow?.webContents.send('update:downloaded');
   });
 
-  autoUpdater.on('error', (err) => {
-    mainWindow?.webContents.send('update:error', err?.message || 'Update failed');
+  autoUpdater.on('error', () => {
+    _updateNotified = false;
+    mainWindow?.webContents.send('update:error');
   });
 }
 
-function checkForUpdates(manual = false) {
+async function checkForUpdates(manual = false) {
+  if (!autoUpdater) {
+    if (manual && mainWindow) return dialog.showMessageBox(mainWindow, {
+      type: 'info', title: 'Updating AWS Mapper', message: updateLimitation()
+    });
+    return;
+  }
   try {
-    if (manual) {
-      const manualNotAvail = () => {
-        if (!mainWindow) return;
-        dialog.showMessageBox(mainWindow, {
-          type: 'info',
-          title: 'No Updates',
-          message: `You're on the latest version (v${app.getVersion()}).`
-        });
-      };
-      const manualErr = (err) => {
-        if (!mainWindow) return;
-        dialog.showMessageBox(mainWindow, {
-          type: 'warning',
-          title: 'Update Check Failed',
-          message: 'Could not check for updates.',
-          detail: err?.message || ''
-        });
-      };
-      autoUpdater.once('update-not-available', manualNotAvail);
-      autoUpdater.once('error', manualErr);
-      // Clean up one-time listeners after check completes
-      setTimeout(() => {
-        autoUpdater.removeListener('update-not-available', manualNotAvail);
-        autoUpdater.removeListener('error', manualErr);
-      }, 30000);
+    const result = await autoUpdater.checkForUpdates();
+    if (manual && mainWindow && result?.isUpdateAvailable === false) {
+      return dialog.showMessageBox(mainWindow, {
+        type: 'info', title: 'No Updates',
+        message: `You're on the latest version (v${app.getVersion()}).`
+      });
     }
-    autoUpdater.checkForUpdates().catch((err) => { console.warn('Auto-update check failed:', err.message); });
-  } catch (e) { console.warn('checkForUpdates error:', e.message); }
+  } catch (error) {
+    console.warn('Update check failed:', error.message);
+  }
 }
 
 ipcMain.on('update:download', () => {
-  autoUpdater.downloadUpdate().catch((err) => {
-    mainWindow?.webContents.send('update:error', err?.message || 'Download failed');
-  });
+  autoUpdater?.downloadUpdate().catch(error => console.warn('Update download failed:', error.message));
 });
 
 ipcMain.on('update:install', () => {
-  autoUpdater.quitAndInstall(false, true);
+  autoUpdater?.quitAndInstall(false, true);
 });
 
 // ── Navigation Guards ─────────────────────────────────────────────
@@ -573,10 +571,11 @@ app.whenReady().then(() => {
   }
   buildMenu();
   createWindow();
-  setupAutoUpdater();
-
-  // Check for updates after a short delay
-  setTimeout(checkForUpdates, 5000);
+  if (!updateLimitation()) {
+    autoUpdater = require('electron-updater').autoUpdater;
+    setupAutoUpdater();
+    setTimeout(checkForUpdates, 5000);
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

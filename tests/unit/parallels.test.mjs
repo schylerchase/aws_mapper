@@ -77,10 +77,29 @@ function sampleReport(){
       .map(title=>({...spec,title}))}));
   return {stats:{skipped:0,unexpected:0,flaky:0},suites:[
     {...suite('report-display',0),suites:displays},suite('report-artifacts',10),suite('report-scope',5),
-    suite('native-file-feedback',5),suite('editable-map-truth',19),
+    {file:'native-file-feedback.spec.js',specs:[...Array(5).fill(spec),
+      ...['light','dark'].map(theme=>({...spec,title:'update warnings are readable and safe in '+theme}))]},
+    suite('editable-map-truth',19),
     {file:'app-contrast.spec.js',specs:[{...spec,title:'contrast detector distinguishes colors'}],suites:themes}
   ]};
 }
+
+// Covers: tests/parallels/evidence.cjs
+test('a duplicate light update warning cannot replace the dark result',()=>{
+  const report=sampleReport();
+  const specs=report.suites.find(s=>s.file==='native-file-feedback.spec.js').specs;
+  specs[6]=specs[5];
+  assert.throws(()=>validate(report),/Missing dark update warning/);
+});
+
+// Covers: tests/parallels/guest.ps1
+test('Windows desktop evidence requires the portable update menu case',()=>{
+  const calls=[];
+  testBundle(dev,{file:fileURLToPath(import.meta.url),size:100},(_,cmd)=>{calls.push(cmd);return 'completed';});
+  const desktop=calls.find(cmd=>cmd.includes('function Test-Desktop'));
+  assert.match(desktop,/-lt 15/);
+  assert.match(desktop,/portable Tools menu explains replacement without checking for updates/);
+});
 
 test('Windows evidence rejects omissions, skipped checks and duplicated display cases',()=>{
   const report=sampleReport();
@@ -130,6 +149,32 @@ test('an ownership mismatch or repeated cleanup error still fails Windows QA',()
 });
 
 // Covers: tests/parallels/run.cjs
+// Covers: tests/parallels/run.cjs
+test('a lost reply requires the exact stage marker from the same owned folder without rerunning it',()=>{
+  const bundle={file:fileURLToPath(import.meta.url),size:100};
+  for(const receipt of ['correct','missing','stale']){
+    let marker,log,attempts=0;
+    function execute(_,cmd){
+      if(cmd.includes('tests/electron/packaged.test.cjs')){
+        attempts++;
+        marker=cmd.match(/STAGE_OK_[a-f0-9-]+/)[0];
+        log=cmd.match(/stage-[a-f0-9-]+\.log/)[0];
+        throw Error('PrlJob_GetRetCode: Invalid argument');
+      }
+      if(cmd.includes('Get-Content -LiteralPath $log')){
+        assert.match(cmd,/Unrecognized QA folder/);
+        assert.ok(cmd.includes(log));
+        return 'output\n'+(receipt==='correct'?marker:receipt);
+      }
+      return 'complete';
+    }
+    const run=()=>testBundle(dev,bundle,execute);
+    if(receipt==='correct')assert.equal(run().Desktop,'output');
+    else assert.throws(run,/Missing Windows stage completion/);
+    assert.equal(attempts,1);
+  }
+});
+
 test('browser cleanup waits within the ownership guard before removing the run marker',()=>{
   const calls=[];
   const bundle={file:fileURLToPath(import.meta.url),size:100};

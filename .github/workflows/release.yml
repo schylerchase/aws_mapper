@@ -5,6 +5,15 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: "Completed build run ID to promote. Leave empty to build only."
+        type: string
+        required: false
+      dev_receipt:
+        description: "Signed Windows-Dev.json for that exact portable EXE"
+        type: string
+        required: false
   workflow_call:
     inputs:
       release_tag:
@@ -16,7 +25,7 @@ permissions:
 
 jobs:
   version:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.candidate_run
     runs-on: ubuntu-latest
     outputs:
       tag: v${{ steps.version.outputs.version }}
@@ -48,7 +57,7 @@ jobs:
   build:
     permissions:
       contents: read
-    if: always() && !failure() && !cancelled()
+    if: always() && !failure() && !cancelled() && !inputs.candidate_run
     needs: [version]
     strategy:
       matrix:
@@ -91,40 +100,45 @@ jobs:
             dist/latest*.yml
 
   release:
-    needs: [version, build]
-    if: always() && !failure() && !cancelled() && needs.build.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && inputs.candidate_run != ''
+    permissions:
+      actions: read
+      contents: write
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
+      - name: Require the successful original build at this revision
+        env:
+          SOURCE_RUN: ${{ inputs.candidate_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .conclusion == "success" and .head_sha == $sha and .head_repository.full_name == $repo and
+            (.event == "workflow_dispatch" or .event == "push") and
+            (.path == ".github/workflows/release.yml" or .path == ".github/workflows/ci.yml")'
+          TAG="v$(jq -r .version package.json)"
+          git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git rev-list -n 1 "$TAG")" = "$GITHUB_SHA"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run }}
           pattern: dist-*
           path: dist
           merge-multiple: true
 
-      - name: Resolve tag name
-        id: tag
+      - name: Verify signed Windows 11 Dev evidence for this exact portable EXE
         env:
-          DISPATCH_TAG: ${{ needs.version.outputs.tag }}
-          CALL_TAG: ${{ inputs.release_tag }}
-          REF_TAG: ${{ github.ref_name }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ -n "$CALL_TAG" ]; then
-            TAG="$CALL_TAG"
-          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="$DISPATCH_TAG"
-          else
-            TAG="$REF_TAG"
-          fi
-          EXPECTED="v$(jq -r .version package.json)"
-          if [ "$TAG" != "$EXPECTED" ]; then
-            echo "::error::Release tag $TAG differs from the package version $EXPECTED."
-            exit 1
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          DEV_RECEIPT: ${{ inputs.dev_receipt }}
+          DEV_PUBLIC_KEY: ${{ vars.MAPPER_DEV_PUBLIC_KEY }}
+        run: node tests/rc/promotion.cjs
 
       - name: Verify downloaded EXE against the Windows test result
         run: node tests/electron/portable.cjs dist --verify-release
@@ -132,7 +146,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.tag }}
+          tag_name: ${{ env.RELEASE_TAG }}
           draft: false
           generate_release_notes: true
           files: |

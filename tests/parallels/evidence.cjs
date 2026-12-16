@@ -4,7 +4,7 @@ const {readFileSync}=require('node:fs');
 const minimums={
   'app-contrast.spec.js':13,
   'editable-map-truth.spec.js':19,
-  'native-file-feedback.spec.js':5,
+  'native-file-feedback.spec.js':7,
   'report-artifacts.spec.js':10,
   'report-scope.spec.js':5,
   'report-display.spec.js':18
@@ -41,6 +41,11 @@ function validate(report){
     assert.ok(suite&&passed(suite)>=count,'Missing Windows checks in '+file);
   }
   requireContrast(report.suites.find(s=>s.file==='app-contrast.spec.js'));
+  const feedback=report.suites.find(s=>s.file==='native-file-feedback.spec.js');
+  for(const theme of ['light','dark']){
+    const title='update warnings are readable and safe in '+theme;
+    assert.ok(feedback.specs.some(s=>s.title===title&&s.tests.length),'Missing '+theme+' update warning');
+  }
   const displays=report.suites.find(s=>s.file==='report-display.spec.js').suites;
   const cases=new Set(displays.filter(s=>passed(s)>0).map(s=>s.title));
   for(const layout of ['1366x768 at 100%','1920x1080 at 100%','1920x1080 at 125%','1920x1080 at 150%',

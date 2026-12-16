@@ -68,67 +68,76 @@ async function sourceScan(env) {
 }
 
 async function packagedScan(env, dir, exe) {
-  const { _electron, expect } = require('@playwright/test');
-  const app = await _electron.launch({ executablePath: exe, env,
-    args: ['--user-data-dir=' + path.join(dir, 'profile'), '--disable-gpu', '--proxy-server=127.0.0.1:9'] });
+  const profile = path.join(dir, 'profile');
+  if (process.env.MAPPER_RC_SCAN === '1') {
+    const {withPortable} = require('../rc/native.cjs');
+    await withPortable(env, profile, session => exerciseScan(session.page, dir));
+    console.log('Verified collector launcher', process.env.PORTABLE_SHA256);
+    return;
+  }
+  const { _electron } = require('@playwright/test');
+  const app = await _electron.launch({ executablePath: exe, env, args: ['--user-data-dir=' + profile] });
   try {
     const page = await app.firstWindow();
     await page.waitForLoadState('domcontentloaded');
-    await page.evaluate(() => localStorage.setItem('aws_mapper_onboarded', '1'));
-    await page.reload();
-    await page.locator('#loadDemo').evaluate(button => button.click());
-    await expect(page.locator('#mapSvg .vpc-group').first()).toBeVisible();
-    await page.locator('#scanAwsBtn').evaluate(button => button.click());
-    await page.locator('#scanMethod').selectOption('profile');
-    await page.locator('#scanProfile').fill('missing-config');
-    await page.locator('#scanRegion').fill('us-west-2');
-    await page.locator('#scanStart').click();
-    await expect(page.locator('#scanIdentity')).toContainText('Could not verify', { timeout: 15000 });
-    await expect(page.getByLabel('AWS profile')).toHaveValue('missing-config');
-    await page.locator('#scanProfile').fill('synthetic.readonly');
-    await page.locator('#scanRegion').fill('us-west-2');
-    await page.locator('#scanStart').click();
-    await expect(page.locator('#scanIdentity')).toContainText(account, { timeout: 15000 });
-    await page.locator('#scanStart').click();
-    const vpcNodes = page.locator('#mapSvg .vpc-group');
-    try {
-      await expect(vpcNodes).toHaveCount(1, { timeout: 90000 });
-      await expect(vpcNodes).toHaveText(/CLI fixture/);
-    } catch (error) {
-      throw new Error('Synthetic collector log: ' + await page.locator('#scanLog').textContent(), { cause: error });
-    }
-    await expect(page.locator('#mapSvg .subnet-node')).toHaveCount(1);
-    await fs.writeFile(path.join(dir, 'partial'), '');
-    await page.locator('#scanAwsBtn').evaluate(button => button.click());
-    await page.locator('#scanStart').click();
-    await expect(page.locator('#scanIdentity')).toContainText(account, { timeout: 15000 });
-    await page.locator('#scanStart').click();
-    await expect(page.locator('#scanLog')).toContainText('current map was preserved', { timeout: 90000 });
-    await expect(page.locator('#mapSvg .vpc-group')).toHaveText(/CLI fixture/);
-    await page.getByRole('button', { name: 'Edit scan settings' }).click();
-    await expect(page.getByLabel('AWS profile')).toHaveValue('synthetic.readonly');
-    await page.locator('#scanStart').click();
-    await expect(page.locator('#scanIdentity')).toContainText(account, { timeout: 15000 });
-    await page.locator('#scanStart').click();
-    await expect(page.getByRole('status', { name: 'Scan status' })).toHaveText('Scan in progress');
-    await page.getByRole('button', { name: 'Stop scan' }).click();
-    await expect(page.getByRole('status', { name: 'Scan status' })).toHaveText('Scan stopped');
-    await page.locator('#scanModal').getByRole('button', { name: 'Close', exact: true }).click();
-    await page.locator('#scanAwsBtn').evaluate(button => button.click());
-    await expect(page.locator('#scanMethod')).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#scanModal')).toBeHidden();
-    await expect(page.locator('#mapSvg .vpc-group')).toHaveText(/CLI fixture/);
+    await exerciseScan(page, dir);
   } finally { await app.close(); }
 }
 
+async function exerciseScan(page, dir) {
+  const {expect} = require('@playwright/test');
+  await page.locator('#landingDemo').click();
+  await expect(page.locator('#mapSvg .vpc-group').first()).toBeVisible();
+  await page.locator('#scanAwsBtn').click();
+  await page.locator('#scanMethod').selectOption('profile');
+  await page.locator('#scanProfile').fill('missing-config');
+  await page.locator('#scanRegion').fill('us-west-2');
+  await page.locator('#scanStart').click();
+  await expect(page.locator('#scanIdentity')).toContainText('Could not verify', { timeout: 15000 });
+  await expect(page.getByLabel('AWS profile')).toHaveValue('missing-config');
+  await page.locator('#scanProfile').fill('synthetic.readonly');
+  await page.locator('#scanRegion').fill('us-west-2');
+  await page.locator('#scanStart').click();
+  await expect(page.locator('#scanIdentity')).toContainText(account, { timeout: 15000 });
+  await page.locator('#scanStart').click();
+  const vpcNodes = page.locator('#mapSvg .vpc-group');
+  try {
+    await expect(vpcNodes).toHaveCount(1, { timeout: 90000 });
+    await expect(vpcNodes).toHaveText(/CLI fixture/);
+  } catch (error) {
+    throw new Error('Synthetic collector log: ' + await page.locator('#scanLog').textContent(), { cause: error });
+  }
+  await expect(page.locator('#mapSvg .subnet-node')).toHaveCount(1);
+  await fs.writeFile(path.join(dir, 'partial'), '');
+  await page.locator('#scanAwsBtn').click();
+  await page.locator('#scanStart').click();
+  await expect(page.locator('#scanIdentity')).toContainText(account, { timeout: 15000 });
+  await page.locator('#scanStart').click();
+  await expect(page.locator('#scanLog')).toContainText('current map was preserved', { timeout: 90000 });
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveText(/CLI fixture/);
+  await page.getByRole('button', { name: 'Edit scan settings' }).click();
+  await expect(page.getByLabel('AWS profile')).toHaveValue('synthetic.readonly');
+  await page.locator('#scanStart').click();
+  await expect(page.locator('#scanIdentity')).toContainText(account, { timeout: 15000 });
+  await page.locator('#scanStart').click();
+  await expect(page.getByRole('status', { name: 'Scan status' })).toHaveText('Scan in progress');
+  await page.getByRole('button', { name: 'Stop scan' }).click();
+  await expect(page.getByRole('status', { name: 'Scan status' })).toHaveText('Scan stopped');
+  await page.locator('#scanModal').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.locator('#scanAwsBtn').click();
+  await expect(page.locator('#scanMethod')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#scanModal')).toBeHidden();
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveText(/CLI fixture/);
+}
+
 test('Windows desktop scan collects a synthetic VPC and subnet using PowerShell 7', {
-  skip: process.platform !== 'win32', timeout: 120000
+  skip: process.platform !== 'win32', timeout: 360000
 }, async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aws-mapper-collector-fixture-'));
   try {
     const env = await scanEnvironment(dir);
-    if (process.env.AWS_MAPPER_ELECTRON_EXE) {
+    if (process.env.MAPPER_RC_SCAN === '1' || process.env.AWS_MAPPER_ELECTRON_EXE) {
       await packagedScan(env, dir, process.env.AWS_MAPPER_ELECTRON_EXE);
     } else {
       await sourceScan(env);

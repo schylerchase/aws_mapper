@@ -6,11 +6,23 @@ const {captureSteps,controlOutcomes}=require('./control-outcome-proof.cjs');
 const {featureOutcomes,outcomeReport,controlReport}=require('./feature-outcomes.cjs');
 const {attachmentName,visualAttachment}=require('./placement-coverage.cjs');
 
+function classify(controls){
+  const groups={browserEvents:[],scriptOnly:[],indirectOrUntouched:[]};
+  for(const control of controls){
+    const kind=control.trustedEvent?'browserEvents':control.interactedIn.length?'scriptOnly':'indirectOrUntouched';
+    groups[kind].push(control.id);
+  }
+  return groups;
+}
+
 class ControlCoverageReporter {
+  scenarios=[];
   constructor(){this.controls=new Map();this.uninstrumented=new Set();this.passed=new Set();this.placements=new Map();this.visuals=new Map();this.controlEvidence=[];this.liveWorkspace=new Map();}
   onBegin(config){this.outputDir=config.projects[0].outputDir;}
   onTestEnd(test,result){
     const name=path.basename(test.location.file)+' / '+test.title;
+    this.scenarios.push({test:test.titlePath().join(' / '),status:result.status,
+      environment:'Chromium with synthetic inputs',simulatedElectron:result.attachments.some(a=>a.name==='simulated-desktop')});
     if(result.status==='passed'){
       this.passed.add(name);
       const transition=result.attachments.find(a=>a.name==='mapper-live-workspace');
@@ -62,6 +74,10 @@ class ControlCoverageReporter {
       discovered:controls.length,withInteraction:controls.length-untouched.length,
       declared:declarations.length,unobserved,declarations,
       uninstrumentedSpecs:[...this.uninstrumented].map(p=>path.basename(p)).sort(),untouched,controls,meaning:'Named first-party controls and repeated action families in the synthetic workflows. Interaction and outcome are separate: each required result needs its own successful post-action assertion. Native dialogs and external services have separate test boundaries.'};
+    report.interactionEvidence=classify(controls);
+    report.scenarios=this.scenarios;
+    console.log('Browser-generated events | scripted only | indirect or untouched',
+      Object.values(report.interactionEvidence).map(group=>group.length));
     const file=path.join(this.outputDir,'control-coverage.json');
     fs.writeFileSync(file,JSON.stringify(report,null,2));
     fs.writeFileSync(path.join(this.outputDir,'control-assertions.json'),JSON.stringify(this.controlEvidence));
@@ -82,3 +98,4 @@ class ControlCoverageReporter {
   }
 }
 module.exports=ControlCoverageReporter;
+module.exports.classify=classify;

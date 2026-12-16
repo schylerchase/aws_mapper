@@ -9,6 +9,7 @@ module.exports = defineConfig({
   // The checked-in screenshot baselines are for Windows and macOS.
   testIgnore: process.env.CI && process.platform === 'linux' ? ['unit/**', '**/visual*'] : 'unit/**',
   timeout: 30000,
+  expect: { timeout: process.platform === 'win32' && process.env.MAPPER_RELEASE === 'yes' ? 20000 : 5000 },
   workers: process.env.CI ? 2 : 3,
   retries: process.env.CI ? 1 : 0,
   use: {

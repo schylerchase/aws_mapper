@@ -5562,7 +5562,7 @@ function renderExecutiveOverview(ctx,camera){
         event.stopPropagation();
         openResourceList({type:'VPC Resources',vpcId:vs.vpc.VpcId,groups:resTypes});
       });
-      const tw=layout.measure(vs.total+' listed',10,700)+12, th=Math.ceil(10*gTxtScale)+6;
+      const tw=layout.measure(vs.total+' listed',10,700)+12, th=card.badgeHeight;
       badge.append('rect').attr('x',cx+CARD_W-tw-8).attr('y',gwY-th/2).attr('width',tw).attr('height',th)
         .attr('rx',3).attr('fill','rgba(99,102,241,.15)').attr('stroke','rgba(99,102,241,.4)').attr('stroke-width',.5);
       badge.append('text').attr('x',cx+CARD_W-tw/2-8).attr('y',gwY).attr('dominant-baseline','central').attr('text-anchor','middle')
@@ -8355,6 +8355,7 @@ if(_isElectron){
 
   // Update available / show persistent banner with download/install controls
   _unsubs.push(window.electronAPI.onUpdateAvailable(({version,currentVersion})=>{
+    document.getElementById('updateWarning')?.remove();
     var banner=document.getElementById('updateBanner');
     if(!banner){
       banner=document.createElement('div');banner.id='updateBanner';
@@ -8398,10 +8399,18 @@ if(_isElectron){
     later.onclick=function(){banner.remove()};
     banner.appendChild(txt);banner.appendChild(btn);banner.appendChild(later);
   }));
-  _unsubs.push(window.electronAPI.onUpdateError((msg)=>{
-    var banner=document.getElementById('updateBanner');
-    if(banner) banner.remove();
-    _showToast('Update error: '+msg);
+  _unsubs.push(window.electronAPI.onUpdateError(()=>{
+    document.getElementById('updateBanner')?.remove();
+    document.getElementById('updateWarning')?.remove();
+    const warning=document.createElement('div');
+    warning.id='updateWarning';
+    warning.setAttribute('role','alert');
+    warning.style.cssText='position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:99999;'+
+      'background:#991b1b;color:#fff;padding:10px 16px;border-radius:6px;font:600 14px/1.5 system-ui;'+
+      'width:max-content;max-width:calc(100vw - 64px);pointer-events:none';
+    document.body.appendChild(warning);
+    warning.textContent='Update failed. Try again from Tools → Check for Updates.';
+    setTimeout(()=>warning.remove(),8000);
   }));
 
   // Import Folder button (native folder picker)
@@ -10204,6 +10213,11 @@ function exitMultiView(restoreSingle=true){
   _renderAccountPanel();
 }
 
+function scheduleWorkspaceFill(write){
+  if(typeof requestIdleCallback==='function')requestIdleCallback(write,{timeout:100});
+  else setTimeout(write,16);
+}
+
 async function _remergeAndRender(onReady){
   resetScopedMapSelection();
   _collectorEditPending=false;
@@ -10237,21 +10251,18 @@ async function _remergeAndRender(onReady){
       const writeChunk=(deadline)=>{
         if (!isCurrentMerge()) return;
         if(_designMode){if(onReady)onReady();return}
-        while(idx<els.length&&(typeof deadline==='undefined'||deadline.timeRemaining()>2)){
+        const end=Math.min(idx+CHUNK,els.length);
+        while(idx<end&&(!deadline||deadline.didTimeout||deadline.timeRemaining()>2)){
           const el=els[idx++];
           if(mergedTA[el.id]){
             el.value=typeof mergedTA[el.id]==='string'?mergedTA[el.id]:JSON.stringify(mergedTA[el.id]);
             el.className='ji valid';
           }else{el.value='';el.className='ji'}
-          if(idx%CHUNK===0&&typeof deadline!=='undefined')break;
         }
-        if(idx<els.length){
-          if(typeof requestIdleCallback==='function')requestIdleCallback(writeChunk);
-          else setTimeout(()=>writeChunk(),16);
-        }else{_sessionDirty=true;_autoSaveSession();if(onReady)onReady()}
+        if(idx<els.length)scheduleWorkspaceFill(writeChunk);
+        else{_sessionDirty=true;_autoSaveSession();if(onReady)onReady()}
       };
-      if(typeof requestIdleCallback==='function')requestIdleCallback(writeChunk);
-      else setTimeout(()=>writeChunk(),16);
+      scheduleWorkspaceFill(writeChunk);
     };
     // Merge IAM data directly into _iamData / avoids serializing 100MB+ to textarea
     let mergedIAM=null;
@@ -10269,7 +10280,7 @@ async function _remergeAndRender(onReady){
       _iamData=parseIAMData(mergedIAM);
       // Defer textarea fill / compliance engine uses _iamData directly
       const _iamTA=document.getElementById('in_iam');
-      if(_iamTA)_idle(()=>{
+      if(_iamTA)scheduleWorkspaceFill(()=>{
         if (!isCurrentMerge()) return;
         _iamTA.value=JSON.stringify(mergedIAM);
         _iamTA.className='ji valid';

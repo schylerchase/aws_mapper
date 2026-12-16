@@ -86,6 +86,24 @@ function verify(stage,tree){
   console.log(`[QA] ${stage} checks passed`);
 }
 
+function checkReleaseTags(input,verifyTag){
+  for(const line of input.split(/\r?\n/).filter(Boolean)){
+    const [,id,target]=line.split(' ');
+    if(target?.startsWith('refs/tags/v')&&!/^0+$/.test(id))verifyTag(id,target.slice(10));
+  }
+}
+
+function requireCandidate(id,tag){
+  const {verify,validateFolder}=require('../tests/rc/cli.cjs');
+  const pointer=path.join(git(['rev-parse','--absolute-git-dir']),'mapper-dev-qa','last.json');
+  if(!fs.existsSync(pointer))throw Error('Release tag blocked. Qualify the encrypted archive on Windows 11 Dev first.');
+  const {base}=JSON.parse(fs.readFileSync(pointer,'utf8'));
+  validateFolder(base);
+  git(['diff','--quiet',id+'^{tree}','--']);
+  const files=verify(base);
+  if(tag!=='v'+files.version)throw Error('Tag differs from the qualified version');
+}
+
 function main(stage){
   if(stage==='commit'){
     execFileSync('git',['diff','--cached','--check'],{stdio:'inherit'});
@@ -93,7 +111,9 @@ function main(stage){
     return verify(stage);
   }
   if(stage!=='push')throw Error('Expected commit or push');
-  const trees=getPushTrees(fs.readFileSync(0,'utf8'),oid=>git(['rev-parse','--verify',oid+'^{tree}']),validateRange);
+  const input=fs.readFileSync(0,'utf8');
+  const trees=getPushTrees(input,oid=>git(['rev-parse','--verify',oid+'^{tree}']),validateRange);
+  checkReleaseTags(input,requireCandidate);
   for(const tree of trees)verify(stage,tree);
 }
 
@@ -102,4 +122,4 @@ if(require.main===module){
   catch(error){console.error(error.message);process.exitCode=1;}
 }
 
-module.exports={getPushTrees,getChecks};
+module.exports={getPushTrees,getChecks,checkReleaseTags};

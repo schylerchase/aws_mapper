@@ -19,7 +19,7 @@ test('every available report section and preset controls the preview contents',a
     await page.locator('#rptPresets [data-preset="'+preset+'"]').click();
     const expectedSections=[...included].sort();
     await expectControlOutcome('reports/button[data-preset='+preset+']','The preset shows its exact report sections.',async()=>{
-      await expect.poll(contents,preset).toEqual(expectedSections);
+      await expect.poll(contents,{timeout:20000,message:preset}).toEqual(expectedSections);
     });
   }
   for(const id of modules){
@@ -27,6 +27,8 @@ test('every available report section and preset controls the preview contents',a
     for(const wasIncluded of [true,false]){
       await checkbox.setChecked(!wasIncluded);
       await expectControlOutcome('#rpt-section-'+id,'The switch removes or restores that specific section in the preview.',async()=>{
+        const expected=modules.filter(name=>!wasIncluded||name!==id).sort();
+        await expect.poll(contents,{timeout:20000,message:id}).toEqual(expected);
         await expect(preview.locator('.rpt-toc a[href="#s-'+id+'"]'),id).toHaveCount(wasIncluded?0:1);
       });
     }

@@ -36,7 +36,8 @@ async function fixture(t){
   await fs.writeFile(path.join(bin,'aws'),'#!/bin/sh\nexec '+quote(shellPath(process.execPath))+' '+quote(shellPath(stub))+' "$@"\n',{mode:0o700});
   if(win)await fs.writeFile(path.join(bin,'python3'),'#!/bin/sh\nexec '+quote(shellPath(pythonExecutable()))+' "$@"\n',{mode:0o700});
   const bash=gitBash();
-  const tools=win?[path.resolve(path.dirname(bash),'../usr/bin'),path.join(process.env.SystemRoot,'System32')]:['/usr/bin','/bin','/usr/local/bin'];
+  const tools=win?[path.dirname(bash),path.resolve(path.dirname(bash),'../usr/bin'),
+    path.join(process.env.SystemRoot,'System32')]:['/usr/bin','/bin','/usr/local/bin'];
   const log=path.join(dir,'calls.ndjson'),responses=await prepareResponses(dir);
   const env={PATH:[bin,...tools].join(path.delimiter),HOME:home,USERPROFILE:home,TMPDIR:dir,TEMP:dir,TMP:dir,
     AWS_CONFIG_FILE:path.join(home,'empty-config'),AWS_SHARED_CREDENTIALS_FILE:path.join(home,'empty-creds'),AWS_ENDPOINT_URL:'http://127.0.0.1:9',

@@ -3,7 +3,7 @@ const fs=require('node:fs/promises');
 const {isDeepStrictEqual}=require('node:util');
 const path=require('node:path');
 const {BASE}=require('./helpers');
-const {checkDemoTransitions}=require('./support/live-workspace.cjs');
+const {checkDemoTransitions,expectVisibleVpcs}=require('./support/live-workspace.cjs');
 
 // Explicit expected output filenames keep collector/mapper renames observable.
 const filenames={
@@ -65,17 +65,46 @@ async function checkVisibleCollections(page,accounts){
     const other=accounts.find(candidate=>candidate.accountId!==account.accountId);
     const chip=page.locator('#mergeAcctChips .merge-acct-chip').filter({hasText:other.accountId});
     await chip.click();
+    await expect(chip).toHaveClass(/hidden-chip/);
+    await expectVisibleVpcs(page,account.textareas.in_vpcs.Vpcs.map(v=>v.VpcId));
     await expect.poll(async()=>{
       const actual=await page.locator('textarea.ji').evaluateAll(fields=>
         Object.fromEntries(fields.map(field=>[field.id,field.value?JSON.parse(field.value):null])));
       return Object.keys(expected).filter(id=>!isDeepStrictEqual(withoutMapperMetadata(actual[id]),expected[id]));
-    },{message:'Visible collection values match '+account.accountId+' and '+account.folderRegion}).toEqual([]);
+    },{timeout:30000,message:'Visible collection values match '+account.accountId+' and '+account.folderRegion}).toEqual([]);
     await chip.click();
+    await expect(chip).not.toHaveClass(/hidden-chip/);
+    await expectVisibleVpcs(page,accounts.flatMap(a=>a.textareas.in_vpcs.Vpcs.map(v=>v.VpcId)));
   }
 }
 
+// Covers: src/app-core.js
+test('a busy browser still refreshes the selected account before showing its inventory',async({page})=>{
+  await page.addInitScript(()=>{
+    const idle=window.requestIdleCallback.bind(window);
+    window.requestIdleCallback=(task,options)=>{
+      if(options?.timeout!==100)return idle(task,options);
+      window.expiredWorkspaceBatches=(window.expiredWorkspaceBatches||0)+1;
+      return setTimeout(()=>task({didTimeout:true,timeRemaining:()=>0}),10);
+    };
+  });
+  await page.goto(BASE);
+  await page.locator('#onboardSkip').click();
+  await expect(page.locator('#onboardOverlay')).toBeHidden();
+  await page.locator('#landingDemo').click();
+  const chips=page.locator('#mergeAcctChips .merge-acct-chip');
+  const other=chips.filter({hasText:'444455556666'});
+  await expect(page.locator('textarea.ji.valid')).toHaveCount(46,{timeout:20000});
+  const before=await page.evaluate(()=>window.expiredWorkspaceBatches||0);
+  await other.click();
+  await expect(other).toHaveClass(/hidden-chip/);
+  await expect.poll(()=>page.evaluate(()=>window.expiredWorkspaceBatches||0)).toBeGreaterThan(before+5);
+  await expect.poll(()=>page.locator('#in_vpcs').evaluate(el=>
+    [...new Set(JSON.parse(el.value).Vpcs.map(v=>v.OwnerId))])).toEqual(['111122223333']);
+});
+
 test('collector directories round-trip all 46 datasets under both original accounts and regions',async({page},info)=>{
-  test.setTimeout(90000);
+  test.setTimeout(180000);
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));await page.goto(BASE);
   const routed=await page.evaluate(names=>Object.fromEntries(Object.values(names).map(basename=>
     [basename,matchFile(basename+'.json')])),filenames);
@@ -93,7 +122,7 @@ test('collector directories round-trip all 46 datasets under both original accou
   const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#ctaImportFolder').click()]);
   await picker.setFiles(root);
   await expect(page.locator('#mergeBanner')).toBeVisible();
-  await expect(page.locator('textarea.ji.valid')).toHaveCount(46);
+  await expect(page.locator('textarea.ji.valid')).toHaveCount(46,{timeout:20000});
   if(process.env.AWS_MAPPER_LIVE_WORKSPACE==='1')await checkVisibleCollections(page,accounts);
   const [saved]=await Promise.all([page.waitForEvent('download'),page.locator('#saveProjectBtn').click()]);
   const project=JSON.parse(await fs.readFile(await saved.path(),'utf8'));

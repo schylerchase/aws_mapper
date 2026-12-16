@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.8.36-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-2.8.38-blue" alt="Version">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Browser-lightgrey" alt="Platform">
 </p>
@@ -122,7 +122,9 @@ Run `npm run test:contrast` for both themes. The suite checks the landing page, 
 
 Tests use temporary copies and the checkout's installed dependencies. Refresh dependencies when the lockfile changes. On failure, inspect the printed folder for test results, correct the files, then retry. For a failed push, include the correction in a commit before retrying. To run just the staged checks manually, use `git hook run pre-commit`.
 
-GitHub still runs independent Linux and Windows checks, including Terraform validation and packaged Windows tests. Before distributing to engineers, verify the exact portable file on a managed PC, observe the [report exercise](tests/fixtures/REPORT-CHECK.md), and reconcile an approved live collection with the expected resources.
+GitHub runs independent Linux and Windows checks, including Terraform validation and packaged Windows tests. Before distributing to engineers, run the automated usability and report checks with synthetic data and verify the exact portable EXE in the handoff on Windows x64. See [Windows release candidates](#windows-release-candidates).
+
+Use the [engineer exercise](tests/fixtures/REPORT-CHECK.md) for an optional usability walkthrough with the synthetic project.
 
 ### Local Windows checks on an Apple silicon Mac
 
@@ -142,7 +144,7 @@ git config --local mapper.parallelsAutoStart true
 git config --local mapper.parallelsPrePush true
 ```
 
-The check blocks the push on a missing or mismatched VM, setup failure, failed test or missing required evidence. To return to manual Windows checks, run `git config --local mapper.parallelsPrePush false`. The host suite still runs. Keep both GitHub PR checks and native x64 release qualification. Windows ARM emulation and synthetic browser workflows cannot establish managed-device acceptance or human usability.
+The check blocks the push on a missing or mismatched VM, setup failure, failed test or missing required evidence. To return to manual Windows checks, run `git config --local mapper.parallelsPrePush false`. The host suite still runs. Keep both GitHub PR checks and the final native x64 test. Windows 11 Dev runs the x64 app under ARM emulation.
 
 ### Verifying a local build
 
@@ -154,11 +156,15 @@ For map selection changes, put the same resource in two subnets and use separate
 
 ### Windows release candidates
 
-Use `npm run test:release:win` on Windows x64 with PowerShell 7 for the web tests, a fresh build, portable launch and unpacked desktop workflows. `npm run build:win` and the generic Windows build also test the portable EXE. Keep older EXEs out of `dist`. To retest just one portable file, put it in a folder by itself and run `npm run test:portable -- "<folder>"`.
+Every portable candidate must pass on the pinned **Windows 11 Dev** VM. From the Mac, choose one command.
 
-Windows CI opens the versioned portable EXE, checks for a responsive window and clean exit, then relaunches it to check the synthetic report across accounts. The release job repeats this on its own build and compares the downloaded file with the Windows SHA-256 in `portable.sha256` before publishing. This does not exercise the Setup installer.
+- `npm run rc:create -- "<new-folder>"` builds and encrypts a new candidate in a temporary directory. Supply a versioned EXE as the second argument to package an existing Windows x64 build. The destination appears only after all checks pass.
+- `npm run test:handoff -- "<existing-folder>"` tests the EXE extracted from `Send/<folder-name>.7z` using `Private/password.txt`. The equivalent command is `npm run test:release:win -- "<existing-folder>"`. Keep the password on the Mac.
+- `npm run rc:verify -- "<folder>"` reopens the archive and verifies the signed result in `Private/Windows-Dev.json`. Requalify after a change to the archive, app or tests. Only share the encrypted archive with the intended recipients. Keep the private folder and local signing key private.
 
-For an encrypted handoff, run `npm run test:handoff -- "<folder>"` on Windows before sending. The folder must contain `Send/<folder-name>.7z` and `Private/password.txt`. Install 7-Zip or set `SEVEN_ZIP` to its executable path. On macOS or Linux, append the SHA-256 from a passing Windows run for the exact EXE. This local comparison cannot qualify a new build. Keep the archive and password private.
+The Mac runs the project suite. Dev starts the extracted portable EXE with an isolated profile and default graphics settings. It checks Windows dialogs, saved files, reopening, display scale, theme persistence, warnings and reports in both themes. Additional checks run against the packaged app extracted by the launcher, including an offline PowerShell collection with simulated AWS responses. Browser checks cover additional screens, contrast and injected failures. Browser events, scripted clicks and indirect observations are counted separately. These checks do not certify every button, a live account, or the Setup installer.
+
+A pre-push build, `npm run test:portable`, and the hosted `npm run test:win:x64` are separate checks. For publication, use the Windows build from the successful original GitHub workflow run on the release commit. Qualify that EXE inside the archive locally. Configure `MAPPER_DEV_PUBLIC_KEY` from the **public** verification file under the local Git directory's `mapper-dev-qa` folder. Dispatch the release workflow from the corresponding tag with the original run ID and the compact signed JSON. The job verifies the public signature and exact portable hash before publishing original artifacts. Never submit the password, archive, signing key or private logs.
 
 
 `npm run test:findings` checks known healthy, failing and unavailable evidence through folder import, the live findings and posture screens, and downloaded reports. It also replaces a successful synthetic collection with an access-denied run and then restores it. The collector uses a local simulated AWS CLI.
@@ -194,7 +200,7 @@ The desktop app adds:
 - Native file save/open/export dialogs
 - **Import Folder** for bulk JSON loading (including multi-region folders)
 - BUDR XLSX export
-- Auto-update via GitHub Releases
+- Installed builds with update support check GitHub Releases. To update the portable Windows app, close AWS Mapper and replace the EXE with the newer copy.
 
 ### Export AWS Data
 

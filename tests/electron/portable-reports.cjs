@@ -18,9 +18,27 @@ async function connect(launcher,port){
   throw Error('Second launch did not expose its test connection');
 }
 
+async function verifyPortableStartup(page){
+  await page.waitForLoadState('domcontentloaded');
+  const events=await page.evaluate(async()=>{
+    const seen=[];
+    const stopError=window.electronAPI.onUpdateError(()=>seen.push('error'));
+    const stopOffer=window.electronAPI.onUpdateAvailable(()=>seen.push('offer'));
+    await new Promise(resolve=>setTimeout(resolve,6500));
+    stopError();
+    stopOffer();
+    if(document.querySelector('#updateWarning,#updateBanner') ||
+        /app-update\.yml|Update error:/i.test(document.body.textContent))seen.push('notice');
+    return seen;
+  });
+  assert.deepEqual(events,[],'Portable startup must not attempt an in-app update');
+  console.log('Portable startup stayed clear of update errors past the scheduled check');
+}
+
 async function reports(page){
   await page.waitForURL(/app\.asar\/index\.html/);
   assert.equal(await page.evaluate(()=>window.electronAPI?.isElectron),true);
+  await verifyPortableStartup(page);
   await page.evaluate(()=>localStorage.setItem('aws_mapper_onboarded','1'));
   await page.reload();
   await page.locator('#landingDash').waitFor();
