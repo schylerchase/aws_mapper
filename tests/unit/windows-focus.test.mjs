@@ -9,6 +9,33 @@ import vm from 'node:vm';
 const require=createRequire(import.meta.url);
 const source=file=>readFileSync('tests/rc/'+file,'utf8').replaceAll('\r\n','\n');
 
+// Covers: tests/rc/idle.ps1 tests/rc/qualify.cjs
+test('after noninteractive work, NASA waits for an active desktop and ten quiet seconds before both UI stages',()=>{
+  const runner=source('qualify.cjs'),idle=source('idle.ps1');
+  assert.match(runner,/run\('wait-native'.*idle\.ps1.*\n\s*const native=.*run\('native'/);
+  assert.match(runner,/run\('wait-exe-ui'.*idle\.ps1.*\n\s*const result=run\('exe-ui'/);
+  assert.match(idle,/GetUserObjectInformationW\(desktop,6/);
+  assert.match(idle,/GetLastInputInfo\(ref info\)/);
+  if(process.platform!=='win32')return;
+  const script=[
+    "$ErrorActionPreference='Stop'",
+    'class MapperIdle {',
+    '  static [int] $sample',
+    '  static [bool] Active(){return [MapperIdle]::sample -gt 0}',
+    '  static [int] Milliseconds(){return @(30000,0,9999,10000)[[MapperIdle]::sample]}',
+    '}',
+    'function Start-Sleep([int]$Seconds){',
+    '  [MapperIdle]::sample++',
+    '  if($Seconds -ne 1 -or [MapperIdle]::sample -gt 3){throw "Did not resume when idle"}',
+    '}',
+    idle.slice(idle.indexOf('function Wait-IdleDesktop')),
+    'if([MapperIdle]::sample -ne 3){throw "Launched while locked or busy"}'
+  ].join('\n');
+  const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
+    {timeout:15000,windowsHide:true,encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+});
+
 function dialogWithRecorder(events,deny=false){
   function execFile(program,args,options,done){
     events.push(options.env.MAPPER_DIALOG);

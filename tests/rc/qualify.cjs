@@ -105,6 +105,7 @@ function browserChecks(){
 }
 
 function desktopChecks(env){
+  run('wait-native',['-NoProfile','-NonInteractive','-File','tests/rc/idle.ps1'],{},'powershell.exe');
   const native=JSON.parse(capture(run('native',['tests/rc/native.cjs'],env),/^RC_NATIVE (.+)$/gm));
   const portable=run('portable',['-NoProfile','-NonInteractive','-File','tests/rc/desktop.ps1'],
     {...env,PORTABLE_PROFILE:path.resolve('portable-profile')},'powershell.exe');
@@ -130,6 +131,7 @@ function runChecks({dir,files}){
     desktop:()=>desktopChecks(env),
     browser:browserChecks,
     exeUI:()=>{
+      run('wait-exe-ui',['-NoProfile','-NonInteractive','-File','tests/rc/idle.ps1'],{},'powershell.exe');
       const result=run('exe-ui',['tests/rc/exe-ui.cjs'],env);
       fs.copyFileSync('exe-progress.log',evidence('exe-progress.log'));
       return JSON.parse(capture(result,/^RC_EXE_UI (.+)$/gm));
