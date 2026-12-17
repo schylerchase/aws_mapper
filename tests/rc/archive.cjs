@@ -56,11 +56,39 @@ function open(base,dir){
   return {archive:before,exe:digest(path.join(dir,name)),kit:digest(path.join(dir,kit))};
 }
 
-function extract(source,entry,file){
-  const bytes=zip(['e','-so',source,entry]);
-  assert.ok(bytes.length>0,'Missing '+entry);
-  fs.writeFileSync(file,bytes,{flag:'wx'});
-  return sha(bytes);
+const childName=build.productName+'.exe';
+const scripts=['check-aws-access.ps1','export-aws-data.ps1','export-aws-data.sh'];
+const unpacked=file=>'resources/app.asar.unpacked/scripts/'+file;
+
+// NSIS may report a temporary extraction prefix. Require a single, unambiguous app tree.
+function portableEntries(listing){
+  const paths=[...listing.matchAll(/^Path = ([^\r\n]+)/gm)].map(m=>m[1].replaceAll('\\','/'));
+  assert.ok(!paths.some(p=>/(^|\/)app-64\.(7z|zip)$/i.test(p)),'Unexpected nested portable payload');
+  const entries=new Map();
+  let root;
+  for(const member of [childName,'resources/app.asar',...scripts.map(unpacked)]){
+    const suffix='/'+member.toLowerCase();
+    const matches=paths.filter(p=>('/'+p.toLowerCase()).endsWith(suffix));
+    assert.equal(matches.length,1,'Expected exactly one '+member);
+    const prefix=matches[0].slice(0,-member.length);
+    assert.doesNotMatch(prefix,/(^|\/)\.\.?(\/|$)|^\/|[:*?]/);
+    root??=prefix;
+    assert.equal(prefix,root,'Split portable app tree');
+    entries.set(member,matches[0]);
+  }
+  return entries;
+}
+
+function portableFiles(exe,run=zip){
+  const entries=portableEntries(run(['l','-tNsis','-ba','-slt','-sccUTF-8',exe]).toString());
+  const read=member=>run(['e','-tNsis','-spd','-so',exe,entries.get(member)]);
+  return (member,file)=>{
+    assert.ok(entries.has(member),'Unexpected portable file');
+    const bytes=read(member);
+    assert.ok(bytes.length>0,'Missing '+member);
+    if(file)fs.writeFileSync(file,bytes,{flag:'wx'});
+    return sha(bytes);
+  };
 }
 
 function assetsFor(html){
@@ -89,10 +117,10 @@ async function compareKit(embedded,built){
 }
 
 async function inspect(dir,identity){
-  const payload=path.join(dir,'app-64.7z'),asar=path.join(dir,'app.asar');
-  extract(path.join(dir,name),'$PLUGINSDIR/app-64.7z',payload);
-  const child=extract(payload,build.productName+'.exe',path.join(dir,'child.exe'));
-  const app=extract(payload,'resources/app.asar',asar);
+  const extract=portableFiles(path.join(dir,name));
+  const asar=path.join(dir,'app.asar');
+  const child=extract(childName,path.join(dir,'child.exe'));
+  const app=extract('resources/app.asar',asar);
   assert.equal(JSON.parse(extractFile(asar,'package.json')).version,version);
   const embedded=extractFile(asar,path.join('dist',kit));
   assert.equal(sha(embedded),identity.kit,'Wrong collector kit');
@@ -100,10 +128,10 @@ async function inspect(dir,identity){
   for(const file of assetsFor(fs.readFileSync('index.html','utf8'))){
     assert.equal(sha(extractFile(asar,path.normalize(file))),digest(file),'Candidate differs from '+file);
   }
-  for(const file of ['check-aws-access.ps1','export-aws-data.ps1','export-aws-data.sh']){
-    assert.equal(sha(zip(['e','-so',payload,'resources/app.asar.unpacked/scripts/'+file])),digest('scripts/'+file));
+  for(const file of scripts){
+    assert.equal(extract(unpacked(file)),digest('scripts/'+file),'Wrong portable collector '+file);
   }
   return {...identity,child,asar:app,...revision()};
 }
 
-module.exports={compareKit,open,inspect,assetsFor,checkListing,digest,location,name,kit,zip};
+module.exports={compareKit,open,inspect,assetsFor,checkListing,digest,location,name,kit,zip,portableFiles,portableEntries};

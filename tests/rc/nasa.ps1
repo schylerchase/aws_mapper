@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}$')][string]$Commit,
-  [ValidateSet('create','qualify','verify')][string]$Mode='create',
+  [ValidateSet('create','qualify','verify','compare-shutdown')][string]$Mode='create',
   [Parameter(Mandatory)][string]$Folder,
   [string]$SourceExe,
   [ValidateSet(12,24)][int]$Workers=12
@@ -17,7 +17,7 @@ if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { th
 if ($Mode -ne 'create' -and $SourceExe) { throw 'Only create accepts a source EXE' }
 $Folder=[IO.Path]::GetFullPath($Folder)
 if ($SourceExe) { $SourceExe=(Get-Item -LiteralPath $SourceExe).FullName }
-if ($Mode -eq 'create' -and (Test-Path -LiteralPath $Folder)) { throw 'New folder required' }
+if ($Mode -in @('create','compare-shutdown') -and (Test-Path -LiteralPath $Folder)) { throw 'New folder required' }
 $runner=Join-Path $homeQA 'Invoke-NasaQa.ps1'
 $candidateTask={
   param($scratch,$evidence,$revision,$mode,$folder,$count,$source)
@@ -68,7 +68,7 @@ try {
   }.GetNewClosure()
   & $runner -Run $runCandidate
   if (!$candidateState.evidence -or (Test-Path -LiteralPath $candidateState.scratch)) { throw 'NASA cleanup incomplete' }
-  if ($Mode -ne 'verify') {
+  if ($Mode -in @('create','qualify')) {
     $result=Join-Path $candidateState.evidence 'NASA.pending.json'
     $target=Join-Path $Folder 'Private\NASA.json'
     [IO.File]::Move($result,$target)

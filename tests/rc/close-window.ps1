@@ -36,10 +36,11 @@ function Send-MapperClose {
   return [MapperClose]::Request([IntPtr]$expected,$child.ProcessId)
 }
 
-# Hold the exact launcher handle. Keep waiting for a cleanup slot outside the measured exit.
+# Hold both process handles across WM_CLOSE. Queue time is outside the measured exit.
 $gate=New-MapperCloseGate $env:MAPPER_EXE_UI
 $acquired=$false
 $launcher=$null
+$app=$null
 try {
   $timer=[Diagnostics.Stopwatch]::StartNew()
   $acquired = $gate.WaitOne(45000)
@@ -48,14 +49,25 @@ try {
   $launcher=[Diagnostics.Process]::GetProcessById([int]$env:MAPPER_LAUNCHER)
   $null=$launcher.Handle
   if($launcher.HasExited -or $launcher.MainModule.FileName -ne $env:EXE){throw 'Unexpected portable launcher'}
+  $app=[Diagnostics.Process]::GetProcessById([int]$env:MAPPER_CHILD_PID)
+  $null=$app.Handle
+  if($app.HasExited -or $app.MainModule.FileName -ne $env:MAPPER_BINARY){throw 'Unexpected Mapper child'}
   $sent=Send-MapperClose
-  # Allow a late natural exit to be observed. validateClose still rejects anything over 15000 ms.
-  if(!$launcher.WaitForExit(20000)){throw 'Portable exit exceeded 15s and did not drain'}
-  $exited=([DateTimeOffset]$launcher.ExitTime).ToUnixTimeMilliseconds()
-  @{pid=$launcher.Id;sent=$sent;exited=$exited;code=$launcher.ExitCode;queueMs=$timer.ElapsedMilliseconds} |
-    ConvertTo-Json -Compress
+  # Return partial timings on a stall. validateClose still rejects anything over 15000 ms.
+  $drained=$launcher.WaitForExit(20000)
+  $result=@{pid=$launcher.Id;appPid=$app.Id;sent=$sent;queueMs=$timer.ElapsedMilliseconds}
+  if($app.HasExited){
+    $result.appExited=([DateTimeOffset]$app.ExitTime).ToUnixTimeMilliseconds()
+    $result.appCode=$app.ExitCode
+  }
+  if($drained){
+    $result.exited=([DateTimeOffset]$launcher.ExitTime).ToUnixTimeMilliseconds()
+    $result.code=$launcher.ExitCode
+  }
+  $result | ConvertTo-Json -Compress
 } finally {
   if($acquired){$null=$gate.Release()}
   $gate.Dispose()
+  if($app){$app.Dispose()}
   if($launcher){$launcher.Dispose()}
 }

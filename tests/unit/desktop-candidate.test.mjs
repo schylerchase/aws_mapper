@@ -51,13 +51,13 @@ test('only the verified main window receives normal Windows close after secondar
   const page={isClosed:()=>false,close:()=>assert.fail('Closed primary renderer via CDP')};
   const extra={close:async()=>actions.push('extra')};
   const browser={contexts:()=>[{pages:()=>[page,extra]}],close:async()=>actions.push('disconnect')};
-  const session={page,root,handle:'42',info:{testId:'test',workerIndex:1},main:{closeWindow:async handle=>{
+  const session={page,root,handle:'42',info:{testId:'test',workerIndex:1},main:{pid:321,closeWindow:async handle=>{
     assert.equal(handle,'42');
     actions.push('windows-close');
     const sent=Date.now();
     fs.writeFileSync(path.join(root,'window-closing'),'1');
     fs.writeFileSync(path.join(root,'window-ended.json'),JSON.stringify({closed:Date.now(),quit:Date.now(),code:0}));
-    return {sent,exited:Date.now(),code:0,pid:123,queueMs:0};
+    return {sent,appExited:Date.now(),exited:Date.now(),appCode:0,appPid:321,code:0,pid:123,queueMs:0};
   }}};
   await shutdown(browser,{exitCode:0,pid:123},Promise.resolve(),session);
   assert.deepEqual(actions,['extra','disconnect','windows-close']);
@@ -76,6 +76,8 @@ test('only the verified main window receives normal Windows close after secondar
   assert.doesNotMatch(close,/MainWindowHandle|CloseMainWindow/);
   assert.match(close,/!IsWindowEnabled\(handle\)[\s\S]*UtcNow\.ToUnixTimeMilliseconds\(\);\s*if \(!PostMessage[\s\S]*return sent;/);
   assert.match(windows,/return JSON\.parse\(stdout\)/);
+  assert.match(close,/\$null=\$app\.Handle[\s\S]*\$sent=Send-MapperClose[\s\S]*\$app\.ExitTime/);
+  assert.match(close,/\$result\.appCode=\$app\.ExitCode/);
   assert.match(close,/\$null=\$launcher\.Handle[\s\S]*\$sent=Send-MapperClose[\s\S]*\$launcher\.ExitTime/);
   assert.match(close,/\$gate\.WaitOne\(45000\)[\s\S]*\$sent=Send-MapperClose[\s\S]*finally[\s\S]*\$gate\.Release/);
   assert.match(windows,/handle:win\.getNativeWindowHandle\(\)\.readBigUInt64LE\(\)\.toString\(\)/);
@@ -154,8 +156,8 @@ test('window, Electron and portable launcher must all exit successfully within 1
   assert.match(source('tests/rc/exe-windows.cjs'),/win.once\('closed'[\s\S]*app.once\('quit'[\s\S]*fs.renameSync\(file\+'\.tmp',file\)/);
 });
 
-// Covers: tests/rc/native.cjs tests/rc/exe-windows.cjs tests/rc/close-window.ps1
-test('Windows launcher exit decides the deadline even when Node observes it late',t=>{
+// Covers: tests/rc/native.cjs tests/rc/exe-windows.cjs tests/rc/close-window.ps1 tests/rc/exit-timing.cjs
+test('Windows separates process exit from launcher cleanup and rejects late exits',t=>{
   const {recordClose}=require('../rc/native.cjs');
   const fs=require('node:fs'),path=require('node:path');
   const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'exit-clock-'));
@@ -168,16 +170,22 @@ test('Windows launcher exit decides the deadline even when Node observes it late
   });
   fs.writeFileSync(path.join(root,'window-closing'),'1');
   fs.writeFileSync(path.join(root,'window-ended.json'),JSON.stringify({closed:20011,quit:20020,code:0}));
-  const session={root,info:{workerIndex:7,testId:'boundaries'}};
-  const good={sent:20000,exited:35000,pid:123,code:0,queueMs:19000};
+  const session={root,main:{pid:321},info:{workerIndex:7,testId:'boundaries'}};
+  const good={sent:20000,appExited:20100,appPid:321,appCode:0,exited:35000,pid:123,code:0,queueMs:19000};
   const check=change=>recordClose(session,{pid:123},{...good,...change},0,38000);
   check({});
   assert.throws(()=>check({exited:35001}),/Portable exit exceeded 15s/);
+  const late=JSON.parse(source(path.join(root,'failed-close-7.jsonl')));
+  assert.deepEqual([late.appMs,late.launcherMs,late.launcherCleanupMs],[100,15001,14901]);
+  assert.throws(()=>check({appPid:456}),/Wrong Mapper child/);
+  assert.throws(()=>check({appCode:1}),/unsuccessful Mapper exit/);
+  for(const appExited of [undefined,20019,35001])assert.throws(()=>check({appExited}));
   for(const bad of [{exited:undefined},{exited:19999},{exited:38001},{code:1},{pid:444},{queueMs:-1},{queueMs:0}]){
     assert.throws(()=>check(bad));
   }
   assert.deepEqual(JSON.parse(source(path.join(root,'exit-7.jsonl'))),
-    {id:'boundaries',windowMs:11,quitMs:20,cleanupMs:14980,queueMs:19000,launcherMs:15000});
+    {id:'boundaries',windowMs:11,quitMs:20,cleanupMs:14980,queueMs:19000,launcherMs:15000,
+      electronExitMs:80,launcherCleanupMs:14900});
 });
 
 // Covers: tests/rc/native.cjs

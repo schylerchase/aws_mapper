@@ -137,9 +137,13 @@ function runReplay(history,env){
   return summary;
 }
 
-function runChecks({dir,files}){
-  const env={EXE:path.join(dir,archive.name),MAPPER_ARCHIVE:files.archive,PORTABLE_SHA256:files.exe,PORTABLE_VERSION:version,
+function candidateEnv({dir,files}){
+  return {EXE:path.join(dir,archive.name),MAPPER_ARCHIVE:files.archive,PORTABLE_SHA256:files.exe,PORTABLE_VERSION:version,
     PORTABLE_PROFILE:path.resolve('release-profile'),MAPPER_CHILD:files.child,MAPPER_ASAR:files.asar};
+}
+
+function runChecks({dir,files}){
+  const env=candidateEnv({dir,files});
   const checkIdentity=()=>assert.equal(archive.digest(env.EXE),files.exe);
   const history=require('./replay.cjs').previous(process.env.MAPPER_EVIDENCE,files);
   checkIdentity();
@@ -171,9 +175,9 @@ function packageInputs(source){
   }
   assert.ok(fs.lstatSync(source).isFile());
   fs.copyFileSync(source,exe);
-  const payload=path.join(work,'archive.7z'),asar=path.join(work,'app.asar');
-  write(payload,archive.zip(['e','-so',exe,'$PLUGINSDIR/app-64.7z']));
-  write(asar,archive.zip(['e','-so',payload,'resources/app.asar']));
+  const asar=path.join(work,'app.asar');
+  const extract=archive.portableFiles(exe);
+  extract('resources/app.asar',asar);
   const kit=path.join(work,archive.kit);
   write(kit,extractFile(asar,path.join('dist',archive.kit)));
   return {exe,kit};
@@ -214,11 +218,29 @@ async function recheck(base,expected,read=inspect,test=runChecks){
   }
 }
 
+async function compareShutdown(base){
+  const inputs=seal(base);
+  const expected=archive.digest(archive.location(base));
+  const {compare}=require('./shutdown-comparison.cjs');
+  const summary=await recheck(base,expected,inspect,candidate=>{
+    const {files}=candidate;
+    assert.deepEqual({exe:files.exe,kit:files.kit},inputs);
+    return compare(base,candidateEnv(candidate),run);
+  });
+  write(evidence('shutdown-comparison.json'),JSON.stringify(summary,null,2));
+  console.log('UNSIGNED_SHUTDOWN_COMPARISON '+JSON.stringify(summary));
+}
+
 async function main([mode,base,source]){
   assert.ok(process.platform==='win32'&&process.arch==='x64','Use NASA on Windows x64');
   assert.equal(process.env.MAPPER_COMMIT,proof.revision().commit);
-  assert.ok(['create','qualify','verify','test-only'].includes(mode)&&path.isAbsolute(base));
+  assert.ok(['create','qualify','verify','test-only','compare-shutdown'].includes(mode)&&path.isAbsolute(base));
   const keys=permissions.keys(); // Check the protected directory and NASA machine identity.
+  if(mode==='compare-shutdown'){
+    assert.equal(source,undefined);
+    await compareShutdown(base);
+    return;
+  }
   if(mode==='test-only'){
     const results=await recheck(base,source);
     console.log('UNSIGNED_TEST_RESULTS '+JSON.stringify(results));

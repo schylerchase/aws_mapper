@@ -6,6 +6,7 @@ const {once}=require('node:events');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {chromium,expect}=require('@playwright/test');
 const {monitor}=require('./watch.cjs');
+const {validateClose,recordClose}=require('./exit-timing.cjs');
 const {native,dialog,save,openProject}=require('./windows.cjs');
 const {themes,formats,expected,sequence,verifyFile}=require('./truth.cjs');
 const root=path.resolve('rc-files-'+require('node:crypto').randomUUID());
@@ -193,34 +194,6 @@ async function runSession(start,...cleanup){
   }
   if(errors.length===1)throw errors[0];
   if(errors.length>1)throw new AggregateError(errors,errors.map(e=>e?.message??String(e)).join(' | cleanup: '));
-}
-
-function validateClose({closed,quit,code},start,finished){
-  assert.ok([closed,quit,start,finished].every(Number.isSafeInteger),'Missing shutdown event');
-  assert.equal(code,0,'Electron reported an unsuccessful quit');
-  assert.ok(closed>=start&&closed<=quit&&quit-start<=15000,'Window or Electron quit exceeded 15s');
-  assert.ok(quit<=finished,'Invalid shutdown order');
-  assert.ok(finished-start<=15000,'Portable exit exceeded 15s');
-  return {windowMs:closed-start,quitMs:quit-start,cleanupMs:finished-quit};
-}
-
-function recordClose(session,launcher,record,before,now=Date.now()){
-  const {sent,exited,pid,code,queueMs}=record||{};
-  assert.ok(Number.isSafeInteger(sent)&&sent>=before&&sent<=now,'Invalid Windows close timestamp');
-  assert.ok(Number.isSafeInteger(queueMs)&&queueMs>=0&&queueMs<=sent-before+20,'Invalid cleanup queue time');
-  assert.ok(sent-before-queueMs<=15000,'Windows close helper exceeded 15s');
-  assert.ok(Number.isSafeInteger(pid)&&pid>0&&pid===launcher.pid,'Wrong portable launcher');
-  assert.ok(Number.isSafeInteger(exited)&&exited>=sent&&exited<=now,'Invalid Windows exit timestamp');
-  assert.equal(code,0,'Windows reported an unsuccessful portable exit');
-  const file=path.join(session.root,'window-ended.json');
-  assert.ok(fs.existsSync(path.join(session.root,'window-closing')),'Mapper did not receive the close request');
-  assert.ok(fs.existsSync(file),'Mapper received close but did not record quit within 15s');
-  const events=JSON.parse(fs.readFileSync(file,'utf8'));
-  const times=validateClose(events,sent,exited);
-  const row={id:session.info.testId,...times,queueMs,launcherMs:exited-sent};
-  assert.ok(Number.isSafeInteger(session.info.workerIndex));
-  const output=path.join(process.env.MAPPER_EVIDENCE,'exit-'+session.info.workerIndex+'.jsonl');
-  fs.appendFileSync(output,JSON.stringify(row)+'\n');
 }
 
 async function waitForExit(launcher,exited,session,before){
