@@ -110,6 +110,16 @@ test('window, Electron and portable launcher must all exit successfully within 1
   assert.match(source('tests/rc/exe-windows.cjs'),/win.once\('closed'[\s\S]*app.once\('quit'[\s\S]*fs.renameSync\(file\+'\.tmp',file\)/);
 });
 
+// Covers: tests/rc/native.cjs
+test('startup tolerates an absent or writer-locked port file but reports access failures',()=>{
+  const {readPortFile}=require('../rc/native.cjs');
+  const fail=code=>()=>{throw Object.assign(Error(code),{code});};
+  assert.equal(readPortFile('port',fail('EBUSY')),'');
+  assert.equal(readPortFile('port',fail('ENOENT')),'');
+  assert.throws(()=>readPortFile('port',fail('EACCES')),/EACCES/);
+  assert.equal(readPortFile('port',()=>'ready'),'ready');
+});
+
 // Covers: main.js preload.js
 test('desktop kit saves exact bytes through a fixed source, supports cancel and surfaces write errors',async()=>{
   let bridge,selection=null,fail=false,reads=0;

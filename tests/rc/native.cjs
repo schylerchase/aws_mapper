@@ -14,14 +14,20 @@ const saved=path.join(root,'reopened.awsmap');
 const {EXE,PORTABLE_PROFILE,PORTABLE_SHA256,PORTABLE_VERSION}=process.env;
 const hash=()=>require('node:crypto').createHash('sha256').update(fs.readFileSync(EXE)).digest('hex');
 
+function readPortFile(file,read=fs.readFileSync){
+  try{return read(file,'utf8');}
+  catch(error){
+    if(error.code==='ENOENT'||error.code==='EBUSY')return '';
+    throw error;
+  }
+}
+
 async function connect(launcher,file){
   for(let i=0;i<150;i++){
     assert.equal(launcher.exitCode,null,'Launcher exited early');
-    if(fs.existsSync(file)){
-      const [port,ws]=fs.readFileSync(file,'utf8').trim().split(/\r?\n/);
-      if(/^\d+$/.test(port)&&ws?.startsWith('/devtools/browser/')){
-        return chromium.connectOverCDP('ws://127.0.0.1:'+port+ws,{timeout:20000});
-      }
+    const [port,ws]=readPortFile(file).trim().split(/\r?\n/);
+    if(/^\d+$/.test(port)&&ws?.startsWith('/devtools/browser/')){
+      return chromium.connectOverCDP('ws://127.0.0.1:'+port+ws,{timeout:20000});
     }
     await sleep(500);
   }
@@ -250,7 +256,7 @@ async function withPortable(env,profile,work){
   assert.equal(hash(),PORTABLE_SHA256);
 }
 
-module.exports={withPortable,runSession,connect,shutdown,validateClose};
+module.exports={withPortable,runSession,connect,readPortFile,shutdown,validateClose};
 
 async function main(){
   assert.equal(process.platform,'win32');

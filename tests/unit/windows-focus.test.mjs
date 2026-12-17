@@ -50,9 +50,10 @@ test('firewall responses require an owned dialog, the exact reset text and one m
   const ps=source('confirm-firewall.ps1');
   assert.match(ps,/Matches\(parent,process\).*Matches\(dialog,process\).*GetWindow\(dialog,4\)==parent/);
   assert.match(ps,/ParentProcessId -ne .*MAPPER_LAUNCHER[\s\S]*ExecutablePath -ne .*MAPPER_BINARY/);
-  assert.match(ps,/dialogs\.Count -ne 1[\s\S]*labels -notcontains 'Reset all 1 firewall edits\?'[\s\S]*buttons\.Count -ne 1/);
-  assert.match(ps,/Mapper dialog owner changed[\s\S]*InvokePattern[\s\S]*IsWindowEnabled\(\$main\)/);
-  assert.doesNotMatch(ps,/SendKeys|SetForegroundWindow|\\.EnableWindow\(/);
+  assert.match(ps,/handles\.Count -ne 1[\s\S]*::FromHandle\(\$handles\[0\]\)[\s\S]*labels -notcontains 'Reset all 1 firewall edits\?'[\s\S]*::Answer/);
+  assert.match(ps,/EnumThreadWindows\(\(uint\)thread\.Id[\s\S]*Owns\(main,h,pid\).*#32770/);
+  assert.match(ps,/buttons\.Count!=1[\s\S]*!IsChild\(dialog,button\)[\s\S]*PostMessage\(button,245/);
+  assert.doesNotMatch(ps,/SendKeys|SetForegroundWindow|\bEnableWindow\(/);
   if(process.platform!=='win32')return;
   const check=ps.slice(0,ps.indexOf('$child='))+
     'if([FirewallDialog]::Owns([IntPtr]::Zero,[IntPtr]::Zero,$PID)){throw "Accepted invalid dialog"}';

@@ -4,6 +4,51 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class FirewallDialog {
+  delegate bool Visitor(IntPtr h,IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint thread,Visitor visit,IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,Visitor visit,IntPtr data);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int len);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,System.Text.StringBuilder text);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr h);
+  static string ClassName(IntPtr h) {
+    var name=new System.Text.StringBuilder(128);
+    GetClassName(h,name,name.Capacity);
+    return name.ToString();
+  }
+  public static IntPtr[] Find(IntPtr main,uint pid) {
+    var found=new System.Collections.Generic.List<IntPtr>();
+    using(var process=System.Diagnostics.Process.GetProcessById((int)pid)) {
+      foreach(System.Diagnostics.ProcessThread thread in process.Threads) {
+        EnumThreadWindows((uint)thread.Id,delegate(IntPtr h,IntPtr ignored) {
+          if(Owns(main,h,pid) && ClassName(h)=="#32770")found.Add(h);
+          return true;
+        },IntPtr.Zero);
+      }
+    }
+    return found.ToArray();
+  }
+  static string ButtonLabel(IntPtr h) {
+    var name=new System.Text.StringBuilder(128);
+    SendMessage(h,13,new IntPtr(name.Capacity),name);
+    return name.ToString().Replace("&","").Trim();
+  }
+  public static void Answer(IntPtr main,IntPtr dialog,uint pid,bool accept) {
+    if(!Owns(main,dialog,pid))throw new InvalidOperationException("Mapper dialog owner changed");
+    var buttons=new System.Collections.Generic.List<IntPtr>();
+    EnumChildWindows(dialog,delegate(IntPtr h,IntPtr ignored) {
+      if(Matches(h,pid) && IsWindowEnabled(h) && ClassName(h)=="Button") {
+        var text=ButtonLabel(h);
+        if(accept ? text=="OK" || text=="Yes" : text=="Cancel" || text=="No")buttons.Add(h);
+      }
+      return true;
+    },IntPtr.Zero);
+    if(buttons.Count!=1)throw new InvalidOperationException("Matching native button count: "+buttons.Count);
+    var button=buttons[0];
+    if(!Owns(main,dialog,pid) || !IsChild(dialog,button) || !Matches(button,pid) || !IsWindowEnabled(button))
+      throw new InvalidOperationException("Mapper button owner changed");
+    if(!PostMessage(button,245,IntPtr.Zero,IntPtr.Zero))throw new InvalidOperationException("Button invocation failed");
+  }
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint cmd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -23,38 +68,21 @@ if (!$child -or $child.ParentProcessId -ne [int]$env:MAPPER_LAUNCHER -or
     $child.ExecutablePath -ne $env:MAPPER_BINARY) { throw 'Unexpected Mapper process' }
 $main=[IntPtr]([int64]$env:MAPPER_WINDOW)
 if ($env:MAPPER_ANSWER -notin @('cancel','accept')) { throw 'Invalid response' }
-$allowed=if ($env:MAPPER_ANSWER -eq 'accept') { @('OK','Yes') } else { @('Cancel','No') }
+$accept=$env:MAPPER_ANSWER -eq 'accept'
 $auto=[System.Windows.Automation.AutomationElement]
 $scope=[System.Windows.Automation.TreeScope]
-$owner=New-Object System.Windows.Automation.PropertyCondition($auto::ProcessIdProperty,[int]$child.ProcessId)
-
-function Get-FirewallDialog {
-  $auto::RootElement.FindAll($scope::Children,$owner) | Where-Object {
-    $_.Current.ClassName -eq '#32770' -and !$_.Current.IsOffscreen -and
-    [FirewallDialog]::Owns($main,[IntPtr]$_.Current.NativeWindowHandle,$child.ProcessId)
-  }
-}
-
 $until=[DateTime]::UtcNow.AddSeconds(5)
 do {
-  $dialogs=@(Get-FirewallDialog)
-  if ($dialogs.Count) { break }
+  $handles=@([FirewallDialog]::Find($main,$child.ProcessId))
+  if ($handles.Count) { break }
   Start-Sleep -Milliseconds 100
 } while ([DateTime]::UtcNow -lt $until)
-if ($dialogs.Count -ne 1) { throw 'Expected one owned firewall dialog' }
-$dialog=$dialogs[0]
+if ($handles.Count -ne 1) { throw 'Expected one owned firewall dialog' }
+$dialog=$auto::FromHandle($handles[0])
 $items=$dialog.FindAll($scope::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 $labels=@($items | ForEach-Object { $_.Current.Name.Trim() })
 if ($labels -notcontains 'Reset all 1 firewall edits?') { throw 'Unexpected firewall prompt' }
-$buttons=@($items | Where-Object {
-  $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
-  $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and $_.Current.Name.Replace('&','') -in $allowed
-})
-if ($buttons.Count -ne 1) { throw 'Expected one matching firewall response' }
-if (![FirewallDialog]::Owns($main,[IntPtr]$dialog.Current.NativeWindowHandle,$child.ProcessId)) {
-  throw 'Mapper dialog owner changed'
-}
-$buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+[FirewallDialog]::Answer($main,$handles[0],$child.ProcessId,$accept)
 $until=[DateTime]::UtcNow.AddSeconds(5)
 do {
   if (![FirewallDialog]::Matches($main,$child.ProcessId)) { throw 'Missing original Mapper window' }
