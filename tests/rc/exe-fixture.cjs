@@ -84,7 +84,8 @@ async function prepare(browser,main,opts,info,root){
   const restore=/fix(?:9-state|15-state-design)\.spec\.js$/.test(info.file);
   context.newPage=async()=>{
     const pending=context.waitForEvent('page',{timeout:12000});
-    await main.evaluate(restore=>{
+    const visibleReport=info.file.endsWith('report-table-effects.spec.js');
+    await main.evaluate(async(restore,visibleReport)=>{
       const req=process.mainModule.require.bind(process.mainModule);
       const {app,BrowserWindow}=req('electron');
       const preload=restore?req('node:path').join(app.getAppPath(),'preload.js'):undefined;
@@ -94,8 +95,9 @@ async function prepare(browser,main,opts,info,root){
       const windows=globalThis.mapperTest.windows||=new Set();
       windows.add(extra);
       extra.on('closed',()=>windows.delete(extra));
-      return extra.loadURL('about:blank');
-    },restore);
+      await extra.loadURL('about:blank');
+      if(visibleReport)extra.showInactive();
+    },restore,visibleReport);
     const extra=await pending;
     extra.testMain=main;
     if(restore)extra.archived=session;
@@ -154,11 +156,11 @@ async function run(opts,use,info){
   assert.equal(digest(process.env.EXE),process.env.PORTABLE_SHA256);
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'ui-'));
   const job=start(root);
-  let main;
+  let main,session;
   try{
     const browser=await job.browser;
     main=await attachMain(job.launcher,job.profile);
-    const session=await prepare(browser,main,opts,info,root);
+    session=await prepare(browser,main,opts,info,root);
     try{await use(session);}
     finally{session.releaseClipboard?.();}
     await evidence(session);
@@ -166,7 +168,7 @@ async function run(opts,use,info){
     const [browser]=await Promise.allSettled([job.browser]);
     try{
       try{await main?.close();}
-      finally{await shutdown(browser.value,job.launcher,job.exited);}
+      finally{await shutdown(browser.value,job.launcher,job.exited,session);}
     }finally{await removeProfile(root);}
   }
   job.watch.check();

@@ -183,14 +183,29 @@ async function runSession(start,stop){
   finally{await stop();}
 }
 
-async function shutdown(browser,launcher,exited){
+function shutdownFailure(session){
+  const message='Portable launcher still running 15s after renderer shutdown';
+  if(!session)return message;
+  try{process.kill(session.main.pid,0);}
+  catch(error){
+    if(error.code==='ESRCH')return message+' (Electron child exited)';
+    throw error;
+  }
+  return message+' (Electron child still running)';
+}
+
+async function shutdown(browser,launcher,exited,session){
   try{
     if(browser){
-      for(const page of browser.contexts()[0]?.pages()||[])await page.close();
+      const requestClose=session&&!session.page.isClosed();
+      for(const page of browser.contexts()[0]?.pages()||[]){
+        if(page!==session?.page)await page.close();
+      }
       await browser.close();
+      if(requestClose)await session.main.closeWindow();
       if(launcher.exitCode===null){
         await Promise.race([exited,sleep(15000,null,{ref:false})]);
-        assert.notEqual(launcher.exitCode,null,'Portable launcher still running 15s after renderer shutdown');
+        if(launcher.exitCode===null)assert.fail(shutdownFailure(session));
       }
       assert.equal(launcher.exitCode,0,'Portable launcher did not exit cleanly');
     }

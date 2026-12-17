@@ -15,7 +15,7 @@ if ($digest -ne $env:MAPPER_CHILD) { throw 'Wrong running child' }
 $ports=@(Get-NetTCPConnection -OwningProcess $app.ProcessId -State Listen -LocalAddress 127.0.0.1 |
   Where-Object LocalPort -ne ([int]$env:MAPPER_RENDERER))
 if ($ports.Count -ne 1) { throw 'Expected one private inspector' }
-@{port=$ports[0].LocalPort; binary=$app.ExecutablePath; child=$digest.ToLowerInvariant()} | ConvertTo-Json -Compress
+@{port=$ports[0].LocalPort; binary=$app.ExecutablePath; child=$digest.ToLowerInvariant(); pid=$app.ProcessId} | ConvertTo-Json -Compress
 `;
 
 async function inspectorAddress(launcher,profile){
@@ -24,7 +24,8 @@ async function inspectorAddress(launcher,profile){
   const env={...process.env,MAPPER_LAUNCHER:String(launcher.pid),MAPPER_RENDERER:renderer};
   const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',childCheck],
     {env,windowsHide:true,timeout:25000});
-  const {port:listener,binary,child}=JSON.parse(stdout);
+  const {port:listener,binary,child,pid}=JSON.parse(stdout);
+  assert.ok(Number.isSafeInteger(pid)&&pid>0);
   const port=String(listener);
   assert.match(port,/^\d+$/);
   assert.notEqual(port,renderer);
@@ -34,7 +35,7 @@ async function inspectorAddress(launcher,profile){
   assert.equal(targets.length,1);
   const url=new URL(targets[0].webSocketDebuggerUrl);
   assert.ok(url.protocol==='ws:'&&url.host===origin&&launcher.exitCode===null);
-  return {url,binary,child};
+  return {url,binary,child,pid};
 }
 
 function evaluator(socket){
@@ -70,15 +71,32 @@ async function detachInspector(socket){
   });
 }
 
+const closeWindow=String.raw`
+$ErrorActionPreference='Stop'
+$child=Get-CimInstance Win32_Process -Filter ("ProcessId="+[int]$env:MAPPER_CHILD_PID)
+if (!$child -or $child.ParentProcessId -ne [int]$env:MAPPER_LAUNCHER -or
+    $child.ExecutablePath -ne $env:MAPPER_BINARY) { throw 'Unexpected Mapper process' }
+$app=Get-Process -Id $child.ProcessId -ErrorAction Stop
+if (!$app.MainWindowHandle -or !$app.Responding -or !$app.CloseMainWindow()) { throw 'Mapper refused normal close' }
+`;
+
+async function closeVerifiedWindow(launcher,pid,binary){
+  assert.equal(launcher.exitCode,null,'Launcher exited before close');
+  const env={...process.env,MAPPER_CHILD_PID:String(pid),MAPPER_LAUNCHER:String(launcher.pid),MAPPER_BINARY:binary};
+  await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',closeWindow],
+    {env,windowsHide:true,timeout:15000});
+}
+
 async function attachMain(launcher,profile){
-  const {url,binary,child}=await inspectorAddress(launcher,profile);
+  const {url,binary,child,pid}=await inspectorAddress(launcher,profile);
   const socket=new WebSocket(url);
   await new Promise((resolve,reject)=>{
     socket.onopen=resolve;
     socket.onerror=()=>reject(Error('Loopback inspector connection failed'));
   });
   const evaluate=evaluator(socket);
-  return {evaluate,binary,child,close:()=>detachInspector(socket),get closed(){return socket.readyState!==1;}};
+  return {evaluate,binary,child,pid,close:()=>detachInspector(socket),get closed(){return socket.readyState!==1;},
+    closeWindow:()=>closeVerifiedWindow(launcher,pid,binary)};
 }
 
 // Executed in the verified disposable Electron process. Only select paths.

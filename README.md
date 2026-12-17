@@ -127,6 +127,8 @@ Use the [engineer exercise](tests/fixtures/REPORT-CHECK.md) for an optional walk
 
 ### Inspecting NASA checks
 
+Windows desktop comparisons use the reviewed SHA-256 values in `tests/rc/desktop-reference.json`. The welcome screen must match its exact hash. For the seven dashboard tabs and selected subnet, keep the reviewed PNGs under `%LOCALAPPDATA%\NasaQA\VisualReferences\<sha256>.png` on NASA. After a version or layout change, compare the captured pixels and labels with the previous desktop references before changing a hash. A missing or modified reference blocks qualification. Browser comparisons keep their own images.
+
 NASA builds the web app and runs unit, collector, Terraform, mutation and Playwright checks. For every Windows release candidate, the runner repeats the entire discovered UI suite inside the portable EXE extracted from the encrypted 7z. The desktop pass has no web server. Playwright attaches to the packaged window in a fresh profile per case. The runner compares test IDs, launcher, child process and app.asar fingerprints and saves per-case results in `exe-scenarios.json`. Missing, skipped, duplicated, failed, retried or mismatched cases block the signed result. Earlier receipts do not qualify.
 
 The parallel desktop tests supply file selections, use isolated offline test data and inspect written files. Injected scenarios (including offline scans and update failures) and collector kit checks are recorded separately. The additional native run drives the real Windows dialogs and menu, checks cancellation and overwrite, and exercises the unmodified file path. The portable launch and packaged desktop checks remain mandatory.

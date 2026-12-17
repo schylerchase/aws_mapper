@@ -65,7 +65,10 @@ async function openSurface(mode,page,context){
   await loadReport(page);
   if(mode==='reports')return page;
   const html=await downloadFrom(page,'#rptExportHTML'),report=await context.newPage(),url=new URL('/mapper-export-test.html',BASE).href;
-  await report.route(url,r=>r.fulfill({body:html,contentType:'text/html'}));await report.goto(url);return report;
+  await report.route(url,r=>r.fulfill({body:html,contentType:'text/html'}));
+  await report.goto(url);
+  await expect.poll(()=>report.evaluate(()=>document.visibilityState)).toBe('visible');
+  return report;
 }
 for(const mode of ['reports','standalone-report']){
   test(mode+' table filters, disclosures and sorting affect its actual resource rows',async({page,context})=>{

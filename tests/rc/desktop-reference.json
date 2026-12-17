@@ -1,0 +1,11 @@
+{
+  "appsummary": "1cbb8553de452ca23c3713fbd3c3f7440c2683defa3845c19fea268359dea800",
+  "budr": "8057eccd53af8762eed83f28167ec1dd2f8bb5bbc5458f55ca3678328bb473bc",
+  "classification": "30011cb7ea0942b532bf490f53e49f26917fc850cdcec2e82558994e7380d778",
+  "firewall": "dec282b2348aba111dc993461bd1d82f7fe69bbab6fc3ea88cb85cf24f6f11d2",
+  "iam": "8faaf657f700bc8f9d7118dddd3d1c971cb8dc91b2694680dfc29a69761763f6",
+  "inventory": "f26ea9263934512edc644048657f0c5eec741b38c68533b3a7ba20ff2e64d25a",
+  "posture": "cfe89a308f731b75db82528d90c8f6a0a8010433a7d51f5ff7cccc0362cb102e",
+  "selected-lower-subnet-contrast": "6ac0fcdcc5b8b1913fceee73e43df9ec15d02fd16dd93b2c2c3f1110a4ba2c0c",
+  "welcome": "3aee6fba25c11933e2bf1b0d1bb3a4b78ce6eb8e19d97673f5fd985f5c1b7146"
+}

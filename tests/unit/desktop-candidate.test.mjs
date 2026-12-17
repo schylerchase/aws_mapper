@@ -37,6 +37,22 @@ test('real Windows dialogs precede parallel workers and secondary reports keep u
   assert.match(fixture,/new BrowserWindow\(\{show:false,webPreferences:\{\s*sandbox:true,contextIsolation:true,nodeIntegration:false,preload,backgroundThrottling:false/);
 });
 
+// Covers: tests/rc/exe-windows.cjs tests/rc/native.cjs tests/rc/exe-fixture.cjs
+test('only the verified main window receives normal Windows close after secondary pages and CDP disconnect',async()=>{
+  const actions=[];
+  const page={isClosed:()=>false,close:()=>assert.fail('Closed primary renderer via CDP')};
+  const extra={close:async()=>actions.push('extra')};
+  const browser={contexts:()=>[{pages:()=>[page,extra]}],close:async()=>actions.push('disconnect')};
+  const session={page,main:{closeWindow:async()=>actions.push('windows-close')}};
+  await shutdown(browser,{exitCode:0},Promise.resolve(),session);
+  assert.deepEqual(actions,['extra','disconnect','windows-close']);
+  session.main.closeWindow=async()=>{throw Error('Unexpected Mapper process');};
+  await assert.rejects(shutdown(browser,{exitCode:0},Promise.resolve(),session),/Unexpected Mapper process/);
+  const windows=source('tests/rc/exe-windows.cjs');
+  assert.match(windows,/ParentProcessId -ne .*MAPPER_LAUNCHER[\s\S]*ExecutablePath -ne .*MAPPER_BINARY[\s\S]*CloseMainWindow\(\)/);
+  assert.match(source('tests/rc/exe-fixture.cjs'),/visibleReport=info.file.endsWith\('report-table-effects.spec.js'\)[\s\S]*if\(visibleReport\)extra.showInactive\(\)/);
+});
+
 // Covers: main.js preload.js
 test('desktop kit saves exact bytes through a fixed source, supports cancel and surfaces write errors',async()=>{
   let bridge,selection=null,fail=false,reads=0;
@@ -83,4 +99,32 @@ test('desktop kit saves exact bytes through a fixed source, supports cancel and 
   fail=false;
   assert.equal(await bridge.saveCollectionKit('untrusted.zip'),selection);
   assert.deepEqual(writes,[{file:selection,bytes:zip}]);
+});
+
+// Covers: tests/rc/desktop-reference.cjs tests/rc/desktop-reference.json
+test('desktop comparisons use a pinned independent image and never replace it with test output',async t=>{
+  const {stageReference}=await import('../rc/desktop-reference.cjs');
+  const fs=require('node:fs'),path=require('node:path');
+  const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'ref-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const info={snapshotPath:name=>path.join(root,name)};
+  const bytes=fs.readFileSync('logo.png');
+  const hash=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const file=path.join(root,hash+'.png');
+  const stage=()=>stageReference('sample',hash,root,info);
+  assert.throws(stage,/ENOENT/);
+  fs.writeFileSync(file,'different');
+  assert.throws(stage,assert.AssertionError);
+  fs.writeFileSync(file,bytes);
+  assert.throws(()=>stageReference('../outside',hash,root,info));
+  assert.throws(()=>stageReference('sample','../bad',root,info));
+  assert.equal(stage(),'desktop-sample.png');
+  assert.deepEqual(fs.readFileSync(info.snapshotPath('desktop-sample.png')),bytes);
+  assert.throws(stage,/EEXIST/);
+  const manifest=require('../rc/desktop-reference.json');
+  assert.deepEqual(Object.keys(manifest).sort(),[
+    'appsummary','budr','classification','firewall','iam','inventory','posture','selected-lower-subnet-contrast','welcome'
+  ]);
+  assert.equal(new Set(Object.values(manifest)).size,Object.keys(manifest).length);
+  for(const digest of Object.values(manifest))assert.match(digest,/^[0-9a-f]{64}$/);
 });

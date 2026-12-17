@@ -49,8 +49,8 @@ async function checkDesktopWelcome(page){
     await document.fonts.ready;
     await Promise.all([...document.querySelectorAll('.start-choice')].flatMap(el=>el.getAnimations().map(a=>a.finished)));
   });
-  // Independently inspected NASA welcome screen, 1400x900, 2.8.38.
-  const expected='de56beec25aaf191d481a429135a3ecddc4cf7467901aa2836348c7884a91e02';
+  // Independently inspected NASA welcome screen at 1400x900.
+  const expected=require('./rc/desktop-reference.json').welcome;
   const png=await page.screenshot({type:'png',animations:'disabled',scale:'css',caret:'hide'});
   const actual=require('node:crypto').createHash('sha256').update(png).digest('hex');
   if(actual!==expected){
@@ -121,7 +121,10 @@ test.describe('Visual Regression', () => {
       await expect(body).toBeVisible();
       expect(await body.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
       if(!newWindowsBaseline||process.platform==='win32'){
-        await expect(page).toHaveScreenshot(tabId+'.png',{maxDiffPixelRatio:newWindowsBaseline?0.001:0.01});
+        const windowsTabs=['budr','inventory','classification','appsummary','iam','firewall','posture'];
+        const reference=page.archived&&windowsTabs.includes(tabId)
+          ? require('./rc/desktop-reference.cjs').desktopReference(tabId,test.info()) : tabId+'.png';
+        await expect(page).toHaveScreenshot(reference,{maxDiffPixelRatio:newWindowsBaseline?0.001:0.01});
         await recordVisualComparison(test.info(),'dashboard/'+tabId);
       }
     });

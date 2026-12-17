@@ -121,7 +121,10 @@ for(const [layout,scheme] of [['grid','dark'],['landingzone','light']]){
         .map(n=>getComputedStyle(n).opacity));
       expect(opacity.length).toBeGreaterThanOrEqual(3);
       expect([...new Set(opacity)]).toEqual(['1']);
-      await expect(page).toHaveScreenshot('selected-lower-subnet-contrast.png',{...screenshot,clip});
+      const reference=page.archived
+        ? require('./rc/desktop-reference.cjs').desktopReference('selected-lower-subnet-contrast',test.info())
+        : 'selected-lower-subnet-contrast.png';
+      await expect(page).toHaveScreenshot(reference,{...screenshot,clip});
       await expect(panel).toHaveScreenshot('selected-rds-drawer.png',screenshot);
       await recordVisualComparison(test.info(),'map/selected-copy');
       await recordVisualComparison(test.info(),'drawer/RDS');
