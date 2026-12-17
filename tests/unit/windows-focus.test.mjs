@@ -45,6 +45,22 @@ test('the update helper waits out renewed activity before identifying Mapper and
   assert.match(source('windows.cjs'),/timeout=kind==='update'\?1800000:25000/);
 });
 
+// Covers: tests/rc/confirm-firewall.ps1
+test('firewall responses require an owned dialog, the exact reset text and one matching button',()=>{
+  const ps=source('confirm-firewall.ps1');
+  assert.match(ps,/Matches\(parent,process\).*Matches\(dialog,process\).*GetWindow\(dialog,4\)==parent/);
+  assert.match(ps,/ParentProcessId -ne .*MAPPER_LAUNCHER[\s\S]*ExecutablePath -ne .*MAPPER_BINARY/);
+  assert.match(ps,/dialogs\.Count -ne 1[\s\S]*labels -notcontains 'Reset all 1 firewall edits\?'[\s\S]*buttons\.Count -ne 1/);
+  assert.match(ps,/Mapper dialog owner changed[\s\S]*InvokePattern[\s\S]*IsWindowEnabled\(\$main\)/);
+  assert.doesNotMatch(ps,/SendKeys|SetForegroundWindow|\\.EnableWindow\(/);
+  if(process.platform!=='win32')return;
+  const check=ps.slice(0,ps.indexOf('$child='))+
+    'if([FirewallDialog]::Owns([IntPtr]::Zero,[IntPtr]::Zero,$PID)){throw "Accepted invalid dialog"}';
+  const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',check],
+    {timeout:15000,windowsHide:true,encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+});
+
 function dialogWithRecorder(events,deny=false){
   function execFile(program,args,options,done){
     events.push(options.env.MAPPER_DIALOG);

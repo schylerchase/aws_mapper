@@ -1,6 +1,18 @@
 const {expect}=require('@playwright/test');
 const {openDashboard}=require('../dashboard-workflow-helpers');
 
+async function answerWindowsDialog({main,handle},accept){
+  const execute=require('node:util').promisify(require('node:child_process').execFile);
+  const script=require('node:path').resolve(__dirname,'../rc/confirm-firewall.ps1');
+  const launcher=await main.evaluate(()=>process.ppid);
+  const env={...process.env,MAPPER_LAUNCHER:String(launcher),MAPPER_CHILD_PID:String(main.pid),
+    MAPPER_WINDOW:handle,MAPPER_BINARY:main.binary,MAPPER_ANSWER:accept?'accept':'cancel'};
+  const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-File',script],
+    {env,windowsHide:true,timeout:18000});
+  expect(stdout.trim()).toBe('Mapper enabled');
+  expect(await main.evaluate(()=>globalThis.mapperTest.win.isEnabled())).toBe(true);
+}
+
 async function answerFirewallReset(page,accept){
   const answer=page.waitForEvent('dialog').then(async dialog=>{
     const prompt={type:dialog.type(),message:dialog.message()};
@@ -10,6 +22,7 @@ async function answerFirewallReset(page,accept){
   });
   const [prompt]=await Promise.all([answer,page.locator('#fwDashResetAll').click()]);
   expect(prompt).toEqual({type:'confirm',message:'Reset all 1 firewall edits?'});
+  if(page.archived)await answerWindowsDialog(page.archived,accept);
 }
 
 async function checkFirewallEdits(page){
