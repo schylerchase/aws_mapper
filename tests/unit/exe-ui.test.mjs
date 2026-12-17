@@ -36,7 +36,7 @@ test('an archived UI result must cover each actual browser test with the same ar
   report.suites[0].specs.pop();
   assert.throws(check);
   const runner=readFileSync('tests/rc/qualify.cjs','utf8');
-  assert.match(runner,/run\('exe-ui',\['tests\/rc\/exe-ui.cjs'\],env\)[\s\S]*exeUI.manifest,source.manifest/);
+  assert.match(runner,/run\('exe-ui',\['tests\/rc\/exe-ui.cjs'\],env\)[\s\S]*exeUI.manifest,browser.manifest/);
 });
 
 // Covers: tests/rc/exe-ui.cjs tests/rc/exe-fixture.cjs tests/support/browser-test.js
@@ -165,4 +165,21 @@ test('desktop link verification requires one actual outgoing shell request and r
   assert.deepEqual(requests,[url]);
   const input=fixture();
   assert.equal(verifyRun(input,input,files,nonce).fileSelections,605);
+});
+
+// Covers: tests/rc/qualify.cjs
+test('a failed UI suite still runs independent desktop checks but blocks signing',async()=>{
+  const {requiredStages,StageFailure}=await import('../rc/qualify.cjs');
+  const order=[];
+  const fail=name=>()=>{order.push(name);throw new StageFailure(name);};
+  const stages={browser:fail('web'),exeUI:fail('exe'),desktop:()=>order.push('native')};
+  assert.throws(()=>requiredStages(stages,()=>{}),e=>e instanceof AggregateError&&e.errors.length===2);
+  assert.deepEqual(order,['web','exe','native']);
+  order.length=0;
+  let calls=0;
+  assert.throws(()=>requiredStages(stages,()=>{if(++calls===2)throw Error('changed');}),/changed/);
+  assert.deepEqual(order,['web']);
+  assert.throws(()=>requiredStages({...stages,browser:()=>{throw Error('timeout');}},()=>{}),/timeout/);
+  assert.deepEqual(order,['web']);
+  assert.deepEqual(requiredStages({exeUI:()=>605},()=>{}),{exeUI:605});
 });

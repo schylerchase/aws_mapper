@@ -32,6 +32,30 @@ async function fitAndVerifyVpcBounds(page) {
   })).toBe(true);
 }
 
+async function checkDesktopWelcome(page){
+  await expect(page.locator('.sidebar')).toBeHidden();
+  const boxes=[];
+  for(const name of ['Scan AWS','Upload folder']){
+    const button=page.getByRole('button',{name,exact:true});
+    await expect(button).toBeInViewport({ratio:1});
+    await button.click({trial:true});
+    boxes.push(await button.boundingBox());
+  }
+  expect(boxes[0].x+boxes[0].width).toBeLessThanOrEqual(boxes[1].x);
+  await expect(page.locator('#downloadCollectionScripts')).toBeInViewport();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.evaluate(()=>document.fonts.ready);
+  // Independently inspected NASA welcome screen, 1400x900, 2.8.38.
+  const expected='de56beec25aaf191d481a429135a3ecddc4cf7467901aa2836348c7884a91e02';
+  const png=await page.screenshot({type:'png',animations:'disabled',scale:'css',caret:'hide'});
+  const actual=require('node:crypto').createHash('sha256').update(png).digest('hex');
+  if(actual!==expected){
+    const dest=require('node:path').join(process.env.MAPPER_EVIDENCE,'desktop-welcome-actual.png');
+    require('node:fs').writeFileSync(dest,png,{flag:'wx'});
+  }
+  expect(actual).toBe(expected);
+}
+
 test.describe('Visual Regression', () => {
   test.beforeEach(async ({ page }) => {
     await page.clock.setFixedTime(new Date('2026-12-08T17:00:00Z'));
@@ -41,10 +65,13 @@ test.describe('Visual Regression', () => {
     await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
     await page.goto(BASE, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('#landingDash')).toBeVisible();
-    const sidebar = await page.locator('.sidebar').boundingBox();
-    const firstCard = await page.locator('.landing-card').first().boundingBox();
-    expect(firstCard.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
-    await expect(page).toHaveScreenshot('landing.png', { maxDiffPixelRatio: 0.01 });
+    if(page.archived)await checkDesktopWelcome(page);
+    else{
+      const sidebar = await page.locator('.sidebar').boundingBox();
+      const firstCard = await page.locator('.landing-card').first().boundingBox();
+      expect(firstCard.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
+      await expect(page).toHaveScreenshot('landing.png', { maxDiffPixelRatio: 0.01 });
+    }
     await recordVisualComparison(test.info(),'landing');
   });
 

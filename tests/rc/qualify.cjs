@@ -12,6 +12,24 @@ const {version}=require('../../package.json');
 const write=(file,data)=>fs.writeFileSync(file,data,{flag:'wx'});
 const evidence=file=>path.join(process.env.MAPPER_EVIDENCE,file);
 
+class StageFailure extends Error {}
+
+function requiredStages(stages,checkIdentity){
+  const results={},errors=[];
+  for(const [name,execute] of Object.entries(stages)){
+    checkIdentity();
+    try{results[name]=execute();}
+    catch(error){
+      if(!(error instanceof StageFailure))throw error;
+      errors.push(error);
+      console.error('[NASA]',error.message);
+    }
+  }
+  checkIdentity();
+  if(errors.length)throw new AggregateError(errors,errors.map(e=>e.message).join('\n'));
+  return results;
+}
+
 function run(name,args,env={},program=process.execPath){
   const start=Date.now();
   console.log('[NASA] Starting',name);
@@ -23,6 +41,7 @@ function run(name,args,env={},program=process.execPath){
   const seconds=(Date.now()-start)/1000;
   fs.appendFileSync(evidence('timing.jsonl'),JSON.stringify({name,seconds,status:result.status})+'\n');
   if(result.error)throw result.error;
+  if(result.status===1&&['browser','exe-ui'].includes(name))throw new StageFailure(name+' failed. See '+evidence(name+'.log'));
   assert.equal(result.status,0,name+' failed. See '+evidence(name+'.log'));
   console.log('[NASA] Passed',name,seconds,'seconds');
   return fs.readFileSync(evidence(name+'.log'),'utf8');
@@ -75,9 +94,13 @@ function sourceChecks(){
   run('mutation',['-NoProfile','-NonInteractive','-Command','npm.cmd run test:mutation; exit $LASTEXITCODE'],{},'pwsh.exe');
   const mutation=mutationResults(JSON.parse(fs.readFileSync('test-results/mutation/results.json','utf8')));
   console.log('[NASA] Mutation outcomes',JSON.stringify(mutation));
+  return {unit,bash,kit,terraform:true,mutation};
+}
+
+function browserChecks(){
   const report=JSON.parse(capture(run('browser',['tests/rc/full-ui.cjs']),/^RC_BROWSER (.+)$/gm));
   fs.copyFileSync('browser-progress.log',evidence('browser-progress.log'));
-  return {unit,bash,kit,terraform:true,mutation,coverage:report.summary,browser:report.summary.total,
+  return {coverage:report.summary,browser:report.summary.total,
     workers:report.workers,discovered:report.discovered,manifest:report.manifest};
 }
 
@@ -101,14 +124,18 @@ function runChecks({dir,files}){
   const source=sourceChecks();
   const env={EXE:path.join(dir,archive.name),PORTABLE_SHA256:files.exe,PORTABLE_VERSION:version,
     PORTABLE_PROFILE:path.resolve('release-profile'),MAPPER_CHILD:files.child,MAPPER_ASAR:files.asar};
-  assert.equal(archive.digest(env.EXE),files.exe);
-  const exeUI=JSON.parse(capture(run('exe-ui',['tests/rc/exe-ui.cjs'],env),/^RC_EXE_UI (.+)$/gm));
-  fs.copyFileSync('exe-progress.log',evidence('exe-progress.log'));
-  assert.equal(exeUI.manifest,source.manifest);
-  assert.equal(archive.digest(env.EXE),files.exe);
-  const desktop=desktopChecks(env);
-  assert.equal(archive.digest(env.EXE),files.exe);
-  return {host:'NASA',platform:'win32-x64',run:crypto.randomBytes(16).toString('hex'),...source,exeUI,...desktop};
+  const checkIdentity=()=>assert.equal(archive.digest(env.EXE),files.exe);
+  const {browser,exeUI,desktop}=requiredStages({
+    browser:browserChecks,
+    exeUI:()=>{
+      const result=run('exe-ui',['tests/rc/exe-ui.cjs'],env);
+      fs.copyFileSync('exe-progress.log',evidence('exe-progress.log'));
+      return JSON.parse(capture(result,/^RC_EXE_UI (.+)$/gm));
+    },
+    desktop:()=>desktopChecks(env)
+  },checkIdentity);
+  assert.equal(exeUI.manifest,browser.manifest);
+  return {host:'NASA',platform:'win32-x64',run:crypto.randomBytes(16).toString('hex'),...source,...browser,exeUI,...desktop};
 }
 
 function packageInputs(source){
@@ -183,4 +210,4 @@ async function main([mode,base,source]){
 if(require.main===module){
   main(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1;});
 }
-module.exports={passed,capture,desktopPassed,mutationResults};
+module.exports={passed,capture,desktopPassed,mutationResults,StageFailure,requiredStages};

@@ -9,15 +9,34 @@ const vpc = { Vpcs: [{ VpcId: 'vpc-a1234567', OwnerId: '111122223333', CidrBlock
 const subnets = { Subnets: [{ SubnetId: 'subnet-a1234567', VpcId: 'vpc-a1234567',
   CidrBlock: '10.0.1.0/24', AvailabilityZone: 'us-east-1a' }] };
 
+const kitName='aws-mapper-export-kit.zip';
+const archivedKit=()=>path.join(path.dirname(process.env.EXE),kitName);
+const fileDigest=async file=>require('node:crypto').createHash('sha256').update(await fs.readFile(file)).digest('hex');
+
+async function verifyEmbeddedKit(page){
+  const link=page.locator('#downloadCollectionScripts');
+  await expect(link).toBeVisible();
+  expect(await link.evaluate(a=>a.href)).toBe(new URL('dist/'+kitName,page.url()).href);
+  const embedded=await page.archived.main.evaluate(()=>{
+    const req=process.mainModule.require.bind(process.mainModule);
+    const file=req('node:path').join(req('electron').app.getAppPath(),'dist','aws-mapper-export-kit.zip');
+    return req('node:crypto').createHash('sha256').update(req('node:fs').readFileSync(file)).digest('hex');
+  });
+  const file=archivedKit();
+  expect(await fileDigest(file)).toBe(embedded);
+  return file;
+}
+
+async function verifySavedKit(download){
+  expect(await fileDigest(await download.path())).toBe(await fileDigest(archivedKit()));
+}
+
 async function openKit(page, info) {
-  let kit=path.join(root,'dist/aws-mapper-export-kit.zip');
+  let kit=path.join(root,'dist',kitName);
   if(page.archived){
     await page.goto(BASE);
     page.archived.mode='artifact';
-    const pending=page.waitForEvent('download');
-    await page.getByRole('link',{name:'Download collection scripts'}).click();
-    kit=await (await pending).path();
-    expect(await fs.readFile(kit)).toEqual(await fs.readFile(path.join(path.dirname(process.env.EXE),'aws-mapper-export-kit.zip')));
+    kit=await verifyEmbeddedKit(page);
     const viewport=page.viewportSize();
     page=await page.context().newPage();
     await page.setViewportSize(viewport);
@@ -94,7 +113,9 @@ test('sidebar offers instructions and the collection archive',async({page})=>{
   await page.click('#dlExportScript');
   const pending=page.waitForEvent('download');
   await page.click('#exportScriptMenu .kit-download');
-  expect((await pending).suggestedFilename()).toBe('aws-mapper-export-kit.zip');
+  const download=await pending;
+  expect(download.suggestedFilename()).toBe('aws-mapper-export-kit.zip');
+  if(page.archived)await verifySavedKit(download);
 });
 
 test('download includes both collectors and a guided offline viewer', async ({ page }) => {
@@ -112,6 +133,7 @@ test('download includes both collectors and a guided offline viewer', async ({ p
   await page.getByRole('link', { name: 'Download collection scripts' }).click();
   const download = await pending;
   expect(download.suggestedFilename()).toBe('aws-mapper-export-kit.zip');
+  if(page.archived)await verifySavedKit(download);
   const zip = await JSZip.loadAsync(await fs.readFile(await download.path()));
   expect(await zip.file('START-HERE.txt').async('string')).toContain('get-caller-identity');
   for (const filename of ['export-aws-data.sh', 'export-aws-data.ps1']) {

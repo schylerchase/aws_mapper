@@ -153,7 +153,15 @@ Use the full approved commit hash and a new local folder outside the temporary j
 - `npm run test:handoff -- "<folder>"` or `npm run test:release:win -- "<folder>"` runs the full suite again on the existing encrypted archive. The installed command uses `-Mode qualify`.
 - `npm run rc:verify -- "<folder>"` reopens `Send\<folder-name>.7z` and checks its contents against the signature and revision. A folder or archive alone never means QA passed. Run this final check before distribution. Keep the archive, password and signing key on NASA during QA.
 
-The runner launches the extracted portable EXE with isolated profiles and checks native dialogs, the update menu, relaunch, scale, theme persistence and exported reports. Other desktop tests use the payload from that launcher. Collector tests use synthetic AWS responses. The broader browser suite measures contrast, workflows and injected failures. Its interaction report distinguishes browser events, scripted clicks and indirect observations. The results apply to the portable app and the scenarios recorded.
+The browser and archived EXE runs must cover the same set of at least 605 UI cases. The browser run records control coverage. The desktop run uses eight workers to limit the number of simultaneous portable extractions. Inspect `exe-scenarios.json` in the protected run evidence for each case.
+
+The desktop UI suite automates file choices and captures external link requests. It identifies cases that inject offline AWS, update or file errors and cases that exercise the collection kit. The offline viewer opens the supplied ZIP after checking its contents against the running app. Both download tests require the app to save that same ZIP. Separate checks exercise real Windows dialogs, the update menu, relaunch, scale, theme persistence and exported reports. Additional desktop tests use the unpacked payload. The collector uses synthetic AWS responses.
+
+To recheck an existing archive on NASA, set `$folder` to its existing candidate directory and run the following command. Wait for successful qualification and cleanup before running verification.
+
+```powershell
+& $runner -Commit $commit -Mode qualify -Folder $folder -Workers 24
+```
 
 For publication, use `-SourceExe` with the original portable EXE from the successful GitHub build of the release commit. Qualify that exact file inside the archive on NASA. Dispatch the release workflow from the corresponding tag with the original run ID and the compact signed JSON as `nasa_receipt`. It verifies the public signature and exact portable hash before publishing the original artifacts. Never submit the password, archive, private key or private logs.
 
