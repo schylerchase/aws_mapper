@@ -109,12 +109,17 @@ test('progress contains every browser outcome and refuses stale evidence',t=>{
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const file=path.join(dir,'progress');
   const progress=new Progress({file});
-  const suite={allTests:()=>[1,2]};
+  const suite={allTests:()=>[1,2,3]};
   progress.onBegin({},suite);
-  progress.onTestEnd({title:'a'},{status:'failed'});
-  progress.onTestEnd({title:'b'},{status:'passed'});
-  assert.deepEqual(fs.readFileSync(file,'utf8').trim().split('\n').map(line=>JSON.parse(line)),
-    [{completed:1,total:2,status:'failed',test:'a'},{completed:2,total:2,status:'passed',test:'b'}]);
+  const errors=[{message:'Portable exit exceeded 15s | cleanup: taskkill.exe private-detail'}];
+  progress.onTestEnd({title:'a'},{status:'failed',duration:15500,errors});
+  progress.onTestEnd({title:'b'},{status:'passed',duration:456});
+  progress.onTestEnd({title:'c'},{status:'failed',errors:[{message:'another private-detail'}]});
+  assert.deepEqual(fs.readFileSync(file,'utf8').trim().split('\n').map(line=>JSON.parse(line)),[
+    {completed:1,total:3,status:'failed',test:'a',durationMs:15500,failures:['portable-exit','process-cleanup']},
+    {completed:2,total:3,status:'passed',test:'b',durationMs:456},
+    {completed:3,total:3,status:'failed',test:'c',failures:['unclassified']}
+  ]);
   assert.throws(()=>progress.onBegin({},suite),error=>error.code==='EEXIST');
 });
 

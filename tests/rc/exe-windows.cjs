@@ -16,8 +16,7 @@ if ($ports.Count -ne 1) { throw 'Expected one private inspector' }
 @{port=$ports[0].LocalPort; binary=$app.ExecutablePath; child=$digest.ToLowerInvariant(); pid=$app.ProcessId} | ConvertTo-Json -Compress
 `;
 
-async function inspectorAddress(launcher,profile){
-  const renderer=fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0];
+async function inspectorAddress(launcher,renderer){
   assert.match(renderer,/^\d+$/);
   const env={...process.env,MAPPER_LAUNCHER:String(launcher.pid),MAPPER_RENDERER:renderer};
   const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',childCheck],
@@ -74,12 +73,14 @@ async function closeVerifiedWindow(launcher,pid,binary,handle){
   assert.equal(launcher.exitCode,null,'Launcher exited before close');
   assert.match(handle,/^[1-9]\d*$/);
   const env={...process.env,MAPPER_WINDOW:handle,MAPPER_CHILD_PID:String(pid),MAPPER_LAUNCHER:String(launcher.pid),MAPPER_BINARY:binary};
-  await execute('powershell.exe',['-NoProfile','-NonInteractive','-File',closeWindow],
+  const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-File',closeWindow],
     {env,windowsHide:true,timeout:15000});
+  assert.match(stdout.trim(),/^\d+$/,'Missing Windows close timestamp');
+  return Number(stdout.trim());
 }
 
-async function attachMain(launcher,profile){
-  const {url,binary,child,pid}=await inspectorAddress(launcher,profile);
+async function attachMain(launcher,renderer){
+  const {url,binary,child,pid}=await inspectorAddress(launcher,renderer);
   const socket=new WebSocket(url);
   await new Promise((resolve,reject)=>{
     socket.onopen=resolve;

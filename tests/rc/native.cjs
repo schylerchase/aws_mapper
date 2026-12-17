@@ -22,12 +22,13 @@ function readPortFile(file,read=fs.readFileSync){
   }
 }
 
-async function connect(launcher,file){
+async function connect(launcher,file,client=chromium){
   for(let i=0;i<150;i++){
     assert.equal(launcher.exitCode,null,'Launcher exited early');
     const [port,ws]=readPortFile(file).trim().split(/\r?\n/);
     if(/^\d+$/.test(port)&&ws?.startsWith('/devtools/browser/')){
-      return chromium.connectOverCDP('ws://127.0.0.1:'+port+ws,{timeout:20000});
+      const browser=await client.connectOverCDP('ws://127.0.0.1:'+port+ws,{timeout:20000});
+      return {browser,renderer:port};
     }
     await sleep(500);
   }
@@ -184,9 +185,14 @@ async function exercise(s,theme,evidence){
   assert.equal(await native(launcher,'clear'),dpi);
 }
 
-async function runSession(start,stop){
-  try{await start();}
-  finally{await stop();}
+async function runSession(start,...cleanup){
+  const errors=[];
+  for(const step of [start,...cleanup]){
+    try{await step();}
+    catch(error){errors.push(error);}
+  }
+  if(errors.length===1)throw errors[0];
+  if(errors.length>1)throw new AggregateError(errors,errors.map(e=>e?.message??String(e)).join(' | cleanup: '));
 }
 
 function validateClose({closed,quit,code},start,finished){
@@ -218,23 +224,24 @@ async function waitForExit(launcher,exited,session,start){
 }
 
 async function shutdown(browser,launcher,exited,session){
-  try{
+  await runSession(async()=>{
     if(browser){
       const requestClose=session&&!session.page.isClosed();
       for(const page of browser.contexts()[0]?.pages()||[]){
         if(page!==session?.page)await page.close();
       }
       await browser.close();
-      const start=Date.now();
-      if(requestClose)await session.main.closeWindow(session.handle);
-      await waitForExit(launcher,exited,session,start);
+      const before=Date.now();
+      const start = requestClose ? await session.main.closeWindow(session.handle) : Date.now();
+      assert.ok(Number.isSafeInteger(start)&&start>=before&&start<=Date.now(),'Invalid Windows close timestamp');
+      await waitForExit(launcher, exited, session, start);
     }
-  }finally{
+  },async()=>{
     if(launcher.pid&&launcher.exitCode===null&&launcher.signalCode===null){
       execFileSync('taskkill.exe',['/PID',String(launcher.pid),'/T','/F'],{timeout:15000,windowsHide:true});
       await exited;
     }
-  }
+  });
 }
 
 async function withPortable(env,profile,work){
@@ -247,7 +254,7 @@ async function withPortable(env,profile,work){
   const exited=once(launcher,'close');
   let browser;
   await runSession(async()=>{
-    browser=await connect(launcher,portFile);
+    ({browser}=await connect(launcher,portFile));
     const session=await startup(browser,launcher,watch);
     await work(session);
     await session.review(session.page);

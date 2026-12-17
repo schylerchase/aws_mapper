@@ -7,15 +7,17 @@ public static class MapperClose {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr handle);
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr handle);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr handle,uint message,IntPtr w,IntPtr l);
-  public static void Request(IntPtr handle,uint expected) {
+  public static long Request(IntPtr handle,uint expected) {
     uint owner;
     if(handle==IntPtr.Zero || expected==0)throw new InvalidOperationException("Missing Mapper identity");
     if(GetWindowThreadProcessId(handle,out owner)==0 || owner!=expected)
       throw new InvalidOperationException("Mapper window owner changed");
     if(!IsWindowVisible(handle) || !IsWindowEnabled(handle))
       throw new InvalidOperationException("Mapper window is hidden or disabled");
-    if(!PostMessage(handle,0x0010,IntPtr.Zero,IntPtr.Zero))
+    long sent = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    if (!PostMessage(handle,0x0010,IntPtr.Zero,IntPtr.Zero))
       throw new InvalidOperationException("Mapper close request failed");
+    return sent;
   }
 }
 '@

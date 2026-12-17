@@ -6,7 +6,7 @@ const {once}=require('node:events');
 const {spawn}=require('node:child_process');
 const assert=require('node:assert/strict');
 const {digest}=require('./archive.cjs');
-const {connect,shutdown}=require('./native.cjs');
+const {connect,shutdown,runSession}=require('./native.cjs');
 const {attachMain,configureWindows}=require('./exe-windows.cjs');
 const {monitor}=require('./watch.cjs');
 
@@ -119,8 +119,8 @@ function start(root){
   const launcher=spawn(env.EXE,args,{env,stdio:['ignore','pipe','pipe']});
   const exited=once(launcher,'close');
   const watch=monitor(launcher);
-  const browser=connect(launcher,path.join(profile,'DevToolsActivePort'));
-  return {launcher,exited,watch,profile,browser};
+  const connection=connect(launcher,path.join(profile,'DevToolsActivePort'));
+  return {launcher,exited,watch,connection};
 }
 
 async function evidence(session){
@@ -151,27 +151,31 @@ async function removeProfile(root,remove=fs.promises.rm,delay=require('node:time
   }
 }
 
+let started=false;
+async function staggerFirstLaunch(index,delay=require('node:timers/promises').setTimeout){
+  assert.ok(Number.isSafeInteger(index)&&index>=0&&index<24,'Unexpected EXE worker slot');
+  if(started)return;
+  started=true;
+  await delay(index*350);
+}
+
 async function run(opts,use,info){
   assert.equal(process.platform,'win32');
+  await staggerFirstLaunch(info.parallelIndex);
   assert.equal(digest(process.env.EXE),process.env.PORTABLE_SHA256);
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'ui-'));
   const job=start(root);
-  let main,session;
-  try{
-    const browser=await job.browser;
-    main=await attachMain(job.launcher,job.profile);
+  let main,session,browser;
+  await runSession(async()=>{
+    const connection = await job.connection;
+    browser = connection.browser;
+    main = await attachMain(job.launcher, connection.renderer);
     session=await prepare(browser,main,opts,info,root);
     try{await use(session);}
     finally{session.releaseClipboard?.();}
     await evidence(session);
-  }finally{
-    const [browser]=await Promise.allSettled([job.browser]);
-    try{
-      try{await main?.close();}
-      finally{await shutdown(browser.value,job.launcher,job.exited,session);}
-    }finally{await removeProfile(root);}
-  }
-  job.watch.check();
+  },()=>main?.close(),()=>shutdown(browser,job.launcher,job.exited,session),
+  ()=>removeProfile(root),()=>job.watch.check());
 }
 
 function desktop(playwright){
@@ -184,4 +188,4 @@ function desktop(playwright){
     page:async({archivedApp},use)=>use(archivedApp.page)
   });
 }
-module.exports={removeProfile,desktop,checkURL,verifyPackage};
+module.exports={removeProfile,desktop,checkURL,verifyPackage,staggerFirstLaunch};

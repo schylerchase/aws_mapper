@@ -58,6 +58,26 @@ test('overlapping gateway IDs never mix two accounts on a map',async({page})=>{
   }
 });
 
+// Covers: src/app-core.js
+test('a subnet without routes clears prior gateway highlights even without mouseleave',async({page})=>{
+  await open(page,edgeTypes.project);
+  await page.locator('#zoomLayoutSel [data-layout="grid"]').click();
+  const map=page.locator('#mapSvg');
+  await expect(map.locator('.subnet-node')).toHaveCount(edgeTypes.expected.subnets.length);
+  await expect(map).not.toHaveClass(/map-rendering/);
+  const states=await map.evaluate(svg=>{
+    const select=sid=>{
+      const node=svg.querySelector('.subnet-node[data-subnet-id="'+sid+'"]');
+      node.dispatchEvent(new MouseEvent('mouseenter'));
+      const gateways=[...svg.querySelectorAll('.gw-node.gw-hl')].map(el=>el.dataset.gwid).sort();
+      return {gateways,paths:svg.querySelectorAll('.highlight-overlay path').length};
+    };
+    return [select('subnet-private'),select('subnet-public'),select('subnet-private')];
+  });
+  const routed={gateways:['eigw-out','pcx-good','vgw-office'],paths:3};
+  expect(states).toEqual([routed,{gateways:[],paths:0},routed]);
+});
+
 for(const fixture of [...cases,attachmentOnly,edgeTypes])for(const layout of ['grid','landingzone','executive']){
   test(fixture.name+' matches all visible connection endpoints in '+layout,async({page})=>{
     await open(page,fixture.project);

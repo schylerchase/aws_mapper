@@ -6376,12 +6376,14 @@ async function _renderMapInner(sourceContext,isCurrent){
     ndL.selectAll('.vpc-group').each(function(){d3.select(this).select('rect').style('stroke-width',null).style('filter',null);});
     if(subVid) ndL.selectAll('.vpc-group[data-vpc-id="'+subVid+'"]').each(function(){d3.select(this).select('rect').style('stroke-width','3px').style('filter','drop-shadow(0 0 8px rgba(99,180,255,.7))');});
 
+    ndL.selectAll('.gw-node').classed('gw-hl', false);
+    ndL.selectAll('.internet-node').style('opacity', null);
+    lnL.selectAll('.peering-line,.peering-label-g').classed('peering-hl', false);
     if(mg.size===0){
       allLb.forEach(l=>l.g.classed('visible',false));
       return;
     }
 
-    ndL.selectAll('.gw-node').classed('gw-hl',false);
     const sNode=structG.node();
 
     mg.forEach(gid=>{

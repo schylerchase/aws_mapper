@@ -22,7 +22,7 @@ test('Windows teardown waits for the inspector handshake, then requires the EXE 
   await pending;
   assert.equal(complete,true);
   const fixture=source('tests/rc/exe-fixture.cjs');
-  assert.match(fixture,/await main\?\.close\(\)[\s\S]*await shutdown\([\s\S]*finally\{await removeProfile/);
+  assert.match(fixture,/await runSession\([\s\S]*main\?\.close\(\)[\s\S]*shutdown\([\s\S]*removeProfile\(root\)[\s\S]*job\.watch\.check/);
   const browser={contexts:()=>[],close:async()=>{}};
   await assert.rejects(shutdown(browser,{exitCode:null},Promise.resolve()),/still running/);
   await assert.rejects(shutdown(browser,{exitCode:1},Promise.resolve()),/cleanly/);
@@ -54,12 +54,18 @@ test('only the verified main window receives normal Windows close after secondar
   const session={page,root,handle:'42',info:{testId:'test',workerIndex:1},main:{closeWindow:async handle=>{
     assert.equal(handle,'42');
     actions.push('windows-close');
+    const sent=Date.now();
     fs.writeFileSync(path.join(root,'window-closing'),'1');
     fs.writeFileSync(path.join(root,'window-ended.json'),JSON.stringify({closed:Date.now(),quit:Date.now(),code:0}));
+    return sent;
   }}};
   await shutdown(browser,{exitCode:0},Promise.resolve(),session);
   assert.deepEqual(actions,['extra','disconnect','windows-close']);
   assert.equal(JSON.parse(source(path.join(root,'exit-1.jsonl'))).id,'test');
+  for(const invalid of [undefined,0,Date.now()+60000]){
+    session.main.closeWindow=async()=>invalid;
+    await assert.rejects(shutdown(browser,{exitCode:0},Promise.resolve(),session),/Invalid Windows close timestamp/);
+  }
   session.main.closeWindow=async()=>{throw Error('Unexpected Mapper process');};
   await assert.rejects(shutdown(browser,{exitCode:0},Promise.resolve(),session),/Unexpected Mapper process/);
   const windows=source('tests/rc/exe-windows.cjs');
@@ -68,8 +74,35 @@ test('only the verified main window receives normal Windows close after secondar
   assert.match(close,/ParentProcessId -ne .*MAPPER_LAUNCHER[\s\S]*ExecutablePath -ne .*MAPPER_BINARY[\s\S]*::Request\(/);
   assert.match(close,/owner!=expected[\s\S]*!IsWindowVisible\(handle\)[\s\S]*!IsWindowEnabled\(handle\)[\s\S]*PostMessage\(handle,0x0010/);
   assert.doesNotMatch(close,/MainWindowHandle|CloseMainWindow/);
+  assert.match(close,/!IsWindowEnabled\(handle\)[\s\S]*UtcNow\.ToUnixTimeMilliseconds\(\);\s*if \(!PostMessage[\s\S]*return sent;/);
+  assert.match(windows,/timeout:15000\}\);\s*assert\.match\(stdout\.trim\(\)[\s\S]*return Number\(stdout\.trim\(\)\)/);
   assert.match(windows,/handle:win\.getNativeWindowHandle\(\)\.readBigUInt64LE\(\)\.toString\(\)/);
   assert.match(source('tests/rc/exe-fixture.cjs'),/visibleReport=info.file.endsWith\('report-table-effects.spec.js'\)[\s\S]*if\(visibleReport\)extra.showInactive\(\)/);
+});
+
+// Covers: tests/rc/native.cjs tests/rc/exe-fixture.cjs
+test('a failed Windows setup stays visible when multiple teardown steps fail',async()=>{
+  const {runSession}=require('../rc/native.cjs');
+  const failures=['attach','disconnect','exit'].map(message=>Error(message));
+  const steps=failures.map(error=>async()=>{throw error;});
+  let cleaned=false;
+  await assert.rejects(runSession(...steps,()=>{cleaned=true;}),error=>{
+    assert.deepEqual(error.errors,failures);
+    assert.equal(error.message,'attach | cleanup: disconnect | cleanup: exit');
+    return true;
+  });
+  assert.equal(cleaned,true);
+  await assert.rejects(runSession(()=>{},steps[1]),error=>error===failures[1]);
+});
+
+// Covers: tests/rc/exe-fixture.cjs
+test('only the first portable launch in a worker is staggered by its parallel slot',async()=>{
+  const {staggerFirstLaunch}=require('../rc/exe-fixture.cjs');
+  const calls=[];
+  for(const slot of [-1,24,NaN])await assert.rejects(staggerFirstLaunch(slot),/worker slot/);
+  for(let i=0;i<3;i++)await staggerFirstLaunch(23,ms=>calls.push(ms));
+  assert.deepEqual(calls,[8050]);
+  assert.match(source('tests/rc/exe-fixture.cjs'),/await staggerFirstLaunch\(info.parallelIndex\);\s*assert.equal\(digest\(process.env.EXE\)/);
 });
 
 // Covers: tests/rc/close-window.ps1
@@ -118,6 +151,26 @@ test('startup tolerates an absent or writer-locked port file but reports access 
   assert.equal(readPortFile('port',fail('ENOENT')),'');
   assert.throws(()=>readPortFile('port',fail('EACCES')),/EACCES/);
   assert.equal(readPortFile('port',()=>'ready'),'ready');
+});
+
+// Covers: tests/rc/native.cjs tests/rc/exe-fixture.cjs tests/rc/exe-windows.cjs
+test('the inspector excludes the connected renderer port even after its file disappears',async t=>{
+  const {connect}=require('../rc/native.cjs');
+  const fs=require('node:fs'),path=require('node:path');
+  const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'renderer-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'DevToolsActivePort');
+  fs.writeFileSync(file,'12345\r\n/devtools/browser/fixture\r\n');
+  const client={connectOverCDP:async url=>{
+    fs.unlinkSync(file);
+    assert.equal(url,'ws://127.0.0.1:12345/devtools/browser/fixture');
+    return 'connected';
+  }};
+  assert.deepEqual(await connect({exitCode:null},file,client),{browser:'connected',renderer:'12345'});
+  assert.match(source('tests/rc/exe-fixture.cjs'),/attachMain\(job.launcher, connection.renderer\)/);
+  const windows=source('tests/rc/exe-windows.cjs');
+  assert.doesNotMatch(windows,/DevToolsActivePort/);
+  assert.match(windows,/assert.notEqual\(port,renderer\)/);
 });
 
 // Covers: main.js preload.js
