@@ -37,7 +37,7 @@ test('real Windows dialogs precede parallel workers and secondary reports keep u
   assert.match(fixture,/new BrowserWindow\(\{show:false,webPreferences:\{\s*sandbox:true,contextIsolation:true,nodeIntegration:false,preload,backgroundThrottling:false/);
 });
 
-// Covers: tests/rc/exe-windows.cjs tests/rc/native.cjs tests/rc/exe-fixture.cjs
+// Covers: tests/rc/exe-windows.cjs tests/rc/native.cjs tests/rc/exe-fixture.cjs tests/rc/close-window.ps1
 test('only the verified main window receives normal Windows close after secondary pages and CDP disconnect',async t=>{
   const actions=[],fs=require('node:fs'),path=require('node:path');
   const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'close-'));
@@ -63,10 +63,30 @@ test('only the verified main window receives normal Windows close after secondar
   session.main.closeWindow=async()=>{throw Error('Unexpected Mapper process');};
   await assert.rejects(shutdown(browser,{exitCode:0},Promise.resolve(),session),/Unexpected Mapper process/);
   const windows=source('tests/rc/exe-windows.cjs');
-  assert.match(windows,/ParentProcessId -ne .*MAPPER_LAUNCHER[\s\S]*ExecutablePath -ne .*MAPPER_BINARY[\s\S]*CloseMainWindow\(\)/);
-  assert.match(windows,/MainWindowHandle\.ToInt64\(\) -ne \$expected\) \{ throw 'Mapper main window changed'[\s\S]*CloseMainWindow\(\)/);
+  assert.match(windows,/'-File',closeWindow/);
+  const close=source('tests/rc/close-window.ps1');
+  assert.match(close,/ParentProcessId -ne .*MAPPER_LAUNCHER[\s\S]*ExecutablePath -ne .*MAPPER_BINARY[\s\S]*::Request\(/);
+  assert.match(close,/owner!=expected[\s\S]*!IsWindowVisible\(handle\)[\s\S]*!IsWindowEnabled\(handle\)[\s\S]*PostMessage\(handle,0x0010/);
+  assert.doesNotMatch(close,/MainWindowHandle|CloseMainWindow/);
   assert.match(windows,/handle:win\.getNativeWindowHandle\(\)\.readBigUInt64LE\(\)\.toString\(\)/);
   assert.match(source('tests/rc/exe-fixture.cjs'),/visibleReport=info.file.endsWith\('report-table-effects.spec.js'\)[\s\S]*if\(visibleReport\)extra.showInactive\(\)/);
+});
+
+// Covers: tests/rc/close-window.ps1
+test('Windows rejects missing and unowned handles without sending a close request',()=>{
+  const script=source('tests/rc/close-window.ps1');
+  assert.match(script,/handle==IntPtr.Zero \|\| expected==0/);
+  if(process.platform!=='win32')return;
+  const check=script.slice(0,script.indexOf('$child='))+[
+    'foreach($handle in 0,1){',
+    '  try { [MapperClose]::Request([IntPtr]$handle,$PID) }',
+    '  catch { if($_.Exception.Message -match "Missing Mapper identity|Mapper window owner changed"){continue};throw }',
+    '  throw "Accepted an unsafe window"',
+    '}'
+  ].join('\n');
+  const result=require('node:child_process').spawnSync('powershell.exe',
+    ['-NoProfile','-NonInteractive','-Command',check],{encoding:'utf8',timeout:15000,windowsHide:true});
+  assert.equal(result.status,0,result.stderr);
 });
 
 // Covers: tests/rc/exe-windows.cjs tests/rc/native.cjs

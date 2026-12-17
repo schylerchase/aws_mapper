@@ -68,27 +68,13 @@ async function detachInspector(socket){
     if(socket.readyState!==2)socket.close();
   });
 }
-const closeWindow=String.raw`
-$ErrorActionPreference='Stop'
-$child=Get-CimInstance Win32_Process -Filter ("ProcessId="+[int]$env:MAPPER_CHILD_PID)
-if (!$child -or $child.ParentProcessId -ne [int]$env:MAPPER_LAUNCHER -or
-    $child.ExecutablePath -ne $env:MAPPER_BINARY) { throw 'Unexpected Mapper process' }
-$app=Get-Process -Id $child.ProcessId -ErrorAction Stop
-$expected=[int64]$env:MAPPER_WINDOW
-if ($expected -le 0) { throw 'Missing Mapper window' }
-$deadline=[DateTime]::UtcNow.AddSeconds(2)
-while ($app.MainWindowHandle.ToInt64() -ne $expected -and [DateTime]::UtcNow -lt $deadline) {
-  Start-Sleep -Milliseconds 50; $app.Refresh()
-}
-if ($app.MainWindowHandle.ToInt64() -ne $expected) { throw 'Mapper main window changed' }
-if (!$app.Responding -or !$app.CloseMainWindow()) { throw 'Mapper refused normal close' }
-`;
+const closeWindow=path.join(__dirname,'close-window.ps1');
 
 async function closeVerifiedWindow(launcher,pid,binary,handle){
   assert.equal(launcher.exitCode,null,'Launcher exited before close');
   assert.match(handle,/^[1-9]\d*$/);
   const env={...process.env,MAPPER_WINDOW:handle,MAPPER_CHILD_PID:String(pid),MAPPER_LAUNCHER:String(launcher.pid),MAPPER_BINARY:binary};
-  await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',closeWindow],
+  await execute('powershell.exe',['-NoProfile','-NonInteractive','-File',closeWindow],
     {env,windowsHide:true,timeout:15000});
 }
 
