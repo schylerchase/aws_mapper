@@ -188,7 +188,10 @@ async function shutdown(browser,launcher,exited){
     if(browser){
       for(const page of browser.contexts()[0]?.pages()||[])await page.close();
       await browser.close();
-      if(launcher.exitCode===null)await Promise.race([exited,sleep(15000,null,{ref:false})]);
+      if(launcher.exitCode===null){
+        await Promise.race([exited,sleep(15000,null,{ref:false})]);
+        assert.notEqual(launcher.exitCode,null,'Portable launcher still running 15s after renderer shutdown');
+      }
       assert.equal(launcher.exitCode,0,'Portable launcher did not exit cleanly');
     }
   }finally{

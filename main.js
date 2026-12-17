@@ -192,19 +192,47 @@ ipcMain.handle('file:open', async () => {
   return await fsp.readFile(result.filePaths[0], 'utf8');
 });
 
+ipcMain.handle('file:collection-kit', async () => {
+  const name = 'aws-mapper-export-kit.zip';
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save collection scripts', defaultPath: name,
+    filters: [{name: 'ZIP archive', extensions: ['zip']}]
+  });
+  if (result.canceled || !result.filePath) return null;
+  const bytes = await fsp.readFile(path.join(__dirname, 'dist', name));
+  await fsp.writeFile(result.filePath, bytes);
+  return result.filePath;
+});
+
+async function exportRoot(start, regionRe) {
+  let dir = start;
+  for (let depth = 0; depth <= 12; depth++) {
+    const entries = await fsp.readdir(dir, {withFileTypes: true});
+    const children = entries.filter(e => e.isDirectory() && !e.name.startsWith('.'));
+    if (children.length !== 1 || entries.some(e => e.isFile() && /\.json$/i.test(e.name))) return {dir,entries};
+    const name = children[0].name;
+    if (regionRe.test(name)) return {dir,entries};
+    const next = path.join(dir, name);
+    const inside = await fsp.readdir(next, {withFileTypes: true});
+    const nested = inside.some(e => e.isDirectory() && !e.name.startsWith('.') && !regionRe.test(e.name));
+    if (!nested && !/^aws-export(?:-|$)/i.test(name)) return {dir,entries};
+    dir = next;
+  }
+  throw new Error('Too many nested folders. Select the export folder containing profiles or regions.');
+}
+
 ipcMain.handle('file:open-folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Select AWS Export Folder',
     properties: ['openDirectory']
   });
   if (result.canceled || !result.filePaths.length) return null;
-  const dir = result.filePaths[0];
   const regionRe = /^[a-z]{2}(?:-[a-z0-9]+)+-\d+$/;
+  const {dir, entries} = await exportRoot(result.filePaths[0], regionRe);
   const nestedError = 'Unsupported nested layout. Select the export folder containing profiles or regions.';
-  const entries = await fsp.readdir(dir, { withFileTypes: true });
-  const regions = {};
-  const flatFiles = {};
-  const profiles = {};
+  const regions = Object.create(null);
+  const flatFiles = Object.create(null);
+  const profiles = Object.create(null);
   let importBytes = 0;
   let importFiles = 0;
 

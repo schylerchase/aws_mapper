@@ -88,7 +88,9 @@ async function prepare(browser,main,opts,info,root){
       const req=process.mainModule.require.bind(process.mainModule);
       const {app,BrowserWindow}=req('electron');
       const preload=restore?req('node:path').join(app.getAppPath(),'preload.js'):undefined;
-      const extra=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,preload}});
+      const extra=new BrowserWindow({show:false,webPreferences:{
+        sandbox:true,contextIsolation:true,nodeIntegration:false,preload,backgroundThrottling:false
+      }});
       const windows=globalThis.mapperTest.windows||=new Set();
       windows.add(extra);
       extra.on('closed',()=>windows.delete(extra));
@@ -162,9 +164,10 @@ async function run(opts,use,info){
     await evidence(session);
   }finally{
     const [browser]=await Promise.allSettled([job.browser]);
-    main?.close();
-    await shutdown(browser.value,job.launcher,job.exited);
-    await removeProfile(root);
+    try{
+      try{await main?.close();}
+      finally{await shutdown(browser.value,job.launcher,job.exited);}
+    }finally{await removeProfile(root);}
   }
   job.watch.check();
 }

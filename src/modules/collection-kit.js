@@ -24,13 +24,32 @@ function updateGuide() {
   document.getElementById('kitRun').textContent = collect;
 }
 
+async function saveKit(button) {
+  if (button.getAttribute('aria-busy') === 'true') return;
+  button.setAttribute('aria-busy', 'true');
+  const notify = window.AppModules.beginFileFeedback();
+  try {
+    const saved = await window.electronAPI.saveCollectionKit();
+    if (saved) notify('Saved ' + saved.split(/[\\/]/).pop());
+    else notify('Export cancelled', 'cancelled');
+  } catch (error) {
+    notify('Could not save collection scripts. ' + error.message, 'error');
+  } finally {
+    button.removeAttribute('aria-busy');
+  }
+}
+
 export function installCollectionKit(chooseFolder) {
   const guide = document.getElementById('collectionGuide');
   if (/Windows/.test(navigator.userAgent)) document.getElementById('kitShell').value = 'pwsh';
   guide.addEventListener('input', updateGuide);
   guide.addEventListener('change', updateGuide);
   document.querySelectorAll('.kit-download,.kit-help').forEach(button => {
-    button.addEventListener('click', () => {
+    button.addEventListener('click', event => {
+      if (button.matches('.kit-download') && window.electronAPI?.isElectron) {
+        event.preventDefault();
+        void saveKit(button);
+      }
       document.getElementById('exportScriptMenu').style.display = 'none';
       updateGuide();
       guide.showModal();

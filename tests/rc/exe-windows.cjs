@@ -58,6 +58,18 @@ function evaluator(socket){
   });
 }
 
+async function detachInspector(socket){
+  if(socket.readyState===3)return;
+  await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('Inspector did not detach before shutdown')),5000);
+    socket.addEventListener('close',()=>{
+      clearTimeout(timer);
+      resolve();
+    },{once:true});
+    if(socket.readyState!==2)socket.close();
+  });
+}
+
 async function attachMain(launcher,profile){
   const {url,binary,child}=await inspectorAddress(launcher,profile);
   const socket=new WebSocket(url);
@@ -66,7 +78,7 @@ async function attachMain(launcher,profile){
     socket.onerror=()=>reject(Error('Loopback inspector connection failed'));
   });
   const evaluate=evaluator(socket);
-  return {evaluate,binary,child,close:()=>socket.close(),get closed(){return socket.readyState!==1;}};
+  return {evaluate,binary,child,close:()=>detachInspector(socket),get closed(){return socket.readyState!==1;}};
 }
 
 // Executed in the verified disposable Electron process. Only select paths.
@@ -251,4 +263,4 @@ async function configureWindows(session){
   page.archived=session;
 }
 
-module.exports={grantClipboard,watchWrites,attachMain,configureWindows,selectedFile,completedFile};
+module.exports={detachInspector,grantClipboard,watchWrites,attachMain,configureWindows,selectedFile,completedFile};

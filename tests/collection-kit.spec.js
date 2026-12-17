@@ -102,6 +102,7 @@ test('packaged welcome instructions import a folder',async({page},info)=>{
   await checkMap(page);
 });
 
+// Covers: main.js preload.js src/modules/collection-kit.js
 test('sidebar offers instructions and the collection archive',async({page})=>{
   await loadDemo(page);
   if(await page.getAttribute('#sidebarToggle','aria-expanded')==='false')await page.click('#sidebarToggle');
@@ -115,9 +116,13 @@ test('sidebar offers instructions and the collection archive',async({page})=>{
   await page.click('#exportScriptMenu .kit-download');
   const download=await pending;
   expect(download.suggestedFilename()).toBe('aws-mapper-export-kit.zip');
-  if(page.archived)await verifySavedKit(download);
+  if(page.archived){
+    await verifySavedKit(download);
+    await expect(page.locator('#nativeFileStatus')).toHaveText('Saved aws-mapper-export-kit.zip');
+  }
 });
 
+// Covers: main.js preload.js src/modules/collection-kit.js
 test('download includes both collectors and a guided offline viewer', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
   await page.setViewportSize({ width: 1180, height: 820 });
@@ -140,6 +145,7 @@ test('download includes both collectors and a guided offline viewer', async ({ p
     expect(await zip.file(filename).async('string')).toBe(await fs.readFile(path.join(root,'scripts',filename),'utf8'));
   }
   expect(zip.file('AWS-Mapper.html')).toBeTruthy();
+  expect((await zip.file('AWS-Mapper.html').async('string'))).toContain('kitChooseFolder');
   expect(Object.keys(zip.files).filter(name => name.endsWith('.json'))).toEqual([]);
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.locator('#kitShell').selectOption('bash');

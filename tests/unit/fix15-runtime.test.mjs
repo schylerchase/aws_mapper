@@ -41,6 +41,20 @@ async function importFolder(files) {
 const vpcs = { Vpcs: [{ VpcId: 'vpc-12345678', CidrBlock: '172.20.0.0/16' }] };
 const account = { Account: '111122223333' };
 
+// Covers: main.js
+test('the desktop reader preserves the profile, regional inventory and failure log inside one shared wrapper',async()=>{
+  const log=[{file:'vpcs.json',status:'OK',count:1},{file:'instances.json',status:'ERROR'}];
+  const root='unpacked/aws-export-multi-20261208/prod/';
+  const result=await importFolder({[root+'account.json']:account,[root+'us-west-2/vpcs.json']:vpcs,
+    [root+'us-west-2/_export-log.json']:log});
+  assert.equal(result._structure,'multi-profile');
+  assert.deepEqual(Object.keys(result.profiles),['prod']);
+  assert.deepEqual(result.profiles.prod.files['account.json'],account);
+  assert.deepEqual(result.profiles.prod.regions['us-west-2']['vpcs.json'],vpcs);
+  assert.deepEqual(result.profiles.prod.regions['us-west-2']['_export-log.json'],log);
+  await assert.rejects(importFolder({'account.json':account,[root+'us-west-2/vpcs.json']:vpcs}),/nested/i);
+});
+
 test('native import rejects mixed layouts and unsupported nested exports', async () => {
   const regional = {'us-east-1/vpcs.json': vpcs};
   await assert.rejects(importFolder({...regional, 'prod/us-west-2/vpcs.json': vpcs}), /Multiple export layouts/);

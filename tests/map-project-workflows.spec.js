@@ -131,6 +131,7 @@ test('accounts panel captures, imports, merges, hides and removes synthetic acco
   await expect(west).toHaveCount(0);await panel.locator('#accountPanelClose').click();
 });
 
+// Covers: src/app-core.js
 test('project comparison filters, sorts, pages, and exports actual changes',async({page})=>{
   const data=sample();
   data.textareas.in_subnets.Subnets=Array.from({length:65},(_,i)=>({VpcId:vpc,SubnetId:'subnet-probe-'+i,AvailabilityZone:'us-east-1a',CidrBlock:'10.12.'+(i+1)+'.0/24'}));
@@ -163,9 +164,12 @@ test('project comparison filters, sorts, pages, and exports actual changes',asyn
   expect(JSON.stringify(result)).toContain('subnet-probe-63');
   const pending=page.waitForEvent('download');await page.locator('#diffDashExportXLSX').click();
   const xlsx=require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../libs/xlsx.bundle.min.js'),'utf8')+'\nXLSX');
-  const bytes=await require('node:fs/promises').readFile(await (await pending).path());
+  const workbook=await pending;
+  expect(workbook.suggestedFilename()).toMatch(/^compare-report-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  const bytes=await require('node:fs/promises').readFile(await workbook.path());
   const book=xlsx.read(bytes,{type:'buffer'});
   const exportedRows=Array.from(xlsx.utils.sheet_to_json(book.Sheets['All Resources'])).filter(row=>row.Status==='ADDED');
+  expect(exportedRows).toHaveLength(65);
   expect(exportedRows.map(r=>r.Key).sort()).toEqual(data.textareas.in_subnets.Subnets.map(s=>s.SubnetId).sort());
   await page.locator('#diffDashClose').click();await page.locator('#diffToggleFilter').click();
   await expect(page.locator('#diffToggleFilter')).toHaveText('Show All');

@@ -44,9 +44,12 @@ const rank={severity:['CRITICAL','HIGH','MEDIUM','LOW'],tier:['At Risk','Partial
 async function checkHeaderSorts(scope,table){
   const headers=table.locator('table').first().locator(':scope > thead > tr > th.rpt-sortable');
   const original=await visibleNames(table,0);
-  for(const th of await headers.all()){
-    const label=(await th.textContent()).trim().toLowerCase(),key=await th.getAttribute('data-sort-type');
-    const index=await th.evaluate(el=>el.cellIndex);
+  const columns=await headers.evaluateAll(list=>list.map(th=>({
+    label:th.textContent.trim().toLowerCase(),key:th.dataset.sortType,index:th.cellIndex
+  })));
+  expect(columns.length).toBeGreaterThan(0);
+  for(const [position,{label,key,index}] of columns.entries()){
+    const th=headers.nth(position);
     for(let dir=1;dir>=-1;dir-=2){
       await th.click();
       const values=await visibleNames(table,index);

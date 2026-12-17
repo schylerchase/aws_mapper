@@ -7749,7 +7749,11 @@ function _loadProjectData(project,onReady,preserveHistory=false,notify=msg=>_sho
 }
 function openProjectText(content){
   const notify=window.AppModules.beginFileFeedback();
-  try{_loadProjectData(JSON.parse(content),null,false,notify)}
+  try{
+    const project=JSON.parse(content);
+    const ready=_isElectron&&project.multiViewMode?_collapseRestoredMapSidebar:null;
+    _loadProjectData(project,ready,false,notify);
+  }
   catch(error){notify('Failed to load: '+error.message,'error')}
 }
 function loadProject(file){
@@ -15352,8 +15356,10 @@ async function _exportDiffXlsx(){
     }
     XLSX.utils.book_append_sheet(wb,ws2,'All Resources');
     // Write
-    XLSX.writeFile(wb,'compare-report-'+new Date().toISOString().slice(0,10)+'.xlsx');
-    _showToast('XLSX report exported');
+    const bytes=XLSX.write(wb,{bookType:'xlsx',type:'array'});
+    const name='compare-report-'+new Date().toISOString().slice(0,10)+'.xlsx';
+    const type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    downloadBlob(new Blob([bytes],{type}),name,'XLSX report exported');
   }catch(e){
     _showToast('XLSX export failed: '+e.message,'error');
   }

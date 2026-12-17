@@ -4,8 +4,12 @@ const {openSample,subnet}=require('./map-workflow-fixture.cjs');
 
 test('create the first VPC from the empty design state and cancel a second draft',async({page})=>{
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));await page.goto(BASE);
-  await expect(page.locator('#designToggle')).toBeVisible();
-  await page.locator('#designToggle').click();
+  const design=page.archived
+    ? page.locator('#landingDash').getByRole('button',{name:'Design',exact:true})
+    : page.locator('#designToggle');
+  await expect(design).toBeVisible();
+  await design.click();
+  await expect(page.locator('#emptyDesignBtn')).toBeVisible();
   await page.locator('#emptyDesignBtn').click();await page.locator('#df_vpcname').fill('First synthetic map');
   await page.locator('#df_vpccidr').fill('10.81.0.0/16');await page.locator('#df_ok').click();
   await expect(page.locator('#mapSvg .vpc-group')).toContainText('First synthetic map');

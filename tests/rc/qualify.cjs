@@ -126,13 +126,14 @@ function runChecks({dir,files}){
     PORTABLE_PROFILE:path.resolve('release-profile'),MAPPER_CHILD:files.child,MAPPER_ASAR:files.asar};
   const checkIdentity=()=>assert.equal(archive.digest(env.EXE),files.exe);
   const {browser,exeUI,desktop}=requiredStages({
+    // Exercise real Windows focus before starting hundreds of parallel windows.
+    desktop:()=>desktopChecks(env),
     browser:browserChecks,
     exeUI:()=>{
       const result=run('exe-ui',['tests/rc/exe-ui.cjs'],env);
       fs.copyFileSync('exe-progress.log',evidence('exe-progress.log'));
       return JSON.parse(capture(result,/^RC_EXE_UI (.+)$/gm));
-    },
-    desktop:()=>desktopChecks(env)
+    }
   },checkIdentity);
   assert.equal(exeUI.manifest,browser.manifest);
   return {host:'NASA',platform:'win32-x64',run:crypto.randomBytes(16).toString('hex'),...source,...browser,exeUI,...desktop};

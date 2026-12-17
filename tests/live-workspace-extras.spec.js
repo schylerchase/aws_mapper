@@ -50,6 +50,7 @@ async function expectFlowStatus(page,expected){
   await page.locator('#udashClose').click();
 }
 
+// Covers: src/app-core.js
 test('Restore recovers the selected account, map layout and failed collection evidence from a real browser session',async({page},info)=>{
   await start(page,info,unavailable);
   if(!page.archived)await expect.poll(()=>session(page)).not.toBeNull();
@@ -68,6 +69,7 @@ test('Restore recovers the selected account, map layout and failed collection ev
   await expect(chip(page,healthy)).toHaveClass(/hidden-chip/);
   await checkRecoveredDownload(page);
   await expect(page.locator('#sidebarToggle')).toHaveAttribute('aria-expanded','false');
+  await expect(page.getByRole('button',{name:'Expand sidebar'})).toBeVisible();
   await expectFlowStatus(page,'UNKNOWN');
   await chip(page,healthy).click();
   await chip(page,unavailable).click();

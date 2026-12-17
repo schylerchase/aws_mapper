@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openFile: () =>
     ipcRenderer.invoke('file:open'),
 
+  saveCollectionKit: () => ipcRenderer.invoke('file:collection-kit'),
+
   openFolder: () =>
     ipcRenderer.invoke('file:open-folder'),
 
