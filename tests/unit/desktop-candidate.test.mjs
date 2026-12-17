@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import vm from 'node:vm';
 import {detachInspector} from '../rc/exe-windows.cjs';
-import {shutdown} from '../rc/native.cjs';
+import {shutdown,validateClose} from '../rc/native.cjs';
 
 const source=name=>readFileSync(name,'utf8').replaceAll('\r\n','\n');
 const require=createRequire(import.meta.url);
@@ -38,19 +38,43 @@ test('real Windows dialogs precede parallel workers and secondary reports keep u
 });
 
 // Covers: tests/rc/exe-windows.cjs tests/rc/native.cjs tests/rc/exe-fixture.cjs
-test('only the verified main window receives normal Windows close after secondary pages and CDP disconnect',async()=>{
-  const actions=[];
+test('only the verified main window receives normal Windows close after secondary pages and CDP disconnect',async t=>{
+  const actions=[],fs=require('node:fs'),path=require('node:path');
+  const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'close-'));
+  const previous=process.env.MAPPER_EVIDENCE;
+  process.env.MAPPER_EVIDENCE=root;
+  t.after(()=>{
+    if(previous===undefined)delete process.env.MAPPER_EVIDENCE;
+    else process.env.MAPPER_EVIDENCE=previous;
+    fs.rmSync(root,{recursive:true,force:true});
+  });
   const page={isClosed:()=>false,close:()=>assert.fail('Closed primary renderer via CDP')};
   const extra={close:async()=>actions.push('extra')};
   const browser={contexts:()=>[{pages:()=>[page,extra]}],close:async()=>actions.push('disconnect')};
-  const session={page,main:{closeWindow:async()=>actions.push('windows-close')}};
+  const session={page,root,info:{testId:'test',workerIndex:1},main:{closeWindow:async()=>{
+    actions.push('windows-close');
+    fs.writeFileSync(path.join(root,'window-ended.json'),JSON.stringify({closed:Date.now(),quit:Date.now(),code:0}));
+  }}};
   await shutdown(browser,{exitCode:0},Promise.resolve(),session);
   assert.deepEqual(actions,['extra','disconnect','windows-close']);
+  assert.equal(JSON.parse(source(path.join(root,'exit-1.jsonl'))).id,'test');
   session.main.closeWindow=async()=>{throw Error('Unexpected Mapper process');};
   await assert.rejects(shutdown(browser,{exitCode:0},Promise.resolve(),session),/Unexpected Mapper process/);
   const windows=source('tests/rc/exe-windows.cjs');
   assert.match(windows,/ParentProcessId -ne .*MAPPER_LAUNCHER[\s\S]*ExecutablePath -ne .*MAPPER_BINARY[\s\S]*CloseMainWindow\(\)/);
   assert.match(source('tests/rc/exe-fixture.cjs'),/visibleReport=info.file.endsWith\('report-table-effects.spec.js'\)[\s\S]*if\(visibleReport\)extra.showInactive\(\)/);
+});
+
+// Covers: tests/rc/exe-windows.cjs tests/rc/native.cjs
+test('cleanup time is allowed only after the verified window closed and Electron quit successfully',()=>{
+  const events={closed:500,quit:600,code:0};
+  assert.deepEqual(validateClose(events,0,18600),{windowMs:500,quitMs:600,cleanupMs:18000});
+  assert.throws(()=>validateClose({...events,quit:15001},0,15002),/exceeded 15s/);
+  assert.throws(()=>validateClose(events,0,30601),/exceeded 30s/);
+  assert.throws(()=>validateClose({...events,closed:601},0,700),/exceeded 15s/);
+  assert.throws(()=>validateClose({...events,code:1},0,700),/unsuccessful quit/);
+  assert.throws(()=>validateClose({quit:30,code:0},0,700),/Missing shutdown event/);
+  assert.match(source('tests/rc/exe-windows.cjs'),/win.once\('closed'[\s\S]*app.once\('quit'[\s\S]*fs.renameSync\(file\+'\.tmp',file\)/);
 });
 
 // Covers: main.js preload.js

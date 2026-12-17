@@ -127,6 +127,13 @@ function fileChoices(root,expected){
   const win=windows[0],session=win.webContents.session;
   const state={picks:0,choices:new Map(),saved:[],pending:[],external:[],serial:0,win};
   globalThis.mapperTest=state;
+  let closed;
+  win.once('closed',()=>{closed=Date.now();});
+  app.once('quit',(_event,code)=>{
+    const file=path.join(root,'window-ended.json');
+    fs.writeFileSync(file+'.tmp',JSON.stringify({closed,quit:Date.now(),code}),{flag:'wx'});
+    fs.renameSync(file+'.tmp',file);
+  });
   shell.openExternal=async url=>{state.external.push(url);};
   const destination=name=>{
     if(!name||path.basename(name)!==name||/[\\/:]/.test(name))throw Error('Unsafe suggested name');
