@@ -74,9 +74,8 @@ async function closeVerifiedWindow(launcher,pid,binary,handle){
   assert.match(handle,/^[1-9]\d*$/);
   const env={...process.env,MAPPER_WINDOW:handle,MAPPER_CHILD_PID:String(pid),MAPPER_LAUNCHER:String(launcher.pid),MAPPER_BINARY:binary};
   const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-File',closeWindow],
-    {env,windowsHide:true,timeout:15000});
-  assert.match(stdout.trim(),/^\d+$/,'Missing Windows close timestamp');
-  return Number(stdout.trim());
+    {env,windowsHide:true,timeout:80000});
+  return JSON.parse(stdout);
 }
 
 async function attachMain(launcher,renderer){

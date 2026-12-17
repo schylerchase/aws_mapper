@@ -57,13 +57,13 @@ test('only the verified main window receives normal Windows close after secondar
     const sent=Date.now();
     fs.writeFileSync(path.join(root,'window-closing'),'1');
     fs.writeFileSync(path.join(root,'window-ended.json'),JSON.stringify({closed:Date.now(),quit:Date.now(),code:0}));
-    return sent;
+    return {sent,exited:Date.now(),code:0,pid:123,queueMs:0};
   }}};
-  await shutdown(browser,{exitCode:0},Promise.resolve(),session);
+  await shutdown(browser,{exitCode:0,pid:123},Promise.resolve(),session);
   assert.deepEqual(actions,['extra','disconnect','windows-close']);
   assert.equal(JSON.parse(source(path.join(root,'exit-1.jsonl'))).id,'test');
   for(const invalid of [undefined,0,Date.now()+60000]){
-    session.main.closeWindow=async()=>invalid;
+    session.main.closeWindow=async()=>({sent:invalid});
     await assert.rejects(shutdown(browser,{exitCode:0},Promise.resolve(),session),/Invalid Windows close timestamp/);
   }
   session.main.closeWindow=async()=>{throw Error('Unexpected Mapper process');};
@@ -75,7 +75,9 @@ test('only the verified main window receives normal Windows close after secondar
   assert.match(close,/owner!=expected[\s\S]*!IsWindowVisible\(handle\)[\s\S]*!IsWindowEnabled\(handle\)[\s\S]*PostMessage\(handle,0x0010/);
   assert.doesNotMatch(close,/MainWindowHandle|CloseMainWindow/);
   assert.match(close,/!IsWindowEnabled\(handle\)[\s\S]*UtcNow\.ToUnixTimeMilliseconds\(\);\s*if \(!PostMessage[\s\S]*return sent;/);
-  assert.match(windows,/timeout:15000\}\);\s*assert\.match\(stdout\.trim\(\)[\s\S]*return Number\(stdout\.trim\(\)\)/);
+  assert.match(windows,/return JSON\.parse\(stdout\)/);
+  assert.match(close,/\$null=\$launcher\.Handle[\s\S]*\$sent=Send-MapperClose[\s\S]*\$launcher\.ExitTime/);
+  assert.match(close,/\$gate\.WaitOne\(45000\)[\s\S]*\$sent=Send-MapperClose[\s\S]*finally[\s\S]*\$gate\.Release/);
   assert.match(windows,/handle:win\.getNativeWindowHandle\(\)\.readBigUInt64LE\(\)\.toString\(\)/);
   assert.match(source('tests/rc/exe-fixture.cjs'),/visibleReport=info.file.endsWith\('report-table-effects.spec.js'\)[\s\S]*if\(visibleReport\)extra.showInactive\(\)/);
 });
@@ -110,7 +112,16 @@ test('Windows rejects missing and unowned handles without sending a close reques
   const script=source('tests/rc/close-window.ps1');
   assert.match(script,/handle==IntPtr.Zero \|\| expected==0/);
   if(process.platform!=='win32')return;
-  const check=script.slice(0,script.indexOf('$child='))+[
+  const check=script.slice(0,script.indexOf('function Send-MapperClose'))+[
+    '$run=[guid]::NewGuid().ToString()',
+    '$a=New-MapperCloseGate $run',
+    '$b=New-MapperCloseGate $run',
+    'try {',
+    '  foreach($i in 1..3){if(!$a.WaitOne(0)){throw "Too few slots"}}',
+    '  if($b.WaitOne(0)){throw "A fourth cleanup started"}',
+    '  $null=$a.Release()',
+    '  if(!$b.WaitOne(0)){throw "Slot was not released"}',
+    '} finally { $a.Dispose(); $b.Dispose() }',
     '$rejected=0',
     'foreach($handle in 0,1){',
     "  $reason=@('Missing Mapper identity','Mapper window owner changed')[$handle]",
@@ -141,6 +152,32 @@ test('window, Electron and portable launcher must all exit successfully within 1
   assert.throws(()=>validateClose({...events,code:1},0,700),/unsuccessful quit/);
   assert.throws(()=>validateClose({quit:30,code:0},0,700),/Missing shutdown event/);
   assert.match(source('tests/rc/exe-windows.cjs'),/win.once\('closed'[\s\S]*app.once\('quit'[\s\S]*fs.renameSync\(file\+'\.tmp',file\)/);
+});
+
+// Covers: tests/rc/native.cjs tests/rc/exe-windows.cjs tests/rc/close-window.ps1
+test('Windows launcher exit decides the deadline even when Node observes it late',t=>{
+  const {recordClose}=require('../rc/native.cjs');
+  const fs=require('node:fs'),path=require('node:path');
+  const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'exit-clock-'));
+  const previous=process.env.MAPPER_EVIDENCE;
+  process.env.MAPPER_EVIDENCE=root;
+  t.after(()=>{
+    if(previous===undefined)delete process.env.MAPPER_EVIDENCE;
+    else process.env.MAPPER_EVIDENCE=previous;
+    fs.rmSync(root,{recursive:true,force:true});
+  });
+  fs.writeFileSync(path.join(root,'window-closing'),'1');
+  fs.writeFileSync(path.join(root,'window-ended.json'),JSON.stringify({closed:20011,quit:20020,code:0}));
+  const session={root,info:{workerIndex:7,testId:'boundaries'}};
+  const good={sent:20000,exited:35000,pid:123,code:0,queueMs:19000};
+  const check=change=>recordClose(session,{pid:123},{...good,...change},0,38000);
+  check({});
+  assert.throws(()=>check({exited:35001}),/Portable exit exceeded 15s/);
+  for(const bad of [{exited:undefined},{exited:19999},{exited:38001},{code:1},{pid:444},{queueMs:-1},{queueMs:0}]){
+    assert.throws(()=>check(bad));
+  }
+  assert.deepEqual(JSON.parse(source(path.join(root,'exit-7.jsonl'))),
+    {id:'boundaries',windowMs:11,quitMs:20,cleanupMs:14980,queueMs:19000,launcherMs:15000});
 });
 
 // Covers: tests/rc/native.cjs

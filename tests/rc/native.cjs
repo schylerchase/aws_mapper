@@ -204,38 +204,47 @@ function validateClose({closed,quit,code},start,finished){
   return {windowMs:closed-start,quitMs:quit-start,cleanupMs:finished-quit};
 }
 
-async function waitForExit(launcher,exited,session,start){
-  const wait=ms=>Promise.race([exited,sleep(Math.max(0,ms),null,{ref:false})]);
-  if(launcher.exitCode===null)await wait(start+15000-Date.now());
-  const finished=Date.now();
+function recordClose(session,launcher,record,before,now=Date.now()){
+  const {sent,exited,pid,code,queueMs}=record||{};
+  assert.ok(Number.isSafeInteger(sent)&&sent>=before&&sent<=now,'Invalid Windows close timestamp');
+  assert.ok(Number.isSafeInteger(queueMs)&&queueMs>=0&&queueMs<=sent-before+20,'Invalid cleanup queue time');
+  assert.ok(sent-before-queueMs<=15000,'Windows close helper exceeded 15s');
+  assert.ok(Number.isSafeInteger(pid)&&pid>0&&pid===launcher.pid,'Wrong portable launcher');
+  assert.ok(Number.isSafeInteger(exited)&&exited>=sent&&exited<=now,'Invalid Windows exit timestamp');
+  assert.equal(code,0,'Windows reported an unsuccessful portable exit');
+  const file=path.join(session.root,'window-ended.json');
+  assert.ok(fs.existsSync(path.join(session.root,'window-closing')),'Mapper did not receive the close request');
+  assert.ok(fs.existsSync(file),'Mapper received close but did not record quit within 15s');
+  const events=JSON.parse(fs.readFileSync(file,'utf8'));
+  const times=validateClose(events,sent,exited);
+  const row={id:session.info.testId,...times,queueMs,launcherMs:exited-sent};
+  assert.ok(Number.isSafeInteger(session.info.workerIndex));
+  const output=path.join(process.env.MAPPER_EVIDENCE,'exit-'+session.info.workerIndex+'.jsonl');
+  fs.appendFileSync(output,JSON.stringify(row)+'\n');
+}
+
+async function waitForExit(launcher,exited,session,before){
   if(session){
-    const file=path.join(session.root,'window-ended.json');
-    assert.ok(fs.existsSync(path.join(session.root,'window-closing')),'Mapper did not receive the close request');
-    assert.ok(fs.existsSync(file),'Mapper received close but did not record quit within 15s');
-    const events=JSON.parse(fs.readFileSync(file,'utf8'));
-    const times=validateClose(events,start,finished);
-    const row={id:session.info.testId,...times};
-    assert.ok(Number.isSafeInteger(session.info.workerIndex));
-    const output=path.join(process.env.MAPPER_EVIDENCE,'exit-'+session.info.workerIndex+'.jsonl');
-    fs.appendFileSync(output,JSON.stringify(row)+'\n');
+    const record=await session.main.closeWindow(session.handle);
+    recordClose(session,launcher,record,before);
   }
+  // Drain Node's pipes separately from the Windows process lifetime.
+  const remaining=session?5000:Math.max(0,before+15000-Date.now());
+  const drained=await Promise.race([exited.then(()=>true),sleep(remaining,false,{ref:false})]);
+  assert.ok(drained,session?'Portable output pipes did not close':'Portable launcher still running 15s after renderer shutdown');
   assert.notEqual(launcher.exitCode,null,'Portable launcher still running 15s after renderer shutdown');
   assert.equal(launcher.exitCode,0,'Portable launcher did not exit cleanly');
 }
 
 async function shutdown(browser,launcher,exited,session){
   await runSession(async()=>{
-    if(browser){
-      const requestClose=session&&!session.page.isClosed();
-      for(const page of browser.contexts()[0]?.pages()||[]){
-        if(page!==session?.page)await page.close();
-      }
-      await browser.close();
-      const before=Date.now();
-      const start = requestClose ? await session.main.closeWindow(session.handle) : Date.now();
-      assert.ok(Number.isSafeInteger(start)&&start>=before&&start<=Date.now(),'Invalid Windows close timestamp');
-      await waitForExit(launcher, exited, session, start);
+    if(!browser)return;
+    if(session)assert.ok(!session.page.isClosed(),'Packaged window closed before verified shutdown');
+    for(const page of browser.contexts()[0]?.pages()||[]){
+      if(page!==session?.page)await page.close();
     }
+    await browser.close();
+    await waitForExit(launcher,exited,session,Date.now());
   },async()=>{
     if(launcher.pid&&launcher.exitCode===null&&launcher.signalCode===null){
       execFileSync('taskkill.exe',['/PID',String(launcher.pid),'/T','/F'],{timeout:15000,windowsHide:true});
@@ -263,7 +272,7 @@ async function withPortable(env,profile,work){
   assert.equal(hash(),PORTABLE_SHA256);
 }
 
-module.exports={withPortable,runSession,connect,readPortFile,shutdown,validateClose};
+module.exports={withPortable,runSession,connect,readPortFile,shutdown,validateClose,recordClose};
 
 async function main(){
   assert.equal(process.platform,'win32');
