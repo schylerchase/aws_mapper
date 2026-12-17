@@ -78,15 +78,24 @@ test('Windows rejects missing and unowned handles without sending a close reques
   assert.match(script,/handle==IntPtr.Zero \|\| expected==0/);
   if(process.platform!=='win32')return;
   const check=script.slice(0,script.indexOf('$child='))+[
+    '$rejected=0',
     'foreach($handle in 0,1){',
+    "  $reason=@('Missing Mapper identity','Mapper window owner changed')[$handle]",
     '  try { [MapperClose]::Request([IntPtr]$handle,$PID) }',
-    '  catch { if($_.Exception.Message -match "Missing Mapper identity|Mapper window owner changed"){continue};throw }',
-    '  throw "Accepted an unsafe window"',
-    '}'
+    '  catch {',
+    '    if ($_.Exception.GetBaseException().Message -ne $reason) { throw }',
+    '    $rejected++',
+    '    continue',
+    '  }',
+    "  throw 'Accepted an unsafe window'",
+    '}',
+    "if ($rejected -ne 2) { throw 'Incomplete ownership checks' }",
+    "Write-Output 'Verified both rejections'"
   ].join('\n');
   const result=require('node:child_process').spawnSync('powershell.exe',
     ['-NoProfile','-NonInteractive','-Command',check],{encoding:'utf8',timeout:15000,windowsHide:true});
-  assert.equal(result.status,0,result.stderr);
+  assert.equal(result.status,0,result.stderr||'Windows ownership probe did not complete');
+  assert.equal(result.stdout.trim(),'Verified both rejections');
 });
 
 // Covers: tests/rc/exe-windows.cjs tests/rc/native.cjs
