@@ -21,7 +21,8 @@ function desktopReference(name,info){
   const hashes=require('./desktop-reference.json');
   assert.ok(Object.hasOwn(hashes,name),'Missing approved desktop reference for '+name);
   const root=path.join(process.env.LOCALAPPDATA,'NasaQA','VisualReferences');
-  return stageReference(name,hashes[name],root,info);
+  const prefix=process.env.MAPPER_REPLAY==='yes'?'replay-':'';
+  return stageReference(prefix+name,hashes[name],root,info);
 }
 
 module.exports={desktopReference,stageReference};

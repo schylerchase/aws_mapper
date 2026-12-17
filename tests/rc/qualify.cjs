@@ -39,6 +39,10 @@ function run(name,args,env={},program=process.execPath){
     result=spawnSync(program,args,{env:{...process.env,...env},stdio:['ignore',fd,fd],timeout:3600000});
   }finally{fs.closeSync(fd);}
   const seconds=(Date.now()-start)/1000;
+  if((result.error||result.status!==0)&&['exe-ui','replay'].includes(name)){
+    const inputs={commit:process.env.MAPPER_COMMIT,archive:env.MAPPER_ARCHIVE,exe:env.PORTABLE_SHA256};
+    write(evidence('blocked.json'),JSON.stringify(inputs));
+  }
   fs.appendFileSync(evidence('timing.jsonl'),JSON.stringify({name,seconds,status:result.status})+'\n');
   if(result.error)throw result.error;
   if(result.status===1&&['browser','exe-ui'].includes(name))throw new StageFailure(name+' failed. See '+evidence(name+'.log'));
@@ -121,11 +125,27 @@ function desktopChecks(env){
   return {native,desktop:desktopPassed(desktop),collector:passed(scan)};
 }
 
+function runReplay(history,env){
+  const folder=evidence('replay');
+  fs.mkdirSync(folder);
+  write(path.join(folder,'history.json'),JSON.stringify(history));
+  run('wait-replay',['-NoProfile','-NonInteractive','-File','tests/rc/idle.ps1'],{},'powershell.exe');
+  const output=run('replay',['tests/rc/replay.cjs'],{...env,MAPPER_EVIDENCE:folder});
+  const summary=JSON.parse(capture(output,/^RC_REPLAY (.+)$/gm));
+  assert.equal(summary.workers,Number(process.env.MAPPER_WORKERS));
+  assert.ok(summary.total>=3*summary.workers);
+  return summary;
+}
+
 function runChecks({dir,files}){
-  const source=sourceChecks();
-  const env={EXE:path.join(dir,archive.name),PORTABLE_SHA256:files.exe,PORTABLE_VERSION:version,
+  const env={EXE:path.join(dir,archive.name),MAPPER_ARCHIVE:files.archive,PORTABLE_SHA256:files.exe,PORTABLE_VERSION:version,
     PORTABLE_PROFILE:path.resolve('release-profile'),MAPPER_CHILD:files.child,MAPPER_ASAR:files.asar};
   const checkIdentity=()=>assert.equal(archive.digest(env.EXE),files.exe);
+  const history=require('./replay.cjs').previous(process.env.MAPPER_EVIDENCE,files);
+  checkIdentity();
+  const recovery=history.failed.length?runReplay(history,env):null;
+  checkIdentity();
+  const source=sourceChecks();
   const {browser,exeUI,desktop}=requiredStages({
     // Exercise real Windows focus before starting hundreds of parallel windows.
     desktop:()=>desktopChecks(env),
@@ -138,7 +158,7 @@ function runChecks({dir,files}){
     }
   },checkIdentity);
   assert.equal(exeUI.manifest,browser.manifest);
-  return {host:'NASA',platform:'win32-x64',run:crypto.randomBytes(16).toString('hex'),...source,...browser,exeUI,...desktop};
+  return {host:'NASA',platform:'win32-x64',run:crypto.randomBytes(16).toString('hex'),recovery,...source,...browser,exeUI,...desktop};
 }
 
 function packageInputs(source){

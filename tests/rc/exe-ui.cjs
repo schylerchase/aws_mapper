@@ -58,11 +58,14 @@ function verifyRun(discovery,report,files,nonce,workers){
     evidence:createHash('sha256').update(JSON.stringify(records)).digest('hex')};
 }
 
-function execute(nonce,workers){
+function execute(nonce,workers,{replay=false,list=false,selected=false,report='exe-ui.json'}={}){
   const args=[require.resolve('@playwright/test/cli'),'test','--forbid-only','--workers='+workers,
-    '--timeout=120000','--retries=0','--update-snapshots=none','--output=test-results/exe-ui',
-    '--reporter=dot,json,./tests/rc/progress.cjs'];
-  const env={...process.env,MAPPER_EXE_UI:nonce,PLAYWRIGHT_JSON_OUTPUT_FILE:'exe-ui.json',
+    '--timeout=120000','--retries=0','--update-snapshots=none',
+    '--output=test-results/'+(replay?'exe-replay':'exe-ui')];
+  if(selected)args.push('--last-failed');
+  if(list)args.push('--list','--reporter=json');
+  else args.push('--reporter=dot,json,./tests/rc/progress.cjs');
+  const env={...process.env,MAPPER_EXE_UI:nonce,MAPPER_REPLAY:replay?'yes':'',PLAYWRIGHT_JSON_OUTPUT_FILE:report,
     AWS_MAPPER_UI_COVERAGE:'0',AWS_MAPPER_REQUIRE_UI_COVERAGE:'0',AWS_MAPPER_LIVE_WORKSPACE:'1'};
   const result=spawnSync(process.execPath,args,{env,stdio:'inherit'});
   if(result.error)throw result.error;
@@ -85,6 +88,20 @@ function preserveComparisons(result,id,root,folder){
   }
 }
 
+function saveResults(report,root){
+  const evidence=entries(report.suites).map(({spec,test})=>({
+    id:spec.id,file:spec.file,title:spec.title,status:test.status,
+    result:test.results.map(r=>({status:r.status,errors:r.errors.map(e=>e.message?.slice(0,1000)),
+      initial:observations(r,'archived-visit'),renderer:observations(r,'archived-renderer')}))
+  }));
+  const dest=path.join(process.env.MAPPER_EVIDENCE,'exe-scenarios.json');
+  fs.writeFileSync(dest,JSON.stringify(evidence,null,2),{flag:'wx'});
+  for(const {spec,test} of entries(report.suites)){
+    for(const result of test.results)preserveComparisons(result,spec.id,root,process.env.MAPPER_EVIDENCE);
+  }
+  return evidence;
+}
+
 function main(){
   assert.equal(process.platform,'win32');
   const load=file=>JSON.parse(fs.readFileSync(file,'utf8'));
@@ -95,20 +112,11 @@ function main(){
   assert.ok([12,24].includes(workers));
   const status=execute(nonce,workers);
   const report=load('exe-ui.json');
-  const evidence=entries(report.suites).map(({spec,test})=>({
-    id:spec.id,file:spec.file,title:spec.title,status:test.status,
-    result:test.results.map(r=>({status:r.status,errors:r.errors.map(e=>e.message?.slice(0,1000)),
-      initial:observations(r,'archived-visit'),renderer:observations(r,'archived-renderer')}))
-  }));
-  const dest=path.join(process.env.MAPPER_EVIDENCE,'exe-scenarios.json');
-  fs.writeFileSync(dest,JSON.stringify(evidence,null,2),{flag:'wx'});
-  for(const {spec,test} of entries(report.suites)){
-    for(const result of test.results)preserveComparisons(result,spec.id,'test-results/exe-ui',process.env.MAPPER_EVIDENCE);
-  }
+  saveResults(report,'test-results/exe-ui');
   assert.equal(status,0,'Archived EXE UI failed. See exe-scenarios.json');
   validate(report);
   console.log('RC_EXE_UI '+JSON.stringify(verifyRun(expected,report,files,nonce,workers)));
 }
 
 if(require.main===module)main();
-module.exports={verifyRun,verifyEntry,preserveComparisons};
+module.exports={verifyRun,verifyEntry,preserveComparisons,entries,execute,saveResults};

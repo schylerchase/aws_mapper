@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {previous,selectTests,verifyReplay} from '../rc/replay.cjs';
+import {saveResults} from '../rc/exe-ui.cjs';
+import Progress from '../rc/progress.cjs';
+const source=file=>fs.readFileSync('tests/rc/'+file,'utf8').replaceAll('\r\n','\n');
+const files={commit:'a'.repeat(40),archive:'b'.repeat(64),exe:'c'.repeat(64)};
+const specs=Array.from({length:606},(_,i)=>({id:'id-'+i,file:'file-'+i%55}));
+
+function job(t){
+  const parent=fs.mkdtempSync(path.join(os.tmpdir(),'history-'));
+  t.after(()=>fs.rmSync(parent,{force:true,recursive:true}));
+  return name=>{
+    const dir=path.join(parent,name.repeat(32));
+    fs.mkdirSync(dir);
+    return dir;
+  };
+}
+
+// Covers: tests/rc/replay.cjs tests/rc/qualify.cjs
+test('a failed stage blocks unchanged inputs even after another full run and repacking',t=>{
+  const folder=job(t),prior=folder('1'),later=folder('2'),current=folder('3');
+  fs.writeFileSync(path.join(prior,'blocked.json'),JSON.stringify(files));
+  const passed=[{id:'xyz',status:'expected',result:[{status:'passed'}]}];
+  fs.writeFileSync(path.join(later,'exe-scenarios.json'),JSON.stringify(passed));
+  assert.throws(()=>previous(current,files),/Unchanged/);
+  assert.throws(()=>previous(current,{...files,archive:'d'.repeat(64)}),/Unchanged/);
+  assert.deepEqual(previous(current,{...files,commit:'e'.repeat(40)}).failed,[]);
+  const gate=source('qualify.cjs');
+  assert.match(gate,/result.status!==0.+exe-ui.+replay[\s\S]*write\(evidence\('blocked.json'\)/);
+  assert.match(gate,/previous\(process.env.MAPPER_EVIDENCE,files\)[\s\S]*runReplay\(history,env\)[\s\S]*sourceChecks\(\)[\s\S]*requiredStages\(/);
+});
+
+// Covers: tests/rc/desktop-reference.json
+test('the archived welcome uses the reviewed 2.8.41 footer and a separate image per tab',()=>{
+  const refs = JSON.parse(source('desktop-reference.json'));
+  assert.equal(refs.welcome,'33d03723d0c1fe2b395dc4bd5a478c3543ae7b4ecb782409c2f72388dff17246');
+  assert.equal(new Set(Object.values(refs)).size,Object.keys(refs).length);
+});
+
+// Covers: tests/rc/replay.cjs tests/rc/exe-ui.cjs tests/rc/progress.cjs tests/rc/desktop-reference.cjs
+test('failed replay cases join prior failures without contaminating full evidence',t=>{
+  const folder=job(t),prior=folder('1'),current=folder('2'),next=folder('3');
+  const old={...process.env};
+  t.after(()=>{process.env=old;});
+  function save(dir,id){
+    process.env.MAPPER_EVIDENCE=dir;
+    const result={status:'failed',errors:[],attachments:[]};
+    const spec={id,title:'broken',file:'example.spec.js',tests:[{status:'unexpected',results:[result]}]};
+    saveResults({suites:[{specs:[spec]}]},dir);
+  }
+  save(prior,'prior');
+  fs.utimesSync(path.join(prior,'exe-scenarios.json'),1,1);
+  const dir=path.join(current,'replay');
+  fs.mkdirSync(dir);
+  save(dir,'again');
+  assert.deepEqual(previous(next,files).failed.sort(),['again','prior']);
+  process.env.MAPPER_REPLAY='yes';
+  process.env.MAPPER_EXE_UI='fixture';
+  assert.equal(new Progress().file,path.join(dir,'exe-progress.log'));
+  assert.match(source('desktop-reference.cjs'),/MAPPER_REPLAY==='yes'\?'replay-':''/);
+  assert.match(source('exe-ui.cjs'),/if\(selected\)args.push\('--last-failed'\)/);
+});
+
+// Covers: tests/rc/replay.cjs
+test('replay covers failures and new cases with three rounds of real parallel work',()=>{
+  const known=specs.slice(0,-1).map(s=>s.id);
+  for(const workers of [12,24]){
+    const plan=selectTests(specs,{known,failed:['id-555','id-555','removed']},workers);
+    assert.equal(plan.ids.length,3*workers);
+    assert.ok(plan.ids.includes('id-555')&&plan.ids.includes('id-605'));
+    assert.deepEqual(plan.retired,['removed']);
+    assert.equal(new Set(plan.ids).size,plan.ids.length);
+    const selected=specs.filter(s=>plan.ids.includes(s.id));
+    assert.ok(new Set(selected.map(s=>s.file)).size>=workers);
+  }
+  assert.throws(()=>selectTests(specs,{failed:[],known},8));
+  assert.throws(()=>selectTests([...specs,specs[0]],{failed:[],known},24));
+});
+
+// Covers: tests/rc/replay.cjs
+test('wrong workers, missing IDs and absent archived visits fail replay verification',()=>{
+  const plan={ids:['a'],failed:['a']};
+  const report={config:{metadata:{actualWorkers:12}},errors:[],stats:{expected:1,unexpected:0,flaky:0,skipped:0},
+    suites:[{specs:[{id:'b',tests:[{expectedStatus:'passed',results:[{status:'passed',retry:0,attachments:[]}]}]}]}]};
+  const check=()=>verifyReplay(plan,report,files,'nonce',24);
+  assert.throws(check,/Incorrect EXE replay/);
+  report.suites[0].specs[0].id='a';
+  assert.throws(check,/worker count/);
+  report.config.metadata.actualWorkers=24;
+  assert.throws(check,/verified packaged visit/);
+});

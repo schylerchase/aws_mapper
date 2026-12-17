@@ -18,7 +18,9 @@ function failureKinds(errors=[]){
 
 module.exports=class Progress {
   completed=0;
-  constructor({file=process.env.MAPPER_EXE_UI?'exe-progress.log':'browser-progress.log'}={}){this.file=file;}
+  constructor({file=process.env.MAPPER_EXE_UI?'exe-progress.log':'browser-progress.log'}={}){
+    this.file=process.env.MAPPER_REPLAY==='yes'?require('node:path').join(process.env.MAPPER_EVIDENCE,file):file;
+  }
   onBegin(_config,suite){
     this.total=suite.allTests().length;
     fs.writeFileSync(this.file,'',{flag:'wx'});

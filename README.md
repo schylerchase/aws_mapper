@@ -127,6 +127,10 @@ Use the [engineer exercise](tests/fixtures/REPORT-CHECK.md) for an optional walk
 
 ### Inspecting NASA checks
 
+If an archived EXE run fails, inspect the failure categories in the progress log and compare them with the per-case results and exit records. Stop on a repeat failure and diagnose it before launching more work. NASA writes `blocked.json` for failed EXE stages. As long as the result is retained, the same revision with the same EXE or archive cannot start another qualification.
+
+The next corrected candidate first replays surviving failed IDs, new cases and enough distinct cases for at least three rounds at the requested worker count. Check `replay/selection.json` for any renamed or removed IDs. Replay uses the extracted EXE, verifies visits and stops on failure. Its results stay separate. Only the full suites and subsequent signature verification qualify the candidate.
+
 Windows desktop comparisons use the reviewed SHA-256 values in `tests/rc/desktop-reference.json`. The welcome screen must match its exact hash. For the seven dashboard tabs and selected subnet, keep the reviewed PNGs under `%LOCALAPPDATA%\NasaQA\VisualReferences\<sha256>.png` on NASA. After a version or layout change, compare the captured pixels and labels with the previous desktop references before changing a hash. A missing or modified reference blocks qualification. Browser comparisons keep their own images.
 
 NASA builds the web app and runs unit, collector, Terraform, mutation and Playwright checks. For every Windows release candidate, the runner repeats the entire discovered UI suite inside the portable EXE extracted from the encrypted 7z. The desktop pass has no web server. Playwright attaches to the packaged window in a fresh profile per case. The runner compares test IDs, launcher, child process and app.asar fingerprints and saves per-case results in `exe-scenarios.json`. Missing, skipped, duplicated, failed, retried or mismatched cases block the signed result. Earlier receipts do not qualify.
