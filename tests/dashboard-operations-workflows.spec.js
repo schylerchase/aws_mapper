@@ -218,51 +218,9 @@ test('firewall rows, VPC grouping, search, anchors and empty edit actions descri
   expect(await page.locator('#mapSvg .zoom-highlight').evaluate(center)).toEqual(clickedVpcCenter);
 });
 
+const {checkFirewallEdits}=require('./support/firewall-edits.cjs');
 test('firewall pending edits export and reset only after confirmation',async({page})=>{
-  await page.addInitScript(()=>{
-    const clipboard={writeText:async text=>{window.lastSyntheticCopy=text}};
-    Object.defineProperty(navigator,'clipboard',{value:clipboard,configurable:true});
-  });
-  await openDashboard(page,'firewall');
-  const body=page.locator('#udashBody');
-  await page.locator('#fwDashGroup').selectOption('none');
-  const allRows=body.locator('tr[data-fw-idx]'), openConsole=allRows.locator('[data-fw-action=open]');
-  const baseline=await openConsole.evaluateAll(links=>links.map(l=>l.dataset.fwId).sort());
-  const findingIds=await allRows.filter({has:page.locator('.sev-badge')}).locator('[data-fw-action=open]').evaluateAll(links=>links.map(l=>l.dataset.fwId).sort());
-  for (const key of ['findings','open']){
-    const expectedFirewallIds=key==='findings'?findingIds:baseline;
-    const card=body.locator('.fw-summary-card[data-card="'+key+'"]');
-    await card.click();await expect(card).toHaveAttribute('aria-pressed','true');
-    if(key==='findings'){
-      expect(await openConsole.evaluateAll(links=>links.map(l=>l.dataset.fwId).sort())).toEqual(expectedFirewallIds);
-    }else{
-      const matches=Number(await card.locator('.fw-card-count').innerText());
-      expect(matches).toBeGreaterThan(0);await expect(allRows).toHaveCount(matches);
-    }
-    await body.locator('.fw-summary-card:not([data-card])').click();
-    await expect(card).toHaveAttribute('aria-pressed','false');
-    expect(await openConsole.evaluateAll(links=>links.map(l=>l.dataset.fwId).sort())).toEqual(baseline);
-  }
-  await page.locator('#fwDashPills button[data-type=route]').click();
-  const routeLink=body.locator('[data-fw-action=open]').first(),selectedTableName=await routeLink.innerText();
-  await routeLink.click();
-  const editor=page.locator('#fwFullPanel.open');
-  await expect(editor).toContainText(selectedTableName);
-  await editor.locator('[data-fw-action=add-rt]').click();
-  await editor.locator('[data-field=dest]').fill('192.0.2.0/24');
-  const target=editor.locator('[data-field=target]');
-  const option=await target.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value).find(v=>/^(igw|nat|vpce|tgw|pcx)-/.test(v)));
-  expect(option).toBeTruthy();await target.selectOption(option);
-  await editor.locator('[data-fw-action=save-rt]').click();
-  await expect(editor.locator('.fw-route-row').filter({hasText:'192.0.2.0/24'})).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(editor).toBeHidden();
-  await page.locator('#fwDashExportAll').click();
-  await expect.poll(()=>page.evaluate(()=>window.lastSyntheticCopy)).toContain('192.0.2.0/24');
-  page.once('dialog',d=>d.dismiss());await page.locator('#fwDashResetAll').click();
-  await expect(page.locator('#udashFooter')).toContainText('1 edit pending');
-  page.once('dialog',d=>d.accept());await page.locator('#fwDashResetAll').click();
-  await expect(page.locator('#udashFooter')).toContainText('No pending edits');
+  await checkFirewallEdits(page);
 });
 
 test('posture service and footer links point at the AWS console without contacting it',async({page,context})=>{

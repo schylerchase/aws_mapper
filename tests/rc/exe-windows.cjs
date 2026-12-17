@@ -2,9 +2,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {setTimeout:sleep}=require('node:timers/promises');
-
-const {promisify}=require('node:util');
-const execute=promisify(require('node:child_process').execFile);
+const execute=require('node:util').promisify(require('node:child_process').execFile);
 const childCheck=String.raw`
 $ErrorActionPreference='Stop'
 $child = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+[int]$env:MAPPER_LAUNCHER+" AND Name='AWS Network Mapper.exe'"))
@@ -70,19 +68,26 @@ async function detachInspector(socket){
     if(socket.readyState!==2)socket.close();
   });
 }
-
 const closeWindow=String.raw`
 $ErrorActionPreference='Stop'
 $child=Get-CimInstance Win32_Process -Filter ("ProcessId="+[int]$env:MAPPER_CHILD_PID)
 if (!$child -or $child.ParentProcessId -ne [int]$env:MAPPER_LAUNCHER -or
     $child.ExecutablePath -ne $env:MAPPER_BINARY) { throw 'Unexpected Mapper process' }
 $app=Get-Process -Id $child.ProcessId -ErrorAction Stop
-if (!$app.MainWindowHandle -or !$app.Responding -or !$app.CloseMainWindow()) { throw 'Mapper refused normal close' }
+$expected=[int64]$env:MAPPER_WINDOW
+if ($expected -le 0) { throw 'Missing Mapper window' }
+$deadline=[DateTime]::UtcNow.AddSeconds(2)
+while ($app.MainWindowHandle.ToInt64() -ne $expected -and [DateTime]::UtcNow -lt $deadline) {
+  Start-Sleep -Milliseconds 50; $app.Refresh()
+}
+if ($app.MainWindowHandle.ToInt64() -ne $expected) { throw 'Mapper main window changed' }
+if (!$app.Responding -or !$app.CloseMainWindow()) { throw 'Mapper refused normal close' }
 `;
 
-async function closeVerifiedWindow(launcher,pid,binary){
+async function closeVerifiedWindow(launcher,pid,binary,handle){
   assert.equal(launcher.exitCode,null,'Launcher exited before close');
-  const env={...process.env,MAPPER_CHILD_PID:String(pid),MAPPER_LAUNCHER:String(launcher.pid),MAPPER_BINARY:binary};
+  assert.match(handle,/^[1-9]\d*$/);
+  const env={...process.env,MAPPER_WINDOW:handle,MAPPER_CHILD_PID:String(pid),MAPPER_LAUNCHER:String(launcher.pid),MAPPER_BINARY:binary};
   await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',closeWindow],
     {env,windowsHide:true,timeout:15000});
 }
@@ -96,7 +101,7 @@ async function attachMain(launcher,profile){
   });
   const evaluate=evaluator(socket);
   return {evaluate,binary,child,pid,close:()=>detachInspector(socket),get closed(){return socket.readyState!==1;},
-    closeWindow:()=>closeVerifiedWindow(launcher,pid,binary)};
+    closeWindow:handle=>closeVerifiedWindow(launcher,pid,binary,handle)};
 }
 
 // Executed in the verified disposable Electron process. Only select paths.
@@ -128,6 +133,7 @@ function fileChoices(root,expected){
   const state={picks:0,choices:new Map(),saved:[],pending:[],external:[],serial:0,win};
   globalThis.mapperTest=state;
   let closed;
+  win.once('close',()=>fs.writeFileSync(path.join(root,'window-closing'),'1',{flag:'wx'}));
   win.once('closed',()=>{closed=Date.now();});
   app.once('quit',(_event,code)=>{
     const file=path.join(root,'window-ended.json');
@@ -156,7 +162,7 @@ function fileChoices(root,expected){
     item.setSavePath(file);
     item.once('done',(_,status)=>state.saved.push({file,name,status}));
   });
-  return {app:app.getAppPath(),exe:process.execPath};
+  return {app:app.getAppPath(),exe:process.execPath,handle:win.getNativeWindowHandle().readBigUInt64LE().toString()};
 }
 
 function selectedFile(root,choice,dir){
@@ -264,6 +270,7 @@ function grantClipboard(session,permissions,grant){
 async function configureWindows(session){
   const {page,context,main,root}=session;
   const identity=await main.evaluate(fileChoices,root,process.env.EXE);
+  session.handle=identity.handle;
   await main.evaluate(watchWritesInMain());
   const {fileURLToPath}=require('node:url');
   assert.equal(path.resolve(identity.app,'index.html'),path.resolve(fileURLToPath(session.url)));

@@ -198,7 +198,8 @@ async function waitForExit(launcher,exited,session,start){
   const finished=Date.now();
   if(session){
     const file=path.join(session.root,'window-ended.json');
-    assert.ok(fs.existsSync(file),'No verified window close and Electron quit within 15s');
+    assert.ok(fs.existsSync(path.join(session.root,'window-closing')),'Mapper did not receive the close request');
+    assert.ok(fs.existsSync(file),'Mapper received close but did not record quit within 15s');
     const events=JSON.parse(fs.readFileSync(file,'utf8'));
     const times=validateClose(events,start,finished);
     const row={id:session.info.testId,...times};
@@ -219,7 +220,7 @@ async function shutdown(browser,launcher,exited,session){
       }
       await browser.close();
       const start=Date.now();
-      if(requestClose)await session.main.closeWindow();
+      if(requestClose)await session.main.closeWindow(session.handle);
       await waitForExit(launcher,exited,session,start);
     }
   }finally{

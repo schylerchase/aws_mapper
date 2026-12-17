@@ -51,8 +51,10 @@ test('only the verified main window receives normal Windows close after secondar
   const page={isClosed:()=>false,close:()=>assert.fail('Closed primary renderer via CDP')};
   const extra={close:async()=>actions.push('extra')};
   const browser={contexts:()=>[{pages:()=>[page,extra]}],close:async()=>actions.push('disconnect')};
-  const session={page,root,info:{testId:'test',workerIndex:1},main:{closeWindow:async()=>{
+  const session={page,root,handle:'42',info:{testId:'test',workerIndex:1},main:{closeWindow:async handle=>{
+    assert.equal(handle,'42');
     actions.push('windows-close');
+    fs.writeFileSync(path.join(root,'window-closing'),'1');
     fs.writeFileSync(path.join(root,'window-ended.json'),JSON.stringify({closed:Date.now(),quit:Date.now(),code:0}));
   }}};
   await shutdown(browser,{exitCode:0},Promise.resolve(),session);
@@ -62,6 +64,8 @@ test('only the verified main window receives normal Windows close after secondar
   await assert.rejects(shutdown(browser,{exitCode:0},Promise.resolve(),session),/Unexpected Mapper process/);
   const windows=source('tests/rc/exe-windows.cjs');
   assert.match(windows,/ParentProcessId -ne .*MAPPER_LAUNCHER[\s\S]*ExecutablePath -ne .*MAPPER_BINARY[\s\S]*CloseMainWindow\(\)/);
+  assert.match(windows,/MainWindowHandle\.ToInt64\(\) -ne \$expected\) \{ throw 'Mapper main window changed'[\s\S]*CloseMainWindow\(\)/);
+  assert.match(windows,/handle:win\.getNativeWindowHandle\(\)\.readBigUInt64LE\(\)\.toString\(\)/);
   assert.match(source('tests/rc/exe-fixture.cjs'),/visibleReport=info.file.endsWith\('report-table-effects.spec.js'\)[\s\S]*if\(visibleReport\)extra.showInactive\(\)/);
 });
 
