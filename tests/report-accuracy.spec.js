@@ -35,7 +35,7 @@ async function upload(page,info,status,input=inventory(status)){
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
   const chooser=page.waitForEvent('filechooser');
-  await page.click('#ctaImportFolder');
+  await page.click((page.archived?'#kitChooseFolder':'#ctaImportFolder'));
   await (await chooser).setFiles(root);
   await expect(page.locator('.subnet-node')).toHaveCount(1);
 }

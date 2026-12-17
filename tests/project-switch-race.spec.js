@@ -67,7 +67,7 @@ async function importAccountFolder(page,info) {
       window.heldSidebarWrites.push(fn) : schedule(fn,options);
   });
   await page.goto(BASE);
-  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#ctaImportFolder').click()]);
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).click()]);
   await chooser.setFiles(root);
   await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(2);
   await expect.poll(()=>page.evaluate(()=>window.heldSidebarWrites.length)).toBeGreaterThan(0);

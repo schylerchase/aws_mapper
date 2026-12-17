@@ -4,11 +4,15 @@ const { BASE, loadDemo } = require('./helpers');
 test('startup actions follow the header and display settings work at desktop and phone widths', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
+  if(page.archived){
+    await expect(page.locator('#kitChooseFolder')).toBeInViewport();
+    await require('./rc/exe-inputs.cjs').openSidebar(page);
+  }
   for (const width of [1954, 430]) {
     await page.setViewportSize({width, height: width > 500 ? 1253 : 800});
     if (await page.getByRole('button', {name:'Expand sidebar'}).isVisible()) await page.getByRole('button',{name:'Expand sidebar'}).click();
     const header = await page.locator('.sidebar-header').boundingBox();
-    const action = await page.locator('#ctaImportFolder').boundingBox();
+    const action = await page.locator(page.archived?'#importFolderBtn':'#ctaImportFolder').boundingBox();
     expect(action.y - header.y - header.height).toBeLessThan(28);
     await page.getByRole('button',{name:'Settings',exact:true}).click();
     const settings = page.getByRole('group',{name:'Display settings'});

@@ -26,7 +26,7 @@ async function importSnapshots(page,root,accounts,failed){
       await fs.writeFile(path.join(dir,file),JSON.stringify(data));
   }
   if(await page.locator('#sidebarToggle').getAttribute('aria-expanded')==='false')await page.locator('#sidebarToggle').click();
-  const trigger=await page.locator('#ctaImportFolder').isVisible()?'#ctaImportFolder':(page.archived?'#importFolderBtn':'#importFolderBrowser');
+  const trigger=await page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).isVisible()?(page.archived?'#kitChooseFolder':'#ctaImportFolder'):(page.archived?'#importFolderBtn':'#importFolderBrowser');
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator(trigger).click()]);
   await chooser.setFiles(root);
 }

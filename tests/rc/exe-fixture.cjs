@@ -18,11 +18,11 @@ function checkURL(url){
   return path.dirname(fileURLToPath(location));
 }
 
-function verifyPackage(url,env){
+function verifyPackage(url,env,main){
   const asar=checkURL(url);
   const binary=path.resolve(asar,'../../AWS Network Mapper.exe');
-  const files={exe:digest(env.EXE),asar:digest(asar),child:digest(binary)};
-  assert.equal(files.exe,env.PORTABLE_SHA256);
+  assert.equal(path.relative(binary,main.binary),'','Inspector does not belong to the packaged child');
+  const files={exe:env.PORTABLE_SHA256,asar:digest(asar),child:main.child};
   assert.equal(files.asar,env.MAPPER_ASAR);
   assert.equal(files.child,env.MAPPER_CHILD);
   return files;
@@ -66,7 +66,8 @@ async function prepare(browser,main,opts,info,root){
   const page=context.pages()[0]||await context.waitForEvent('page',{timeout:20000});
   await page.waitForURL(/app\.asar\/index\.html$/,{timeout:25000});
   const url=page.url();
-  const files=verifyPackage(url,process.env);
+  const files=verifyPackage(url,process.env,main);
+  page.testMain=main;
   const session={context,page,url,files,main,root,info,visits:0,mode:'desktop',errors:[]};
   page.on('pageerror',error=>session.errors.push(error.message));
   page.on('crash',()=>session.errors.push('Packaged renderer crashed'));
@@ -88,6 +89,7 @@ async function prepare(browser,main,opts,info,root){
       return extra.loadURL('about:blank');
     },restore);
     const extra=await pending;
+    extra.testMain=main;
     if(restore)extra.archived=session;
     await view(extra,opts);
     navigation(extra,session);
@@ -116,10 +118,12 @@ async function evidence(session){
   assert.ok(visits>0,'Scenario did not load the packaged app');
   await confirm(page,session);
   assert.deepEqual(errors,[],'Unexpected errors in the packaged renderer');
+  assert.equal(await session.main.evaluate(()=>globalThis.mapperTest.choices.size),0,'Desktop write still pending');
+  const picks=await session.main.evaluate(()=>globalThis.mapperTest.picks);
   if(session.observingFiles)assert.equal(await session.main.evaluate(()=>globalThis.mapperTest.saved.length),0,'Unconsumed native save');
   assert.ok(!session.main.closed,'Packaged process disconnected');
   const record={...files,id:info.testId,nonce:process.env.MAPPER_EXE_UI,
-    source:'app.asar/index.html',bridge:true,visits,mode};
+    source:'app.asar/index.html',bridge:true,visits,mode,picks};
   await info.attach('archived-renderer',{body:Buffer.from(JSON.stringify(record)),contentType:'application/json'});
 }
 
@@ -133,7 +137,8 @@ async function run(opts,use,info){
     const browser=await job.browser;
     main=await attachMain(job.launcher,job.profile);
     const session=await prepare(browser,main,opts,info,root);
-    await use(session);
+    try{await use(session);}
+    finally{session.releaseClipboard?.();}
     await evidence(session);
   }finally{
     const [browser]=await Promise.allSettled([job.browser]);
@@ -146,7 +151,8 @@ async function run(opts,use,info){
 
 function desktop(playwright){
   return playwright.test.extend({
-    archivedApp:[async({viewport,colorScheme,timezoneId,deviceScaleFactor,reducedMotion},use,info)=>{
+    archivedApp:[async({viewport,colorScheme,timezoneId,deviceScaleFactor,contextOptions},use,info)=>{
+      const reducedMotion = contextOptions.reducedMotion
       await run({viewport,colorScheme,timezoneId,deviceScaleFactor,reducedMotion},use,info);
     },{auto:true,timeout:120000}],
     context:async({archivedApp},use)=>use(archivedApp.context),

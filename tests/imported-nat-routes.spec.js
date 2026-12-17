@@ -55,7 +55,7 @@ async function importCollector(page, info) {
     await fs.writeFile(path.join(dir, name), JSON.stringify(data));
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
-  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#ctaImportFolder').click()]);
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).click()]);
   await picker.setFiles(root);
   await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(2);
 }

@@ -46,16 +46,12 @@ async function recordedCalls(page){
 
 async function verifyLink(page,link,expected){
   const before=page.url();
-  await link.evaluate(anchor=>{
-    window.__testLink=null;
-    anchor.addEventListener('click',event=>{
-      event.preventDefault();
-      if(event.isTrusted)window.__testLink=anchor.href;
-    },{capture:true,once:true});
-  });
-  await link.click();
-  expect(await page.evaluate(()=>window.__testLink)).toEqual(new URL(expected).href);
-  expect(page.url()).toBe(before);
+  const read=()=>page.testMain.evaluate(()=>globalThis.mapperTest.external);
+  const offset=(await read()).length;
+  const requests=async()=>(await read()).slice(offset);
+  await link.click()
+  await expect.poll(requests).toEqual([new URL(expected).href])
+  expect(page.url()).toBe(before)
 }
 
 async function cancelDialog(page,selector){
@@ -74,7 +70,7 @@ async function reopen(page){
   const saved=await file.path();
   expect(await page.evaluate(()=>sessionStorage.getItem('aws_mapper_session'))).toBeNull();
   await page.reload();
-  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#loadProjectBtn').click()]);
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')])
   await picker.setFiles(saved);
 }
 
@@ -111,4 +107,15 @@ async function lateWriter(page){
   await expect(status).toHaveText(previous);
 }
 
-module.exports={inject,offlineServices,recordedCalls,verifyLink,cancelDialog,exportBytes,reopen,slowWriter,lateWriter};
+async function openSidebar(page){
+  const body={Vpcs:[{VpcId:'vpc-entry',CidrBlock:'10.0.0.0/16'}]};
+  const [upload]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#landingImport').click()]);
+  await upload.setFiles({name:'vpcs.json',buffer:Buffer.from(JSON.stringify(body)),mimeType:'application/json'});
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(1);
+  const expand=page.getByRole('button',{name:'Expand sidebar'});
+  if(await expand.isVisible())await expand.click();
+  if(await page.locator('#summaryEditBtn').isVisible())await page.locator('#summaryEditBtn').click();
+  await expect(page.locator('#sidebarBody')).toBeVisible();
+}
+
+module.exports={openSidebar,inject,offlineServices,recordedCalls,verifyLink,cancelDialog,exportBytes,reopen,slowWriter,lateWriter};

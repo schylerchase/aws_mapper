@@ -6,6 +6,7 @@ test('first-run guide advances all steps, and replay can be skipped',async({page
   await page.goto(BASE);
   if(page.archived){
     await expect(page.locator('#onboardOverlay')).toBeHidden();
+    await page.locator('#landingDemo').click();
     await page.locator('#helpBtn').click({button:'right'});
   }
   const guide=page.locator('#onboardTooltip');
@@ -14,7 +15,8 @@ test('first-run guide advances all steps, and replay can be skipped',async({page
     await guide.locator('#onboardNext').click();
   }
   await expect(guide).toBeHidden();
-  await page.locator('#landingDemo').click();await expect(page.locator('.vpc-group').first()).toBeVisible();
+  if(!page.archived)await page.locator('#landingDemo').click();
+  await expect(page.locator('.vpc-group').first()).toBeVisible();
   await page.locator('#helpBtn').click({button:'right'});
   await expect(guide.locator('.onboard-step')).toHaveText('1 / 4');
   await guide.locator('#onboardSkip').click();await expect(guide).toBeHidden();

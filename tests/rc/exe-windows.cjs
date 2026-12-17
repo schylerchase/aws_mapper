@@ -10,11 +10,12 @@ $ErrorActionPreference='Stop'
 $child = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+[int]$env:MAPPER_LAUNCHER+" AND Name='AWS Network Mapper.exe'"))
 if ($child.Count -ne 1) { throw 'Expected one child of the verified EXE' }
 $app=$child[0]
-if ((Get-FileHash -LiteralPath $app.ExecutablePath).Hash -ne $env:MAPPER_CHILD) { throw 'Wrong running child' }
+$digest=(Get-FileHash -LiteralPath $app.ExecutablePath).Hash
+if ($digest -ne $env:MAPPER_CHILD) { throw 'Wrong running child' }
 $ports=@(Get-NetTCPConnection -OwningProcess $app.ProcessId -State Listen -LocalAddress 127.0.0.1 |
   Where-Object LocalPort -ne ([int]$env:MAPPER_RENDERER))
 if ($ports.Count -ne 1) { throw 'Expected one private inspector' }
-Write-Output $ports[0].LocalPort
+@{port=$ports[0].LocalPort; binary=$app.ExecutablePath; child=$digest.ToLowerInvariant()} | ConvertTo-Json -Compress
 `;
 
 async function inspectorAddress(launcher,profile){
@@ -23,7 +24,8 @@ async function inspectorAddress(launcher,profile){
   const env={...process.env,MAPPER_LAUNCHER:String(launcher.pid),MAPPER_RENDERER:renderer};
   const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',childCheck],
     {env,windowsHide:true,timeout:25000});
-  const port=stdout.trim();
+  const {port:listener,binary,child}=JSON.parse(stdout);
+  const port=String(listener);
   assert.match(port,/^\d+$/);
   assert.notEqual(port,renderer);
   const origin='127.0.0.1:'+port;
@@ -32,7 +34,7 @@ async function inspectorAddress(launcher,profile){
   assert.equal(targets.length,1);
   const url=new URL(targets[0].webSocketDebuggerUrl);
   assert.ok(url.protocol==='ws:'&&url.host===origin&&launcher.exitCode===null);
-  return url;
+  return {url,binary,child};
 }
 
 function evaluator(socket){
@@ -57,17 +59,34 @@ function evaluator(socket){
 }
 
 async function attachMain(launcher,profile){
-  const socket=new WebSocket(await inspectorAddress(launcher,profile));
+  const {url,binary,child}=await inspectorAddress(launcher,profile);
+  const socket=new WebSocket(url);
   await new Promise((resolve,reject)=>{
     socket.onopen=resolve;
     socket.onerror=()=>reject(Error('Loopback inspector connection failed'));
   });
   const evaluate=evaluator(socket);
-  return {evaluate,close:()=>socket.close(),get closed(){return socket.readyState!==1;}};
+  return {evaluate,binary,child,close:()=>socket.close(),get closed(){return socket.readyState!==1;}};
 }
 
 // Executed in the verified disposable Electron process. Only select paths.
 // Keep the production preload, IPC handlers, serialization and disk writes.
+function watchWrites(io,state){
+  const original=io.writeFile.bind(io);
+  io.writeFile=async(file,...args)=>{
+    const name=state.choices.get(file);
+    if(!name)return original(file,...args);
+    try{
+      const result=await original(file,...args);
+      state.saved.push({file,name,status:'completed'});
+      return result;
+    }catch(error){
+      state.saved.push({file,name,status:'failed'});
+      throw error;
+    }finally{state.choices.delete(file);}
+  };
+}
+
 function fileChoices(root,expected){
   const req=process.mainModule.require.bind(process.mainModule);
   const {app,dialog,BrowserWindow,shell}=req('electron');
@@ -76,7 +95,7 @@ function fileChoices(root,expected){
   const windows=BrowserWindow.getAllWindows();
   if(windows.length!==1||!app.isPackaged)throw Error('Unexpected app window');
   const win=windows[0],session=win.webContents.session;
-  const state={saved:[],pending:[],external:[],serial:0,win};
+  const state={picks:0,choices:new Map(),saved:[],pending:[],external:[],serial:0,win};
   globalThis.mapperTest=state;
   shell.openExternal=async url=>{state.external.push(url);};
   const destination=name=>{
@@ -86,11 +105,13 @@ function fileChoices(root,expected){
     return path.join(folder,name);
   };
   dialog.showOpenDialog=(_win,opts)=>new Promise(resolve=>{
+    state.picks++;
     state.pending.push({resolve,directory:opts.properties.includes('openDirectory')});
   });
   dialog.showSaveDialog=async(_win,opts)=>{
+    state.picks++;
     const filePath=destination(opts.defaultPath);
-    state.saved.push({file:filePath,name:opts.defaultPath});
+    state.choices.set(filePath,opts.defaultPath);
     return {canceled:false,filePath};
   };
   session.on('will-download',(_event,item)=>{
@@ -103,8 +124,12 @@ function fileChoices(root,expected){
 
 function selectedFile(root,choice,dir){
   if(typeof choice==='string'){
-    const file=path.resolve(choice);
-    assert.ok(file.startsWith(process.cwd()+path.sep),'Untrusted file selection');
+    const file = fs.realpathSync(choice);
+    const allowed=[process.cwd(),root].some(base=>{
+      const relative = path.relative(fs.realpathSync(base), file);
+      return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+    });
+    assert.ok(allowed,'Untrusted file selection');
     assert.equal(fs.statSync(file).isDirectory(),dir);
     return file;
   }
@@ -145,22 +170,13 @@ async function waitForChoice(session,timeout){
   }finally{page.off('filechooser',found);}
 }
 
-async function completedFile(root,{name,file,status},deadline){
+async function completedFile(root,{name,file,status}){
   assert.equal(path.basename(name),name);
   assert.equal(path.basename(file),name);
   assert.ok(file.startsWith(root+path.sep));
-  if(status)assert.equal(status,'completed');
-  let size=0;
-  while(Date.now()<deadline){
-    const current=fs.statSync(file,{throwIfNoEntry:false})?.size;
-    if(current&&current===size){
-      assert.ok(fs.statSync(file).size > 0, 'Missing desktop export');
-      return {path:async()=>file,suggestedFilename:()=>name,failure:async()=>null};
-    }
-    size=current;
-    await sleep(100);
-  }
-  throw Error('Windows file not written: '+name);
+  assert.equal(status,'completed','Desktop write did not finish');
+  assert.ok(fs.statSync(file).size > 0, 'Missing desktop export');
+  return {path:async()=>file,suggestedFilename:()=>name,failure:async()=>null};
 }
 
 async function waitForSave(session,timeout){
@@ -168,7 +184,7 @@ async function waitForSave(session,timeout){
   while(Date.now()<deadline){
     const item=await session.main.evaluate(()=>globalThis.mapperTest.saved.shift());
     if(item){
-      const download=await completedFile(session.root,item,deadline);
+      const download=await completedFile(session.root,item);
       session.page.emit('download',download);
       return download;
     }
@@ -177,12 +193,34 @@ async function waitForSave(session,timeout){
   throw Error('No file exported by the packaged application');
 }
 
+function watchWritesInMain(){
+  // The observer must run beside Electron's own fs.promises.writeFile.
+  return {toString:()=> '()=>('+watchWrites.toString()+')(process.mainModule.require("fs").promises,globalThis.mapperTest)'};
+}
+
+async function reserveClipboard(session){
+  if(session.releaseClipboard)return;
+  const lock=path.resolve('test-results','exe-clipboard.lock');
+  for(let i=0;i<300;i++){
+    try{
+      fs.mkdirSync(lock);
+      session.releaseClipboard=()=>fs.rmdirSync(lock);
+      return;
+    }catch(error){
+      if(error.code!=='EEXIST')throw error;
+      await sleep(100);
+    }
+  }
+  throw Error('Clipboard busy');
+}
+
 async function configureWindows(session){
   const {page,context,main,root}=session;
   const identity=await main.evaluate(fileChoices,root,process.env.EXE);
+  await main.evaluate(watchWritesInMain());
   const {fileURLToPath}=require('node:url');
   assert.equal(path.resolve(identity.app,'index.html'),path.resolve(fileURLToPath(session.url)));
-  assert.equal(require('./archive.cjs').digest(identity.exe),session.files.child);
+  assert.equal(path.relative(identity.exe,main.binary),'');
   const on=page.on.bind(page);
   page.on=(event,listener)=>{
     if(event==='download')session.observingFiles=true;
@@ -195,8 +233,13 @@ async function configureWindows(session){
     return wait(kind,opts);
   };
   const grant=context.grantPermissions.bind(context);
-  context.grantPermissions=permissions=>grant(permissions);
+  context.grantPermissions=async(permissions,options)=>{
+    if(!permissions.some(p=>p.startsWith('clipboard-')))return grant(permissions,options);
+    assert.ok(permissions.every(p=>['clipboard-read','clipboard-write'].includes(p)));
+    await reserveClipboard(session);
+    return grant(permissions,{origin:'file://'});
+  };
   page.archived=session;
 }
 
-module.exports={attachMain,configureWindows,selectedFile,completedFile};
+module.exports={watchWrites,attachMain,configureWindows,selectedFile,completedFile};

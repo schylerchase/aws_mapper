@@ -89,8 +89,7 @@ test('a busy browser still refreshes the selected account before showing its inv
     };
   });
   await page.goto(BASE);
-  if(page.archived)await page.locator('#helpBtn').click({button:'right'});
-  await page.locator('#onboardSkip').click();
+  if(!page.archived)await page.locator('#onboardSkip').click();
   await expect(page.locator('#onboardOverlay')).toBeHidden();
   await page.locator('#landingDemo').click();
   const chips=page.locator('#mergeAcctChips .merge-acct-chip');
@@ -120,7 +119,7 @@ test('collector directories round-trip all 46 datasets under both original accou
       await fs.writeFile(path.join(dir,filename+'.json'),JSON.stringify(account.textareas['in_'+key]));
     }
   }
-  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#ctaImportFolder').click()]);
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).click()]);
   await picker.setFiles(root);
   await expect(page.locator('#mergeBanner')).toBeVisible();
   await expect(page.locator('textarea.ji.valid')).toHaveCount(46,{timeout:20000});

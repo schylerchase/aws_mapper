@@ -7,7 +7,7 @@ test.describe('App Load & Demo Data', () => {
     await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
     await page.goto(BASE, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('#landingDash')).toBeVisible();
-    await expect(page.locator('#ctaDemo')).toBeVisible();
+    await expect(page.locator(page.archived?'#landingScan':'#ctaDemo')).toBeVisible();
     await expect(page.locator('#landingDemo')).toBeVisible();
   });
 

@@ -14,6 +14,13 @@ for (const [width, trigger] of [[1473, '#landingDemo'], [430, '#ctaDemo']]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(BASE);
     const toggle = page.locator('#sidebarToggle');
+    if(page.archived){
+      await expect(page.locator('#dataSidebar')).toBeHidden();
+      await page.locator('#landingImportReport').focus();
+      await page.keyboard.press('Tab');
+      await expect(page.locator('#landingDemo')).toBeFocused();
+      await page.keyboard.press('Enter');
+    }else{
     if (width === 430) {
       await toggle.click();
       await expect(page.locator('#mobileBackdrop')).toBeVisible();
@@ -26,6 +33,7 @@ for (const [width, trigger] of [[1473, '#landingDemo'], [430, '#ctaDemo']]) {
       await page.keyboard.press('Enter');
     }else{
       await page.locator(trigger).click();
+    }
     }
     await expect(page.locator('#mapSvg .vpc-group').first()).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');

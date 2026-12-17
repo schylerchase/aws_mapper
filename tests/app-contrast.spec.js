@@ -45,12 +45,18 @@ async function workspace(page,theme){
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
   await setTheme(page,theme);
-  await expect(page.locator('.landing-card').last()).toHaveCSS('opacity','1');
+  if(page.archived)await expect(page.locator('#kitChooseFolder')).toBeVisible();
+  else await expect(page.locator('.landing-card').last()).toHaveCSS('opacity','1');
   await scan(page,'landing','#landingDash');
+  if(page.archived){
+    await page.locator('#landingDemo').click();
+    await page.getByRole('button',{name:'Expand sidebar'}).click();
+  }
   await page.locator('#settingsGear').click();
   await scan(page,'settings','#settingsPopover');
   await page.locator('#settingsGear').click();
-  await page.evaluate(()=>document.getElementById('loadDemo').click());
+  if(page.archived)await page.getByRole('button',{name:'Collapse sidebar'}).click();
+  else await page.evaluate(()=>document.getElementById('loadDemo').click());
   await page.locator('.vpc-group').first().waitFor({state:'attached'});
   await scan(page,'workspace','#bottomToolbar');
   await page.locator('#helpBtn').click();

@@ -22,7 +22,7 @@ async function importBackupFolder(page,info,failed){
     :{file,status:'OK',count:1});
   await Promise.all(Object.entries({...data,'_export-log.json':log}).map(([file,rows])=>fs.writeFile(path.join(dir,file),JSON.stringify(rows))));
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));await page.goto(BASE);
-  const pending=page.waitForEvent('filechooser');await page.locator('#ctaImportFolder').click();
+  const pending=page.waitForEvent('filechooser');await page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).click();
   await (await pending).setFiles(root);await expect(page.locator('.subnet-node')).toHaveCount(1);
 }
 async function download(page,id){

@@ -21,7 +21,7 @@ async function uploadDirectory(page, testInfo, files, trigger = '#ctaImportFolde
     await fs.writeFile(target, JSON.stringify(data));
   }
   const selected = page.waitForEvent('filechooser');
-  await page.locator(trigger).click();
+  await page.locator(page.archived&&trigger==='#ctaImportFolder'?'#kitChooseFolder':trigger).click();
   await (await selected).setFiles(root);
   await expect(page.locator('#sidebarToggle')).toHaveAttribute('aria-expanded', 'false');
 }
@@ -92,7 +92,8 @@ test('legacy flat export keeps region unknown without location evidence', async 
 });
 
 test('editing-state Import Folder opens a standard directory chooser', async ({ page }, testInfo) => {
-  await page.locator('#ctaPasteJson').click();
+  if(page.archived)await require('./rc/exe-inputs.cjs').openSidebar(page);
+  else await page.locator('#ctaPasteJson').click();
   await uploadDirectory(page, testInfo, {
     'us-east-1/vpcs.json': { Vpcs: [network(east, 'Editing-state folder')] }
   }, (page.archived?'#importFolderBtn':'#importFolderBrowser'));
@@ -109,10 +110,11 @@ test('a real directory drop imports a regional export when the embedded picker i
   await page.evaluate(() => {
     document.querySelector('#folderImportFiles').click = () => {};
   });
-  if(page.archived)await page.locator('#importFolderBrowser').evaluate(button=>button.click());
-  else await page.locator('#ctaImportFolder').click();
-  await expect(page.getByRole('dialog', { name: 'Import an export folder' })).toBeVisible();
-  const bounds = await page.locator('#folderDropTarget').boundingBox();
+  if(!page.archived){
+    await page.locator('#ctaImportFolder').click();
+    await expect(page.getByRole('dialog', { name: 'Import an export folder' })).toBeVisible();
+  }
+  const bounds = await page.locator(page.archived?'#landingDash':'#folderDropTarget').boundingBox();
   const cdp = await page.context().newCDPSession(page);
   try {
     for (const type of ['dragEnter', 'dragOver', 'drop']) {
@@ -147,7 +149,7 @@ test('an unrecognized JSON folder keeps the map and gives an actionable message'
   const chosen = page.waitForEvent('filechooser');
   await page.locator((page.archived?'#importFolderBtn':'#importFolderBrowser')).click();
   await (await chosen).setFiles(bad);
-  if(page.archived)await expect(page.locator('#uploadStatus')).toContainText(/no usable inventory|no vpcs|folder import failed/i);
+  if(page.archived)await expect(page.locator('#uploadStatus')).toContainText('vpcs.json');
   else{
     await expect(page.locator('#folderImportStatus')).toContainText('vpcs.json');
     await page.locator('#folderImportCancel').click();

@@ -20,6 +20,7 @@ function validateExeUI(files,results){
   assert.equal(ui.manifest,results.manifest);
   assert.match(ui.evidence,hex);
   for(const key of ['exe','asar','child'])assert.equal(ui[key],files[key]);
+  assert.ok(Number.isSafeInteger(ui.fileSelections)&&ui.fileSelections>0&&ui.fileSelections<=ui.total);
   for(const n of [ui.injected,ui.artifacts])assert.ok(Number.isSafeInteger(n)&&n>=0);
   assert.ok(ui.injected+ui.artifacts<ui.total);
 }

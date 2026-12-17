@@ -103,7 +103,11 @@ test('download includes both collectors and a guided offline viewer', async ({ p
   await page.goto(process.env.AWS_MAPPER_TEST_URL);
   const sidebar = await page.locator('.sidebar').boundingBox();
   const demo = await page.locator('#landingDemo').boundingBox();
-  expect(demo.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
+  if(page.archived){
+    expect(sidebar).toBeNull();
+    expect(demo.x).toBeGreaterThanOrEqual(0);
+    await expect(page.locator('#kitChooseFolder')).toBeInViewport();
+  }else expect(demo.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
   const pending = page.waitForEvent('download');
   await page.getByRole('link', { name: 'Download collection scripts' }).click();
   const download = await pending;

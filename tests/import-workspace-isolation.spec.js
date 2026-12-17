@@ -22,7 +22,7 @@ async function folder(page, info, name, owner, id, profile) {
   const sidebar = page.getByRole('button',{name:'Expand sidebar',exact:true});
   if (await sidebar.isVisible()) await sidebar.click();
   const chooser = page.waitForEvent('filechooser');
-  const initial = page.locator('#ctaImportFolder');
+  const initial = page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder'));
   await (await initial.isVisible() ? initial : page.locator((page.archived?'#importFolderBtn':'#importFolderBrowser'))).click();
   await (await chooser).setFiles(root);
   await expect(page.locator('#sidebarToggle')).toHaveAttribute('aria-expanded','false');

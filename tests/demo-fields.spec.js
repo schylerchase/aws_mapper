@@ -32,7 +32,8 @@ test('every sidebar collection accepts its generated JSON and survives save and 
   test.setTimeout(90000);
   await start(page);
   const contexts=await page.evaluate(()=>window.AppModules.generateDemoContexts()), source=contexts[0].textareas, ids=expectedInputs(contexts);
-  await page.locator('#ctaPasteJson').click();
+  if(page.archived)await require('./rc/exe-inputs.cjs').openSidebar(page);
+  else await page.locator('#ctaPasteJson').click();
   const collapsed=page.locator('#dataSidebar .sec-hdr.collapsed');
   while(await collapsed.count())await collapsed.first().click();
   expect(await page.locator('textarea.ji').count()).toBe(ids.length);

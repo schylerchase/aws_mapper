@@ -43,7 +43,7 @@ async function importBoth(page,info){
   await writeRegion(root,bravo,'us-west-2',westInputs);
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
-  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#ctaImportFolder').click()]);
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).click()]);
   await picker.setFiles(root);
   await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(4);
 }

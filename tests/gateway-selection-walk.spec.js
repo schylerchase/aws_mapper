@@ -29,7 +29,7 @@ async function importNetwork(page,info) {
   for(const [name,data] of Object.entries(files))await fs.writeFile(path.join(dir,name),JSON.stringify(data));
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
-  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#ctaImportFolder').click()]);
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).click()]);
   await chooser.setFiles(root);
   await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(1);
 }

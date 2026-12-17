@@ -32,7 +32,8 @@ test('the project link opens the intended repository without leaving the map',as
 
 test('each sidebar section opens its inputs and collapses them again',async({page})=>{
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
-  await page.goto(BASE);await page.locator('#ctaPasteJson').click();
+  await page.goto(BASE);if(page.archived)await require('./rc/exe-inputs.cjs').openSidebar(page);
+  else await page.locator('#ctaPasteJson').click();
   for(const header of await page.locator('#sidebarBody .sec-hdr').all()){
     const first=header.locator('xpath=following-sibling::*[1]').locator('textarea').first();
     const id=await first.getAttribute('id');

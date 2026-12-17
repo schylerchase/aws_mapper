@@ -90,9 +90,12 @@ test('a broken project keeps the current map and its error survives a background
 });
 
 test('a background message cannot erase native save cancellation',async({page})=>{
-  if(page.archived)await page.archived.main.evaluate(()=>{
-    process.mainModule.require('electron').dialog.showSaveDialog=async()=>({canceled:true});
-  });
+  if(page.archived){
+    page.archived.mode='injected';
+    await page.archived.main.evaluate(()=>{
+      process.mainModule.require('electron').dialog.showSaveDialog=async()=>({canceled:true});
+    });
+  }
   await page.locator('#saveProjectBtn').click();
   if(!page.archived)await expect.poll(()=>page.evaluate(()=>window.cancelled)).toBe(true);
   const cancelled=page.getByText('Save cancelled',{exact:true});

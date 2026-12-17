@@ -97,7 +97,7 @@ async function importTruthFolder(page,testInfo){
   await writeTruthFolder(root);
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
-  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#ctaImportFolder').click()]);
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).click()]);
   await picker.setFiles(root);
   await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(cases.length);
   await expect(page.locator('#mergeBanner')).toBeVisible();

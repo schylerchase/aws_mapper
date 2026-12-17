@@ -16,7 +16,7 @@ test('failed collector logs override stale route, transit and peering files only
   await writeMapCollectorFixture(dir);
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
-  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#ctaImportFolder').click()]);
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator((page.archived?'#kitChooseFolder':'#ctaImportFolder')).click()]);
   await picker.setFiles(dir);
   await expect(page.locator('#mergeBanner')).toBeVisible();
   for(const layout of ['grid','landingzone','executive'])await verifyMapConnections(page,fixture,layout);

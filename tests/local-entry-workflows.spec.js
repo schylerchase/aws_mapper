@@ -27,7 +27,7 @@ for(const id of ['landingImportReport','ctaLoadReport']){
     await start(page);
     const contents={_rptFormat:'awsmapper-report',enabledModules:['inventory'],inventoryData:[{id:vpc,name,type:'VPC'}]};
     const report={name:'synthetic.html',mimeType:'text/html',buffer:Buffer.from('<script id="rpt-embedded-data" type="application/json">'+JSON.stringify(contents)+'</script>')};
-    await choose(page,id,report);
+    await choose(page,page.archived?'landingImportReport':id,report);
     await expect(page.locator('#udash')).toHaveClass(/open/);
     await page.locator('#udashTabs').getByRole('button',{name:'Inventory',exact:true}).click();
     await expect(page.locator('#udashBody')).toContainText(name);
@@ -37,12 +37,12 @@ test('browser folder chooser can be cancelled, reopened and used for a real sele
   const fs=require('node:fs/promises'),path=require('node:path'),dir=info.outputPath('example-folder');
   await fs.mkdir(dir,{recursive:true});await fs.writeFile(path.join(dir,'vpcs.json'),JSON.stringify(vpcs));
   await start(page);
-  const pending=page.waitForEvent('filechooser');await page.locator('#ctaImportFolder').click();
+  const pending=page.waitForEvent('filechooser');await page.locator(page.archived?'#kitChooseFolder':'#ctaImportFolder').click();
   if(page.archived)await (await pending).setFiles([]);
   await pending; // The host may dismiss the system picker without a change event.
   if(page.archived){
     await expect(page.locator('.vpc-group')).toHaveCount(0);
-    await choose(page,'ctaImportFolder',dir);
+    await choose(page,'kitChooseFolder',dir);
   }else{
     await expect(page.locator('#folderImportDialog')).toBeVisible();
     await choose(page,'folderImportChoose',dir);

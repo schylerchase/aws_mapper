@@ -10,7 +10,7 @@ const files={exe:'a'.repeat(64),asar:'b'.repeat(64),child:'d'.repeat(64)};
 const nonce='check-one';
 const encode=record=>Buffer.from(JSON.stringify(record)).toString('base64');
 function attachment(id,extra={}){
-  const record={id,nonce,...files,visits:1,source:'app.asar/index.html',mode:'desktop',bridge:true,...extra};
+  const record={id,nonce,...files,visits:1,picks:1,source:'app.asar/index.html',mode:'desktop',bridge:true,...extra};
   return {name:'archived-renderer',body:encode(record)};
 }
 
@@ -44,7 +44,7 @@ test('browser, unexercised, stale and mismatched launch evidence are rejected pe
   const discovery=fixture(),report=fixture();
   const check=()=>verifyRun(discovery,report,files,nonce);
   const t=report.suites[0].specs[0].tests[0],result=t.results[0];
-  for(const bad of [{nonce:'old'},{bridge:false},{exe:files.asar},{id:'case-4'},{visits:0},
+  for(const bad of [{picks:-1},{nonce:'old'},{bridge:false},{exe:files.asar},{id:'case-4'},{visits:0},
     {source:'http://localhost/index.html'},{asar:'different'},{child:'unverified'},{mode:'browser'}]){
     result.attachments=[attachment('case-0',bad)];
     assert.throws(check);
@@ -102,10 +102,10 @@ test('the EXE fixture rejects source pages, unsafe picker paths and absent expor
   assert.throws(()=>selectedFile(root,{name:'../escape',buffer:Buffer.from('x')},false));
   assert.equal(selectedFile(root,root,true),root);
   const name='report.html',file=selectedFile(root,{name,buffer:Buffer.from('pass')},false);
-  const result=await completedFile(root,{name,file},Date.now()+3000);
+  const result=await completedFile(root,{name,file,status:'completed'});
   assert.equal(await result.path(),file);
-  await assert.rejects(completedFile(root,{name,file,status:'cancelled'},Date.now()+1000));
-  await assert.rejects(completedFile(root,{name,file:path.join(root,name)},Date.now()));
+  await assert.rejects(completedFile(root,{name,file,status:'cancelled'}));
+  await assert.rejects(completedFile(root,{name,file:path.join(root,name),status:'completed'}));
 });
 
 // Covers: tests/rc/exe-inputs.cjs
@@ -117,4 +117,52 @@ test('synthetic events have to use a named packaged channel and appear in the re
   await inject(page,'UpdateError','failure');
   assert.deepEqual(events,[['update:error','failure']]);
   assert.equal(page.archived.mode,'injected');
+});
+
+// Covers: tests/rc/exe-windows.cjs tests/rc/exe-fixture.cjs
+test('only owned profiles can reopen saved projects outside the checkout',async t=>{
+  const {selectedFile}=await import('../rc/exe-windows.cjs');
+  const fs=await import('node:fs'),path=await import('node:path'),os=await import('node:os');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'picker-'));
+  t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+  const root=path.join(base,'test'),other=root+'-other';
+  for(const dir of [root,other]){
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir,'a.awsmap'),'{}');
+  }
+  const owned=path.join(root,'a.awsmap');
+  assert.equal(selectedFile(root,owned,false),fs.realpathSync(owned));
+  assert.throws(()=>selectedFile(root,path.join(other,'a.awsmap'),false),/Untrusted/);
+});
+
+// Covers: tests/rc/exe-windows.cjs
+test('a paused or rejected desktop write cannot report a completed download',async()=>{
+  const {watchWrites}=await import('../rc/exe-windows.cjs');
+  const state={choices:new Map([['ok','a'],['bad','b']]),saved:[]};
+  let finish;
+  const io={writeFile:async file=>{
+    if(file==='bad')throw Error('disk full');
+    return new Promise(resolve=>{finish=resolve;});
+  }};
+  watchWrites(io,state);
+  const writing=io.writeFile('ok','data');
+  assert.deepEqual(state.saved,[]);
+  finish();
+  await writing;
+  assert.equal(state.saved[0].status,'completed');
+  await assert.rejects(io.writeFile('bad'),/disk full/);
+  assert.equal(state.saved[1].status,'failed');
+  assert.equal(state.choices.size,0);
+});
+
+// Covers: tests/rc/exe-inputs.cjs tests/rc/exe-ui.cjs tests/rc/exe-windows.cjs tests/rc/exe-fixture.cjs
+test('desktop link verification requires one actual outgoing shell request and records selected paths',async()=>{
+  const requests=[];
+  const {verifyLink}=await import('../rc/exe-inputs.cjs');
+  const url='https://example.org/';
+  const page={url:()=> 'file:///app.asar/index.html',testMain:{evaluate:()=>[...requests]}};
+  await verifyLink(page,{click:async()=>requests.push(url)},url);
+  assert.deepEqual(requests,[url]);
+  const input=fixture();
+  assert.equal(verifyRun(input,input,files,nonce).fileSelections,605);
 });

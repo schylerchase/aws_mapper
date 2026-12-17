@@ -29,6 +29,7 @@ function verifyEntry({spec,test},files,nonce){
   assert.equal(record.bridge,true);
   assert.equal(record.source,'app.asar/index.html');
   assert.ok(Number.isSafeInteger(record.visits)&&record.visits>0,'No packaged UI exercised');
+  assert.ok(Number.isSafeInteger(record.picks)&&record.picks>=0);
   assert.ok(['desktop','injected','artifact'].includes(record.mode));
   return record;
 }
@@ -43,6 +44,7 @@ function verifyRun(discovery,report,files,nonce){
   const records=entries(report.suites).map(pair=>verifyEntry(pair,files,nonce));
   assert.equal(new Set(records.map(r=>r.id)).size,records.length);
   return {total:actual.length,manifest:manifestHash(report),exe:files.exe,asar:files.asar,child:files.child,
+    fileSelections:records.filter(r=>r.picks>0).length,
     injected:records.filter(r=>r.mode==='injected').length,artifacts:records.filter(r=>r.mode==='artifact').length,
     evidence:createHash('sha256').update(JSON.stringify(records)).digest('hex')};
 }
