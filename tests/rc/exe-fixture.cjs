@@ -34,6 +34,11 @@ async function confirm(page,session){
   assert.equal(await page.locator('.brand-ver').first().textContent(),'v'+process.env.PORTABLE_VERSION);
 }
 
+async function recordVisit({info,files}){
+  const record={id:info.testId,nonce:process.env.MAPPER_EXE_UI,...files,source:'app.asar/index.html',bridge:true};
+  await info.attach('archived-visit',{body:Buffer.from(JSON.stringify(record)),contentType:'application/json'});
+}
+
 function navigation(page,session){
   const go=page.goto.bind(page);
   const webFile=pathToFileURL('out/web/index.html').href;
@@ -44,6 +49,7 @@ function navigation(page,session){
     if(target===session.url){
       await confirm(page,session);
       session.visits++;
+      if(session.visits===1)await recordVisit(session);
     }
     return result;
   };
@@ -127,6 +133,20 @@ async function evidence(session){
   await info.attach('archived-renderer',{body:Buffer.from(JSON.stringify(record)),contentType:'application/json'});
 }
 
+async function removeProfile(root,remove=fs.promises.rm,delay=require('node:timers/promises').setTimeout){
+  assert.equal(path.dirname(root),path.resolve(os.tmpdir()));
+  assert.match(path.basename(root),/^ui-[A-Za-z0-9]{6}$/);
+  for(let attempt=0;;attempt++){
+    try{
+      await remove(root,{recursive:true,force:true});
+      return;
+    }catch(error){
+      if(attempt>=20||!['EPERM','EBUSY','ENOTEMPTY','EACCES'].includes(error.code))throw error;
+      await delay(Math.min(2000,150*(attempt+1)));
+    }
+  }
+}
+
 async function run(opts,use,info){
   assert.equal(process.platform,'win32');
   assert.equal(digest(process.env.EXE),process.env.PORTABLE_SHA256);
@@ -144,7 +164,7 @@ async function run(opts,use,info){
     const [browser]=await Promise.allSettled([job.browser]);
     main?.close();
     await shutdown(browser.value,job.launcher,job.exited);
-    fs.rmSync(root,{force:true,recursive:true,maxRetries:10,retryDelay:200});
+    await removeProfile(root);
   }
   job.watch.check();
 }
@@ -159,4 +179,4 @@ function desktop(playwright){
     page:async({archivedApp},use)=>use(archivedApp.page)
   });
 }
-module.exports={desktop,checkURL,verifyPackage};
+module.exports={removeProfile,desktop,checkURL,verifyPackage};

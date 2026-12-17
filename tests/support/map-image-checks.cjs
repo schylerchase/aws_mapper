@@ -36,7 +36,8 @@ async function verifyPixels(page,expected,base64){
     async function pixels(src,background){
       const image=new Image();image.src=src;await image.decode();
       const canvas=document.createElement('canvas');canvas.width=expected.width;canvas.height=expected.height;
-      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      // Match the exporter's default drawing surface for both images.
+      const ctx=canvas.getContext('2d');
       if(background){ctx.fillStyle=background;ctx.fillRect(0,0,canvas.width,canvas.height);}
       ctx.drawImage(image,0,0,canvas.width,canvas.height);
       return {data:ctx.getImageData(0,0,canvas.width,canvas.height).data,w:image.naturalWidth,h:image.naturalHeight};

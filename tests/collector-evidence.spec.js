@@ -233,6 +233,13 @@ test('a scoped refresh where all 46 collectors fail replaces old evidence in jus
   await checkFlowReport(page,{all:'PARTIAL',[owner]:'UNKNOWN',[other]:'PASS'});
 });
 
+async function dismissFolderError(page){
+  if(page.archived){
+    await expect(page.locator('#folderImportDialog')).toBeHidden();
+    await expect(page.locator('#uploadStatus')).toContainText('open project was preserved');
+  }else await page.locator('#folderImportCancel').click();
+}
+
 test('unidentified failures and invalid manifests preserve the current scope',async({page},info)=>{
   const dir=owner+'/us-east-1/';
   await folder(page,info,'known-account',{[dir+'vpcs.json']:{Vpcs:[vpc]},
@@ -246,7 +253,7 @@ test('unidentified failures and invalid manifests preserve the current scope',as
     await folder(page,info,name,{[folderPath+'_export-log.json']:log});
     await expect(page.locator('#uploadStatus')).toContainText('open project was preserved');
     await expect(page.locator('.vpc-group')).toHaveAttribute('data-vpc-id',vpc.VpcId);
-    await page.locator('#folderImportCancel').click();
+    await dismissFolderError(page);
   }
 });
 test('the last healthy scope failing clears the old map counts and posture result',async({page},info)=>{
@@ -283,7 +290,7 @@ test('a mixed collection with an ambiguous failed profile preserves both real ac
   await folder(page,info,'ambiguous-mixed',{...valid('333333333333/us-east-1/','333333333333'),
     [alias+'_export-log.json']:[failed('vpcs.json')]});
   await expect(page.locator('#uploadStatus')).toContainText('open project was preserved');
-  await page.locator('#folderImportCancel').click();
+  await dismissFolderError(page);
   const project=await savedProject(page);
   expect(project.accounts.map(account=>account.id).sort()).toEqual([owner,other]);
   expect(await page.locator('.vpc-group').evaluateAll(groups=>groups.map(g=>g.dataset.vpcId).sort())).toEqual(['vpc-'+owner,'vpc-'+other]);

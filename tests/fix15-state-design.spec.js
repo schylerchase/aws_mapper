@@ -16,6 +16,7 @@ async function open(page, data) {
   await page.waitForFunction(() => _rlCtx && document.getElementById('loadingOverlay').style.display === 'none');
 }
 async function save(page) {
+  if(page.archived)return require('./rc/exe-inputs.cjs').savedProject(page);
   return page.evaluate(async () => {
     let blob; const previous = downloadBlob; downloadBlob = value => { blob = value; };
     try { saveProject(); return JSON.parse(await blob.text()); } finally { downloadBlob = previous; }

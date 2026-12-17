@@ -26,7 +26,7 @@ test('merged projects restore saved designs after the merged baseline is ready',
     addDesignChange({ action: 'add_vpc', params: { VpcId: 'vpc-plan', CidrBlock: '10.20.0.0/16', Name: 'Plan' } });
   });
   await page.waitForFunction(() => _rlCtx?.vpcs?.some(v => v.VpcId === 'vpc-plan'));
-  const saved = await page.evaluate(async () => {
+  const saved = page.archived ? await require('./rc/exe-inputs.cjs').savedProject(page) : await page.evaluate(async () => {
     let blob; const old = downloadBlob; downloadBlob = value => blob = value;
     try { saveProject(); return JSON.parse(await blob.text()); } finally { downloadBlob = old; }
   });

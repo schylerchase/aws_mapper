@@ -214,6 +214,16 @@ async function reserveClipboard(session){
   throw Error('Clipboard busy');
 }
 
+function grantClipboard(session,permissions,grant){
+  assert.equal(session.page.url(),session.url);
+  assert.ok(session.url.endsWith('/resources/app.asar/index.html'));
+  const pages=session.context.pages();
+  assert.ok(pages.length===1&&pages[0]===session.page,'Expected only the verified window');
+  assert.ok(permissions.length&&permissions.every(p=>['clipboard-read','clipboard-write'].includes(p)));
+  // file: is an opaque origin. This context belongs to one isolated EXE profile.
+  return grant(permissions);
+}
+
 async function configureWindows(session){
   const {page,context,main,root}=session;
   const identity=await main.evaluate(fileChoices,root,process.env.EXE);
@@ -235,11 +245,10 @@ async function configureWindows(session){
   const grant=context.grantPermissions.bind(context);
   context.grantPermissions=async(permissions,options)=>{
     if(!permissions.some(p=>p.startsWith('clipboard-')))return grant(permissions,options);
-    assert.ok(permissions.every(p=>['clipboard-read','clipboard-write'].includes(p)));
     await reserveClipboard(session);
-    return grant(permissions,{origin:'file://'});
+    return grantClipboard(session,permissions,grant);
   };
   page.archived=session;
 }
 
-module.exports={watchWrites,attachMain,configureWindows,selectedFile,completedFile};
+module.exports={grantClipboard,watchWrites,attachMain,configureWindows,selectedFile,completedFile};

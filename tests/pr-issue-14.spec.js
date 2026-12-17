@@ -18,7 +18,7 @@ test('saved designs retain the baseline and can undo a reloaded addition', async
   await loadProjectData(page, project('vpc-original'));
   await page.evaluate(() => { enterDesignMode(); addDesignChange({ action: 'add_vpc', params: { VpcId: 'vpc-planned', CidrBlock: '10.20.0.0/16', Name: 'Plan' } }); });
   await page.waitForFunction(() => _rlCtx?.vpcs?.length === 2);
-  const saved = await page.evaluate(async () => { let blob; const old = downloadBlob; downloadBlob = value => blob = value; try { saveProject(); return JSON.parse(await blob.text()); } finally { downloadBlob = old; } });
+  const saved = page.archived ? await require('./rc/exe-inputs.cjs').savedProject(page) : await page.evaluate(async () => { let blob; const old = downloadBlob; downloadBlob = value => blob = value; try { saveProject(); return JSON.parse(await blob.text()); } finally { downloadBlob = old; } });
   expect(saved.textareas.in_vpcs.Vpcs.map(v => v.VpcId)).toEqual(['vpc-original']);
   await page.reload();
   await page.waitForFunction(() => typeof _loadProjectData === 'function');

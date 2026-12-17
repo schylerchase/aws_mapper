@@ -13,14 +13,21 @@ function entries(suites){
   ]);
 }
 
+function observations(result,name){
+  return result.attachments.filter(a=>a.name===name).map(a=>JSON.parse(Buffer.from(a.body,'base64')));
+}
+
 function verifyEntry({spec,test},files,nonce){
   assert.equal(test.expectedStatus,'passed');
   assert.deepEqual(test.results.map(r => r.status), ['passed']);
   const result=test.results[0];
   assert.equal(result.retry,0);
-  const attachments=result.attachments.filter(a=>a.name==='archived-renderer');
-  assert.equal(attachments.length,1,'Expected one packaged renderer result for '+spec.title);
-  const record=JSON.parse(Buffer.from(attachments[0].body,'base64'));
+  const visits=observations(result,'archived-visit');
+  assert.equal(visits.length,1,'Expected one verified packaged visit');
+  assert.deepEqual(visits[0],{id:spec.id,nonce,...files,source:'app.asar/index.html',bridge:true});
+  const records=observations(result,'archived-renderer');
+  assert.equal(records.length,1,'Expected one packaged renderer result for '+spec.title);
+  const record=records[0];
   assert.equal(record.id, spec.id);
   assert.equal(record.exe, files.exe);
   assert.equal(record.asar, files.asar);
@@ -60,6 +67,22 @@ function execute(nonce){
   return result.status;
 }
 
+function preserveComparisons(result,id,root,folder){
+  if(result.status==='passed')return;
+  assert.match(id,/^[a-zA-Z0-9-]+$/);
+  let count=0;
+  for(const item of result.attachments){
+    if(item.contentType!=='image/png'||!item.path||!/(?:actual|expected|diff)\.png$/i.test(item.path))continue;
+    const file=fs.realpathSync(item.path);
+    const relative=path.relative(fs.realpathSync(root),file);
+    if(relative.startsWith('..'+path.sep)||path.isAbsolute(relative))continue;
+    const suffix=path.basename(file).match(/(actual|expected|diff)\.png$/i)?.[1];
+    if(!suffix)continue;
+    const destination=path.join(folder,id+'-'+(++count)+'-'+suffix+'.png');
+    fs.copyFileSync(file,destination,fs.constants.COPYFILE_EXCL);
+  }
+}
+
 function main(){
   assert.equal(process.platform,'win32');
   const load=file=>JSON.parse(fs.readFileSync(file,'utf8'));
@@ -71,14 +94,17 @@ function main(){
   const evidence=entries(report.suites).map(({spec,test})=>({
     id:spec.id,file:spec.file,title:spec.title,status:test.status,
     result:test.results.map(r=>({status:r.status,errors:r.errors.map(e=>e.message?.slice(0,1000)),
-      renderer:r.attachments.filter(a=>a.name==='archived-renderer').map(a=>JSON.parse(Buffer.from(a.body,'base64')))}))
+      initial:observations(r,'archived-visit'),renderer:observations(r,'archived-renderer')}))
   }));
   const dest=path.join(process.env.MAPPER_EVIDENCE,'exe-scenarios.json');
   fs.writeFileSync(dest,JSON.stringify(evidence,null,2),{flag:'wx'});
+  for(const {spec,test} of entries(report.suites)){
+    for(const result of test.results)preserveComparisons(result,spec.id,'test-results/exe-ui',process.env.MAPPER_EVIDENCE);
+  }
   assert.equal(status,0,'Archived EXE UI failed. See exe-scenarios.json');
   validate(report);
   console.log('RC_EXE_UI '+JSON.stringify(verifyRun(expected,report,files,nonce)));
 }
 
 if(require.main===module)main();
-module.exports={verifyRun,verifyEntry};
+module.exports={verifyRun,verifyEntry,preserveComparisons};

@@ -65,6 +65,13 @@ async function exportBytes(page,selector){
   return {name:download.suggestedFilename(),bytes:await fs.readFile(await download.path())};
 }
 
+async function savedProject(page){
+  assert.ok(page.archived,'Requires the verified desktop session');
+  const [saved]=await Promise.all([page.waitForEvent('download'),page.evaluate(()=>saveProject())]);
+  assert.match(saved.suggestedFilename(),/\.awsmap$/i);
+  return JSON.parse(await fs.readFile(await saved.path(),'utf8'));
+}
+
 async function reopen(page){
   const [file]=await Promise.all([page.waitForEvent('download'),page.locator('#saveProjectBtn').click()]);
   const saved=await file.path();
@@ -118,4 +125,4 @@ async function openSidebar(page){
   await expect(page.locator('#sidebarBody')).toBeVisible();
 }
 
-module.exports={openSidebar,inject,offlineServices,recordedCalls,verifyLink,cancelDialog,exportBytes,reopen,slowWriter,lateWriter};
+module.exports={savedProject,openSidebar,inject,offlineServices,recordedCalls,verifyLink,cancelDialog,exportBytes,reopen,slowWriter,lateWriter};

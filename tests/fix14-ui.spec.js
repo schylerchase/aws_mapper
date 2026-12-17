@@ -125,7 +125,7 @@ test('BUDR config opens the chosen duplicate-name card, saves scoped overrides, 
     finally { downloadBlob = old; }
   });
   expect(exported.overrides[before.find(r => r.account === B).key]).toMatchObject({ strategy: 'critical', rto: '1 minute' });
-  const saved = await page.evaluate(async () => {
+  const saved = page.archived ? await require('./rc/exe-inputs.cjs').savedProject(page) : await page.evaluate(async () => {
     let blob; const old = downloadBlob; downloadBlob = value => { blob = value; };
     try { saveProject(); return JSON.parse(await blob.text()); } finally { downloadBlob = old; }
   });

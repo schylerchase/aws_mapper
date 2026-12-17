@@ -14,10 +14,14 @@ function attachment(id,extra={}){
   return {name:'archived-renderer',body:encode(record)};
 }
 
+function initial(id){
+  return {name:'archived-visit',body:encode({id,nonce,...files,source:'app.asar/index.html',bridge:true})};
+}
+
 function fixture(){
   const specs=Array.from({length:605},(_,i)=>{
     const id='case-'+i;
-    const result={status:'passed',retry:0,attachments:[attachment(id)]};
+    const result={status:'passed',retry:0,attachments:[initial(id),attachment(id)]};
     return {id,tests:[{projectId:'',expectedStatus:'passed',results:[result]}]};
   });
   return {suites:[{specs}],stats:{expected:605,skipped:0,flaky:0,unexpected:0},errors:[]};
@@ -46,14 +50,14 @@ test('browser, unexercised, stale and mismatched launch evidence are rejected pe
   const t=report.suites[0].specs[0].tests[0],result=t.results[0];
   for(const bad of [{picks:-1},{nonce:'old'},{bridge:false},{exe:files.asar},{id:'case-4'},{visits:0},
     {source:'http://localhost/index.html'},{asar:'different'},{child:'unverified'},{mode:'browser'}]){
-    result.attachments=[attachment('case-0',bad)];
+    result.attachments=[initial('case-0'),attachment('case-0',bad)];
     assert.throws(check);
   }
   for(const list of [[],[attachment('case-0'),attachment('case-0')]]){
-    result.attachments=list;
+    result.attachments=[initial('case-0'),...list];
     assert.throws(check);
   }
-  result.attachments=[attachment('case-0')];
+  result.attachments=[initial('case-0'),attachment('case-0')];
   for(const bad of [{status:'skipped'},{status:'failed'},{retry:1}]){
     t.results=[{...result,...bad}];
     assert.throws(check);
@@ -209,4 +213,81 @@ test('test-only checks the supplied archive before execution and all identities 
   const branch=runner.slice(runner.indexOf("if(mode==='test-only')"),runner.indexOf('const pub=proof.publicKey'));
   assert.match(branch,/await recheck\(base,source\)[\s\S]*return;/);
   assert.doesNotMatch(branch,/proof\.sign|renameSync|writeFile|signing\.pem|NASA\.json/);
+});
+
+// Covers: tests/rc/exe-inputs.cjs
+test('desktop project assertions read the actual saved awsmap file and reject other outputs',async t=>{
+  const {savedProject}=await import('../rc/exe-inputs.cjs');
+  const fs=await import('node:fs'),path=await import('node:path'),os=await import('node:os');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'project-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'test.awsmap');
+  const saved={suggestedFilename:()=>path.basename(file),path:async()=>file};
+  const page={archived:{},waitForEvent:event=>{assert.equal(event,'download');return saved;},
+    evaluate:fn=>{assert.match(fn.toString(),/saveProject\(\)/);}};
+  fs.writeFileSync(file,'{"accounts":[{"id":"synthetic"}]}');
+  assert.deepEqual(await savedProject(page),{accounts:[{id:'synthetic'}]});
+  fs.writeFileSync(file,'{');
+  await assert.rejects(savedProject(page),SyntaxError);
+  saved.suggestedFilename=()=>'report.json';
+  await assert.rejects(savedProject(page),/awsmap/);
+});
+
+// Covers: tests/rc/exe-windows.cjs
+test('clipboard grants are confined to a single packaged test window without an opaque origin',async()=>{
+  const {grantClipboard}=await import('../rc/exe-windows.cjs');
+  const url='file:///app/resources/app.asar/index.html';
+  const page={url:()=>url};
+  const session={url,page,context:{pages:()=>[page]}};
+  const grant=(...args)=>args;
+  const permissions=['clipboard-read','clipboard-write'];
+  assert.deepEqual(grantClipboard(session,permissions,grant),[permissions]);
+  assert.throws(()=>grantClipboard(session,['camera'],grant));
+  assert.throws(()=>grantClipboard({...session,url:'file:///other.html'},permissions,grant));
+  session.context.pages=()=>[page,{}];
+  assert.throws(()=>grantClipboard(session,permissions,grant),/verified window/);
+});
+
+// Covers: tests/rc/exe-fixture.cjs
+test('profile cleanup waits for Windows locks and rejects permanent failures and unowned paths',async()=>{
+  const {removeProfile}=await import('../rc/exe-fixture.cjs');
+  const path=await import('node:path'),os=await import('node:os');
+  const root=path.join(os.tmpdir(),'ui-1234ab');
+  const locked=Object.assign(Error('locked'),{code:'EPERM'});
+  const delay=async()=>{};
+  let count=0;
+  await removeProfile(root,async dir=>{assert.equal(dir,root);if(++count<3)throw locked;},delay);
+  assert.equal(count,3);
+  await assert.rejects(removeProfile(root,async()=>{throw locked;},delay),/locked/);
+  await assert.rejects(removeProfile(os.tmpdir(),async()=>{count++;},delay));
+  assert.equal(count,3);
+});
+
+// Covers: tests/rc/exe-fixture.cjs tests/rc/exe-ui.cjs
+test('the same scenario must load the verified packaged UI before final evidence',()=>{
+  const report=fixture(),discovery=fixture();
+  const result=report.suites[0].specs[0].tests[0].results[0];
+  for(const visits of [[],[initial('other')],[initial('case-0'),initial('case-0')]]){
+    result.attachments=[...visits,attachment('case-0')];
+    assert.throws(()=>verifyRun(discovery,report,files,nonce));
+  }
+});
+
+// Covers: tests/rc/exe-ui.cjs
+test('only failed screenshot comparisons from the current job are retained',async t=>{
+  const {preserveComparisons}=await import('../rc/exe-ui.cjs');
+  const fs=await import('node:fs'),path=await import('node:path'),os=await import('node:os');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'comparisons-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const src=path.join(root,'src'),dest=path.join(root,'evidence');
+  fs.mkdirSync(src);
+  fs.mkdirSync(dest);
+  const attachments=['src/foo-actual.png','src/trace.png','other-diff.png'].map(name=>{
+    const file=path.join(root,name);
+    fs.writeFileSync(file,'image');
+    return {path:file,contentType:'image/png'};
+  });
+  preserveComparisons({status:'passed',attachments},'good',src,dest);
+  preserveComparisons({status:'failed',attachments},'bad',src,dest);
+  assert.deepEqual(fs.readdirSync(dest),['bad-1-actual.png']);
 });

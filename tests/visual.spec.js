@@ -44,7 +44,11 @@ async function checkDesktopWelcome(page){
   expect(boxes[0].x+boxes[0].width).toBeLessThanOrEqual(boxes[1].x);
   await expect(page.locator('#downloadCollectionScripts')).toBeInViewport();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  await page.evaluate(()=>document.fonts.ready);
+  await page.mouse.move(0,0);
+  await page.evaluate(async()=>{
+    await document.fonts.ready;
+    await Promise.all([...document.querySelectorAll('.start-choice')].flatMap(el=>el.getAnimations().map(a=>a.finished)));
+  });
   // Independently inspected NASA welcome screen, 1400x900, 2.8.38.
   const expected='de56beec25aaf191d481a429135a3ecddc4cf7467901aa2836348c7884a91e02';
   const png=await page.screenshot({type:'png',animations:'disabled',scale:'css',caret:'hide'});

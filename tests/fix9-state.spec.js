@@ -17,6 +17,7 @@ async function open(page, project) {
 }
 
 async function save(page) {
+  if(page.archived)return require('./rc/exe-inputs.cjs').savedProject(page);
   return page.evaluate(async () => {
     let blob; const original = downloadBlob; downloadBlob = value => { blob = value; };
     try { saveProject(); return JSON.parse(await blob.text()); } finally { downloadBlob = original; }

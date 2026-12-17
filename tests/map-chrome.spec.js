@@ -186,7 +186,8 @@ test('clearing a locked map removes its indicator from the landing page', async 
 
 test('keyboard users can dismiss Settings and reach the map without entering a closed Accounts drawer', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
-  await page.goto(BASE);
+  if(page.archived)await loadDemoWithOpenSidebar(page);
+  else await page.goto(BASE);
   const gear=page.getByRole('button', { name:'Settings',exact:true });
   await gear.focus();
   await page.keyboard.press('Enter');
