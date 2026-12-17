@@ -65,10 +65,12 @@ test.describe('Visual Regression', () => {
     await page.clock.setFixedTime(new Date('2026-12-08T17:00:00Z'));
   });
 
+  // Covers: tests/rc/desktop-reference.json
   test('landing page', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
     await page.goto(BASE, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('#landingDash')).toBeVisible();
+    await expect(page.locator('.landing-footer')).toContainText('v'+require('../package.json').version+' ·');
     if(page.archived)await checkDesktopWelcome(page);
     else{
       const sidebar = await page.locator('.sidebar').boundingBox();
