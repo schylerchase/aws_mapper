@@ -166,3 +166,43 @@ test('the native focus guard compiles in Windows PowerShell and rejects an inval
     {timeout:15000,windowsHide:true,encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);
 });
+
+// Covers: tests/rc/dialog.ps1
+test('Windows picker waits for a single writable filename edit before saving',()=>{
+  const ps=source('dialog.ps1');
+  const select=ps.slice(ps.indexOf('function Select-NamePattern'),ps.indexOf('function SetNameField'));
+  assert.match(ps,/if\(!WritableEdit\(h\)\)return true/);
+  assert.match(ps,/IsWindowEnabled\(h\).*ES_READONLY/);
+  assert.match(ps,/Select-NamePattern \$edits\s+if\(\$value\)\{\s+ConfirmFocus \$dialog\s+\$value\.SetValue\(\$target\)/);
+  assert.match(select,/IsReadOnly -eq \$false/);
+  if(process.platform!=='win32')return;
+  const script="$ErrorActionPreference='Stop'\nAdd-Type -AssemblyName UIAutomationClient,UIAutomationTypes\n"+select+pickerFixture;
+  const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
+    {timeout:15000,windowsHide:true,encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+});
+
+const pickerFixture=String.raw`
+function New-Field($name,$locked,$enabled,$hidden) {
+  $info=@{ControlType=[System.Windows.Automation.ControlType]::Edit;Name=$name;IsEnabled=$enabled;IsOffscreen=$hidden}
+  $item=[pscustomobject]@{Current=$info;Pattern=[pscustomobject]@{Current=@{IsReadOnly=$locked}}}
+  $item | Add-Member ScriptMethod TryGetCurrentPattern {
+    param($type,[ref]$result)
+    $result.Value=$this.Pattern
+    return $true
+  }
+  return $item
+}
+$fields=@(
+  (New-Field 'File name:' $true $true $false)
+  (New-Field 'File name:' $false $false $false)
+  (New-Field 'File name:' $false $true $true)
+  (New-Field 'Search' $false $true $false)
+)
+if(Select-NamePattern $fields){throw 'Unavailable filename accepted'}
+$ready=New-Field 'File name:' $false $true $false
+$fields+=$ready
+if((Select-NamePattern $fields) -ne $ready.Pattern){throw 'Wrong filename control'}
+$fields+=(New-Field 'File name:' $false $true $false)
+if(Select-NamePattern $fields){throw 'Ambiguous filename accepted'}
+`;

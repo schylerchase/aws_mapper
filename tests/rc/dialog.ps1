@@ -70,12 +70,17 @@ public class MapperWindows {
    if(!PostMessage(window,273,new IntPtr(GetMenuItemID(sub,2)),IntPtr.Zero))throw new Exception("Cannot choose update");
    return true;
  }
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowLong(IntPtr h,int index);
+ static bool WritableEdit(IntPtr h) {
+   const int GWL_STYLE=-16, ES_READONLY=0x0800;
+   return Class(h)=="Edit" && IsWindowVisible(h) && IsWindowEnabled(h) && (GetWindowLong(h,GWL_STYLE)&ES_READONLY)==0;
+ }
  public static string Fields;
  public static IntPtr NameField(IntPtr window) {
    Fields="";
    var choices=new System.Collections.Generic.List<IntPtr>();
    EnumChildWindows(window,delegate(IntPtr h,IntPtr ignored) {
-     if(Class(h)!="Edit" || !IsWindowVisible(h)) return true;
+     if(!WritableEdit(h))return true;
      string tree="";
      for(IntPtr p=h;p!=IntPtr.Zero && p!=window;p=GetParent(p))tree+=Class(p)+":"+GetDlgCtrlID(p)+"/";
      Fields+=tree+" ";
@@ -87,6 +92,7 @@ public class MapperWindows {
  }
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr size, IntPtr extra);
  public static void Fill(IntPtr field,string target) {
+   if(!WritableEdit(field))throw new Exception("Filename field is no longer writable");
    SendMessage(GetParent(field),40,field,new IntPtr(1));
    SendMessage(field,12,IntPtr.Zero,"");
    foreach(char value in target) SendMessage(field,258,new IntPtr(value),IntPtr.Zero);
@@ -240,6 +246,17 @@ if($kind -eq 'update'){
 $target=[IO.Path]::GetFullPath($env:MAPPER_TARGET)
 $prefix=[IO.Path]::GetFullPath((Get-Location).Path)+'\'
 if(!$target.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){throw 'Outside fixture directory'}
+function Select-NamePattern($items){
+  $usable=@(foreach($item in $items){
+    $info=$item.Current
+    if(!$info.IsEnabled -or $info.IsOffscreen -or $info.ControlType -ne [System.Windows.Automation.ControlType]::Edit){continue}
+    if($info.Name -notmatch '^(Folder|File name):?$' -and $info.AutomationId -notin @('1001','1148','1152','FileNameControlHost')){continue}
+    $value=$null
+    if($item.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -and
+       $value.Current.IsReadOnly -eq $false){$value}
+  })
+  if($usable.Count -eq 1){return $usable[0]}
+}
 function SetNameField {
   $deadline=[DateTime]::UtcNow.AddSeconds(6)
   do {
@@ -251,12 +268,9 @@ function SetNameField {
       return
     }
     $edits=$dialog.FindAll($tree::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-    $edit=$edits | Where-Object {
-      ($_.Current.Name -match '^(Folder|File name):?$' -or $_.Current.AutomationId -in @('1001','1148','1152','FileNameControlHost')) -and
-      $_.GetCurrentPropertyValue($auto::IsValuePatternAvailableProperty)
-    } | Select-Object -First 1
-    if($edit){
-      $value=$edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $value=Select-NamePattern $edits
+    if($value){
+      ConfirmFocus $dialog
       $value.SetValue($target)
       if($value.Current.Value -ne $target){throw 'Picker value differs'}
       return
