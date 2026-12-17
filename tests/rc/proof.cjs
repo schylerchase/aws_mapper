@@ -16,6 +16,7 @@ function validateExeUI(files,results){
   const ui=results.exeUI;
   assert.ok(ui,'Missing archived EXE UI results');
   assert.equal(ui.total,results.discovered);
+  assert.equal(ui.workers,results.workers,'Browser and archived EXE workers differ');
   assert.match(results.manifest,hex);
   assert.equal(ui.manifest,results.manifest);
   assert.match(ui.evidence,hex);

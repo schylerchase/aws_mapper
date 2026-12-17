@@ -149,13 +149,13 @@ $runner = Join-Path $env:LOCALAPPDATA 'NasaQA\Invoke-MapperRelease.ps1'
 & $runner -Commit $commit -Mode verify -Folder $folder
 ```
 
-Use the full approved commit hash and a new local folder outside the temporary job. Use 24 browser workers on a dedicated host or 12 when shared. Each run clones the pinned commit in a disposable directory. Automatic cleanup removes temporary dependencies, test profiles, extracted files and build outputs on success or failure. The wrapper retains evidence separately. Only a successful run followed by cleanup places `Private\NASA.json` in the candidate folder.
+Use the full approved commit hash and a new local folder outside the temporary job. Use 24 workers for both UI suites on a dedicated host or 12 when shared. Each run clones the pinned commit in a disposable directory. Automatic cleanup removes temporary dependencies, test profiles, extracted files and build outputs on success or failure. The wrapper retains evidence separately. Only a successful run followed by cleanup places `Private\NASA.json` in the candidate folder.
 
 - `npm run rc:create -- "<new-folder>"` builds and encrypts a new candidate from the pinned checkout on NASA. An optional second argument supplies an existing portable EXE instead of rebuilding it.
 - `npm run test:handoff -- "<folder>"` or `npm run test:release:win -- "<folder>"` runs the full suite again on the existing encrypted archive. The installed command uses `-Mode qualify`.
 - `npm run rc:verify -- "<folder>"` reopens `Send\<folder-name>.7z` and checks its contents against the signature and revision. A folder or archive alone never means QA passed. Run this final check before distribution. Keep the archive, password and signing key on NASA during QA.
 
-The browser and archived EXE runs must cover the same set of at least 605 UI cases. The browser run records control coverage. The desktop run uses eight workers to limit the number of simultaneous portable extractions. Inspect `exe-scenarios.json` in the protected run evidence for each case.
+The browser and archived EXE runs must cover the same set of at least 605 UI cases. The browser run records control coverage. The archived EXE uses the same worker count as the browser. Qualification checks Playwright’s actual worker counts against the selected 24 or 12 and signs both counts. Inspect `exe-scenarios.json` in the protected run evidence for each case.
 
 The desktop UI suite automates file choices and captures external link requests. It identifies cases that inject offline AWS, update or file errors and cases that exercise the collection kit. The offline viewer opens the supplied ZIP after checking its contents against the running app. Both download tests require the app to save that same ZIP. Separate checks exercise real Windows dialogs, the update menu, relaunch, scale, theme persistence and exported reports. Additional desktop tests use the unpacked payload. The collector uses synthetic AWS responses.
 

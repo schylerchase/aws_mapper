@@ -41,7 +41,9 @@ function verifyEntry({spec,test},files,nonce){
   return record;
 }
 
-function verifyRun(discovery,report,files,nonce){
+function verifyRun(discovery,report,files,nonce,workers){
+  assert.ok([12,24].includes(workers));
+  assert.equal(report.config.metadata.actualWorkers,workers,'Wrong archived EXE worker count');
   const expected=cases(discovery.suites),actual=cases(report.suites);
   assert.ok(expected.length>=605&&new Set(expected).size===expected.length);
   assert.deepEqual(actual, expected, 'EXE scenarios differ from browser discovery');
@@ -50,14 +52,14 @@ function verifyRun(discovery,report,files,nonce){
   assert.deepEqual(report.errors,[]);
   const records=entries(report.suites).map(pair=>verifyEntry(pair,files,nonce));
   assert.equal(new Set(records.map(r=>r.id)).size,records.length);
-  return {total:actual.length,manifest:manifestHash(report),exe:files.exe,asar:files.asar,child:files.child,
+  return {total:actual.length,workers,manifest:manifestHash(report),exe:files.exe,asar:files.asar,child:files.child,
     fileSelections:records.filter(r=>r.picks>0).length,
     injected:records.filter(r=>r.mode==='injected').length,artifacts:records.filter(r=>r.mode==='artifact').length,
     evidence:createHash('sha256').update(JSON.stringify(records)).digest('hex')};
 }
 
-function execute(nonce){
-  const args=[require.resolve('@playwright/test/cli'),'test','--forbid-only','--workers=8',
+function execute(nonce,workers){
+  const args=[require.resolve('@playwright/test/cli'),'test','--forbid-only','--workers='+workers,
     '--timeout=120000','--retries=0','--update-snapshots=none','--output=test-results/exe-ui',
     '--reporter=dot,json,./tests/rc/progress.cjs'];
   const env={...process.env,MAPPER_EXE_UI:nonce,PLAYWRIGHT_JSON_OUTPUT_FILE:'exe-ui.json',
@@ -89,7 +91,9 @@ function main(){
   const files={exe:process.env.PORTABLE_SHA256,asar:process.env.MAPPER_ASAR,child:process.env.MAPPER_CHILD};
   const expected=load('list.json');
   const nonce=randomUUID();
-  const status=execute(nonce);
+  const workers=Number(process.env.MAPPER_WORKERS);
+  assert.ok([12,24].includes(workers));
+  const status=execute(nonce,workers);
   const report=load('exe-ui.json');
   const evidence=entries(report.suites).map(({spec,test})=>({
     id:spec.id,file:spec.file,title:spec.title,status:test.status,
@@ -103,7 +107,7 @@ function main(){
   }
   assert.equal(status,0,'Archived EXE UI failed. See exe-scenarios.json');
   validate(report);
-  console.log('RC_EXE_UI '+JSON.stringify(verifyRun(expected,report,files,nonce)));
+  console.log('RC_EXE_UI '+JSON.stringify(verifyRun(expected,report,files,nonce,workers)));
 }
 
 if(require.main===module)main();

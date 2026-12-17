@@ -24,15 +24,19 @@ function fixture(){
     const result={status:'passed',retry:0,attachments:[initial(id),attachment(id)]};
     return {id,tests:[{projectId:'',expectedStatus:'passed',results:[result]}]};
   });
-  return {suites:[{specs}],stats:{expected:605,skipped:0,flaky:0,unexpected:0},errors:[]};
+  return {config:{metadata:{actualWorkers:24}},suites:[{specs}],stats:{expected:605,skipped:0,flaky:0,unexpected:0},errors:[]};
 }
 
 // Covers: tests/rc/exe-ui.cjs tests/rc/full-ui.cjs tests/rc/qualify.cjs tests/rc/proof.cjs
 test('an archived UI result must cover each actual browser test with the same artifact',()=>{
   const baseline=fixture(),report=fixture();
-  const check=()=>verifyRun(baseline,report,files,nonce);
+  const check=()=>verifyRun(baseline,report,files,nonce,24);
   assert.equal(check().total,605);
   assert.equal(check().manifest,manifestHash(baseline));
+  assert.equal(check().workers,24);
+  report.config.metadata.actualWorkers=8;
+  assert.throws(check,/Wrong archived EXE worker count/);
+  report.config.metadata.actualWorkers=24;
   report.suites[0].specs.reverse();
   assert.equal(check().total,605);
   report.suites[0].specs[0]=report.suites[0].specs[1];
@@ -46,7 +50,7 @@ test('an archived UI result must cover each actual browser test with the same ar
 // Covers: tests/rc/exe-ui.cjs tests/rc/exe-fixture.cjs tests/support/browser-test.js
 test('browser, unexercised, stale and mismatched launch evidence are rejected per scenario',()=>{
   const discovery=fixture(),report=fixture();
-  const check=()=>verifyRun(discovery,report,files,nonce);
+  const check=()=>verifyRun(discovery,report,files,nonce,24);
   const t=report.suites[0].specs[0].tests[0],result=t.results[0];
   for(const bad of [{picks:-1},{nonce:'old'},{bridge:false},{exe:files.asar},{id:'case-4'},{visits:0},
     {source:'http://localhost/index.html'},{asar:'different'},{child:'unverified'},{mode:'browser'}]){
@@ -168,7 +172,7 @@ test('desktop link verification requires one actual outgoing shell request and r
   await verifyLink(page,{click:async()=>requests.push(url)},url);
   assert.deepEqual(requests,[url]);
   const input=fixture();
-  assert.equal(verifyRun(input,input,files,nonce).fileSelections,605);
+  assert.equal(verifyRun(input,input,files,nonce,24).fileSelections,605);
 });
 
 // Covers: tests/rc/qualify.cjs
@@ -269,7 +273,7 @@ test('the same scenario must load the verified packaged UI before final evidence
   const result=report.suites[0].specs[0].tests[0].results[0];
   for(const visits of [[],[initial('other')],[initial('case-0'),initial('case-0')]]){
     result.attachments=[...visits,attachment('case-0')];
-    assert.throws(()=>verifyRun(discovery,report,files,nonce));
+    assert.throws(()=>verifyRun(discovery,report,files,nonce,24));
   }
 });
 
