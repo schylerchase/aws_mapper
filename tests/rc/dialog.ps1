@@ -6,6 +6,16 @@ using System.Runtime.InteropServices;
 public class MapperWindows {
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, time; }
+ [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
+ public static bool CanRequestFocus(IntPtr window,uint expectedProcess) {
+   uint process;
+   var info=new LastInput { size=(uint)Marshal.SizeOf(typeof(LastInput)) };
+   return GetWindowThreadProcessId(window,out process)!=0 && process==expectedProcess &&
+     IsWindowEnabled(window) && IsWindowVisible(window) && GetLastInputInfo(ref info) &&
+     unchecked(Environment.TickCount-(int)info.time)>=2000;
+ }
  delegate bool Visitor(IntPtr h, IntPtr arg);
  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,Visitor callback,IntPtr arg);
  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr child);
@@ -112,18 +122,32 @@ function Select-MapperWindow($windows,[IntPtr]$handle,[int]$expectedProcess){
   if($matchesByHandle.Count -eq 1){return $matchesByHandle[0]}
 }
 
-function Wait-MapperWindow {
-  $until=[DateTime]::UtcNow.AddSeconds(4)
+function Wait-MapperWindow([int]$timeoutMs=4000){
+  $until=[DateTime]::UtcNow.AddMilliseconds($timeoutMs)
+  $requested=[IntPtr]::Zero
   do {
+    $verifyRequest=$false
     $owner.Refresh()
     if($owner.HasExited){throw "Mapper exited during $kind"}
     $handle=$owner.MainWindowHandle
-    if($kind -eq 'update'){$handle=[MapperWindows]::GetForegroundWindow()}
-    $main=Select-MapperWindow (OwnedWindows) $handle $child.ProcessId
-    if($main){return $main}
+    if($requested -ne [IntPtr]::Zero -and $handle -ne $requested){throw 'Mapper window changed during focus request'}
+    $windows=@(OwnedWindows)
+    if($windows | Where-Object {$_.Current.ClassName -eq '#32770'}){throw 'Unexpected native dialog'}
+    $main=Select-MapperWindow $windows $handle $child.ProcessId
+    if($main){
+      if($kind -in @('measure','clear')){return $main}
+      if([MapperWindows]::GetForegroundWindow() -eq $handle){return $main}
+      if($requested -eq [IntPtr]::Zero -and [MapperWindows]::CanRequestFocus($handle,$child.ProcessId)){
+        $requested=$handle
+        $main.SetFocus()
+        $verifyRequest=$true
+        continue
+      }
+    }
     Start-Sleep -Milliseconds 100
-  }while([DateTime]::UtcNow -lt $until)
-  throw "No matching visible Mapper window during $kind. No input sent."
+  }while($verifyRequest -or [DateTime]::UtcNow -lt $until)
+  $sent=$requested -ne [IntPtr]::Zero
+  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent. No input sent."
 }
 
 function FindDialog {
@@ -178,9 +202,12 @@ function InvokeButton($win,$id){
   ConfirmFocus $win
   $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
+if($kind -eq 'focus'){
+  ConfirmFocus (Wait-MapperWindow)
+  exit 0
+}
 if($kind -eq 'measure' -or $kind -eq 'clear'){
   $main=Wait-MapperWindow
-  if(OwnedWindows | Where-Object {$_.Current.ClassName -eq '#32770'}){throw 'Unexpected native dialog'}
   [MapperWindows]::GetDpiForWindow([IntPtr]$main.Current.NativeWindowHandle)
   exit 0
 }

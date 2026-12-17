@@ -9,9 +9,10 @@ import vm from 'node:vm';
 const require=createRequire(import.meta.url);
 const source=file=>readFileSync('tests/rc/'+file,'utf8').replaceAll('\r\n','\n');
 
-function dialogWithRecorder(events){
+function dialogWithRecorder(events,deny=false){
   function execFile(program,args,options,done){
     events.push(options.env.MAPPER_DIALOG);
+    if(deny&&options.env.MAPPER_DIALOG==='focus')return done(Object.assign(Error(),{stderr:'focus denied'}));
     done(null,{stdout:''});
   }
   const sandbox={module:{},__dirname:resolve('tests/rc'),process:{env:{}},
@@ -40,7 +41,7 @@ test('update menu waits for the app to come forward and never acts after a rejec
 test('the visible window must match the tested app and exact Windows handle',()=>{
   const ps=source('dialog.ps1');
   const select=ps.slice(ps.indexOf('function Select-MapperWindow'),ps.indexOf('function Wait-MapperWindow'));
-  assert.match(ps,/GetForegroundWindow\(\)\}\n    \$main=Select-MapperWindow \(OwnedWindows\) \$handle \$child\.ProcessId/);
+  assert.match(ps,/\$main=Select-MapperWindow \$windows \$handle \$child\.ProcessId/);
   assert.match(ps,/\$main=Wait-MapperWindow\s+ConfirmFocus \$main[\s\S]*::OpenUpdate/);
   assert.match(ps,/\$handle=\$owner\.MainWindowHandle/);
   assert.match(select,/!\$_\.Current\.IsOffscreen/);
@@ -59,6 +60,98 @@ test('the visible window must match the tested app and exact Windows handle',()=
     'foreach($id in 0,11,33,45,99){if(Select-MapperWindow $list $id 44){throw "Unsafe handle"}}',
     'if(Select-MapperWindow ($list+@($active)) 22 44){throw "Ambiguous window"}'
   ].join('\n');
+  const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
+    {timeout:15000,windowsHide:true,encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+});
+
+// Covers: tests/rc/windows.cjs
+test('file dialogs require confirmed Windows focus before browser input',async()=>{
+  const events=[];
+  const action=async()=>events.push('action');
+  const session={launcher:{pid:44},page:{waitForFunction:async()=>{}},check:()=>events.push('checked')};
+  const dialog=dialogWithRecorder(events,true);
+  await assert.rejects(dialog(session,action,'open'),/focus denied/);
+  assert.deepEqual(events,['focus']);
+  events.length=0;
+  await dialogWithRecorder(events)(session,action,'open');
+  assert.deepEqual(events,['focus','action','open','checked']);
+});
+
+const desktopFixture=String.raw`
+$ErrorActionPreference='Stop'
+class MapperWindows {
+  static [IntPtr] $front
+  static [bool] $idle
+  static [IntPtr] GetForegroundWindow(){return [MapperWindows]::front}
+  static [bool] CanRequestFocus([IntPtr]$handle,[int]$expected){
+    return [MapperWindows]::idle -and $handle -eq [IntPtr]22 -and $expected -eq 44
+  }
+}
+$kind='update'
+$child=[pscustomobject]@{ProcessId=44}
+$owner=[pscustomobject]@{MainWindowHandle=[IntPtr]22;HasExited=$false}
+$owner | Add-Member ScriptMethod Refresh {}
+function OwnedWindows { $script:windows }
+function ExpectFailure([string]$reason) {
+  try { $null=Wait-MapperWindow 350 }
+  catch { if($_.Exception.Message -match $reason){return}; throw }
+  throw "Expected rejection: $reason"
+}
+`;
+
+const focusScenarios=String.raw`
+$active=[pscustomobject]@{Current=@{ProcessId=44;ClassName='Chrome_WidgetWin_1';NativeWindowHandle=22;IsOffscreen=$false}}
+$other=[pscustomobject]@{Current=@{ProcessId=44;ClassName='Chrome_WidgetWin_1';NativeWindowHandle=33;IsOffscreen=$false}}
+$script:windows=@($other,$active)
+$script:requests=0
+$active | Add-Member ScriptMethod SetFocus {
+  $script:requests++
+  if($script:response -eq 'accept'){[MapperWindows]::front=[IntPtr]22}
+  if($script:response -eq 'replace'){$owner.MainWindowHandle=[IntPtr]33}
+}
+[MapperWindows]::front=[IntPtr]33
+[MapperWindows]::idle=$false
+ExpectFailure 'No input sent'
+if($script:requests -ne 0){throw 'Requested focus during user input'}
+[MapperWindows]::idle=$true
+$script:response='deny'
+ExpectFailure 'No input sent'
+if($script:requests -ne 1){throw 'Focus must be requested exactly once'}
+$script:response='accept'
+if((Wait-MapperWindow 0) -ne $active -or $script:requests -ne 2){throw 'Did not verify the activated main window'}
+if((Wait-MapperWindow) -ne $active -or $script:requests -ne 2){throw 'Unnecessary activation'}
+$kind='focus'
+[MapperWindows]::front=[IntPtr]33
+$script:windows+=@([pscustomobject]@{Current=@{ClassName='#32770'}})
+ExpectFailure 'Unexpected native dialog'
+if($script:requests -ne 2){throw 'Focus requested over a modal'}
+$script:windows=@($other,$active)
+$script:response='replace'
+ExpectFailure 'window changed'
+`;
+
+// Covers: tests/rc/dialog.ps1
+test('focus request stays with one verified main window until Windows confirms activation',()=>{
+  const ps=source('dialog.ps1');
+  const logic=ps.slice(ps.indexOf('function Select-MapperWindow'),ps.indexOf('function FindDialog'));
+  assert.match(logic,/\$main\.SetFocus\(\)/);
+  assert.doesNotMatch(logic,/\$handle=\[MapperWindows\]::GetForegroundWindow/);
+  assert.match(ps,/GetWindowThreadProcessId\(window,out process\)!=0 && process==expectedProcess/);
+  if(process.platform!=='win32')return;
+  const script=desktopFixture+logic+focusScenarios;
+  const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
+    {timeout:15000,windowsHide:true,encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+});
+
+// Covers: tests/rc/dialog.ps1
+test('the native focus guard compiles in Windows PowerShell and rejects an invalid handle',()=>{
+  const ps=source('dialog.ps1');
+  const preamble=ps.slice(0,ps.indexOf('$auto=['));
+  assert.match(preamble,/unchecked\(Environment.TickCount-\(int\)info.time\)>=2000/);
+  if(process.platform!=='win32')return;
+  const script=preamble+'\nif([MapperWindows]::CanRequestFocus([IntPtr]::Zero,0)){throw "Invalid window accepted"}';
   const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
     {timeout:15000,windowsHide:true,encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);
