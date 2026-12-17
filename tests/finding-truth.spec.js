@@ -101,7 +101,7 @@ test('real collector output from a locally simulated denied metadata call stays 
       for(const file of ['kms-keys.json','guardduty-detectors.json']){
         expect(log.find(e=>e.file===file)?.status).toBe(mode==='partial'?'ERROR':'OK');
       }
-      const trigger=index===0?'#ctaImportFolder':'#importFolderBrowser';
+      const trigger=index===0?'#ctaImportFolder':(page.archived?'#importFolderBtn':'#importFolderBrowser');
       if(index>0){
         await page.locator('#udashClose').click();
         if(await page.locator('#sidebarToggle').getAttribute('aria-expanded')==='false')await page.locator('#sidebarToggle').click();

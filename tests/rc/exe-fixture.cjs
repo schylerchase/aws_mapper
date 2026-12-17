@@ -1,0 +1,156 @@
+const fs=require('node:fs');
+const path=require('node:path');
+const os=require('node:os');
+const {fileURLToPath,pathToFileURL}=require('node:url');
+const {once}=require('node:events');
+const {spawn}=require('node:child_process');
+const assert=require('node:assert/strict');
+const {digest}=require('./archive.cjs');
+const {connect,shutdown}=require('./native.cjs');
+const {attachMain,configureWindows}=require('./exe-windows.cjs');
+const {monitor}=require('./watch.cjs');
+
+function checkURL(url){
+  const location=new URL(url);
+  assert.equal(location.protocol, 'file:');
+  assert.ok(location.pathname.endsWith('/resources/app.asar/index.html'));
+  assert.ok(!location.host&&!location.search&&!location.hash);
+  return path.dirname(fileURLToPath(location));
+}
+
+function verifyPackage(url,env){
+  const asar=checkURL(url);
+  const binary=path.resolve(asar,'../../AWS Network Mapper.exe');
+  const files={exe:digest(env.EXE),asar:digest(asar),child:digest(binary)};
+  assert.equal(files.exe,env.PORTABLE_SHA256);
+  assert.equal(files.asar,env.MAPPER_ASAR);
+  assert.equal(files.child,env.MAPPER_CHILD);
+  return files;
+}
+
+async function confirm(page,session){
+  assert.equal(page.url(),session.url);
+  assert.equal(await page.evaluate(() => window.electronAPI?.isElectron), true);
+  assert.equal(await page.locator('.brand-ver').first().textContent(),'v'+process.env.PORTABLE_VERSION);
+}
+
+function navigation(page,session){
+  const go=page.goto.bind(page);
+  const webFile=pathToFileURL('out/web/index.html').href;
+  page.goto=async(url,options)=>{
+    const target=url===process.env.AWS_MAPPER_TEST_URL||url===webFile?session.url:url;
+    if(page===session.page)assert.equal(target,session.url,'Unpackaged application navigation');
+    const result=await go(target,options);
+    if(target===session.url){
+      await confirm(page,session);
+      session.visits++;
+    }
+    return result;
+  };
+}
+
+async function view(page,options){
+  if(options.viewport)await page.setViewportSize(options.viewport);
+  await page.emulateMedia({colorScheme:options.colorScheme,reducedMotion:options.reducedMotion});
+  const cdp=await page.context().newCDPSession(page);
+  if(options.timezoneId)await cdp.send('Emulation.setTimezoneOverride',{timezoneId:options.timezoneId});
+  if(options.deviceScaleFactor&&options.viewport){
+    await cdp.send('Emulation.setDeviceMetricsOverride',{
+      ...options.viewport,mobile:false,deviceScaleFactor:options.deviceScaleFactor
+    });
+  }
+}
+
+async function prepare(browser,main,opts,info,root){
+  const context=browser.contexts()[0];
+  const page=context.pages()[0]||await context.waitForEvent('page',{timeout:20000});
+  await page.waitForURL(/app\.asar\/index\.html$/,{timeout:25000});
+  const url=page.url();
+  const files=verifyPackage(url,process.env);
+  const session={context,page,url,files,main,root,info,visits:0,mode:'desktop',errors:[]};
+  page.on('pageerror',error=>session.errors.push(error.message));
+  page.on('crash',()=>session.errors.push('Packaged renderer crashed'));
+  await confirm(page,session);
+  await configureWindows(session);
+  await view(page,opts);
+  navigation(page,session);
+  const restore=/fix(?:9-state|15-state-design)\.spec\.js$/.test(info.file);
+  context.newPage=async()=>{
+    const pending=context.waitForEvent('page',{timeout:12000});
+    await main.evaluate(restore=>{
+      const req=process.mainModule.require.bind(process.mainModule);
+      const {app,BrowserWindow}=req('electron');
+      const preload=restore?req('node:path').join(app.getAppPath(),'preload.js'):undefined;
+      const extra=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,preload}});
+      const windows=globalThis.mapperTest.windows||=new Set();
+      windows.add(extra);
+      extra.on('closed',()=>windows.delete(extra));
+      return extra.loadURL('about:blank');
+    },restore);
+    const extra=await pending;
+    if(restore)extra.archived=session;
+    await view(extra,opts);
+    navigation(extra,session);
+    return extra;
+  };
+  await context.route(/^https?:\/\//,route=>route.abort());
+  if(info.file.endsWith('collection-kit.spec.js'))session.mode='artifact';
+  return session;
+}
+
+function start(root){
+  const profile=path.join(root,'profile');
+  fs.mkdirSync(profile);
+  const args=['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
+    '--inspect=127.0.0.1:0','--user-data-dir='+profile];
+  const env={...process.env,TEMP:root,TMP:root,PORTABLE_PROFILE:profile};
+  const launcher=spawn(env.EXE,args,{env,stdio:['ignore','pipe','pipe']});
+  const exited=once(launcher,'close');
+  const watch=monitor(launcher);
+  const browser=connect(launcher,path.join(profile,'DevToolsActivePort'));
+  return {launcher,exited,watch,profile,browser};
+}
+
+async function evidence(session){
+  const {page,info,files,visits,mode,errors}=session;
+  assert.ok(visits>0,'Scenario did not load the packaged app');
+  await confirm(page,session);
+  assert.deepEqual(errors,[],'Unexpected errors in the packaged renderer');
+  if(session.observingFiles)assert.equal(await session.main.evaluate(()=>globalThis.mapperTest.saved.length),0,'Unconsumed native save');
+  assert.ok(!session.main.closed,'Packaged process disconnected');
+  const record={...files,id:info.testId,nonce:process.env.MAPPER_EXE_UI,
+    source:'app.asar/index.html',bridge:true,visits,mode};
+  await info.attach('archived-renderer',{body:Buffer.from(JSON.stringify(record)),contentType:'application/json'});
+}
+
+async function run(opts,use,info){
+  assert.equal(process.platform,'win32');
+  assert.equal(digest(process.env.EXE),process.env.PORTABLE_SHA256);
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ui-'));
+  const job=start(root);
+  let main;
+  try{
+    const browser=await job.browser;
+    main=await attachMain(job.launcher,job.profile);
+    const session=await prepare(browser,main,opts,info,root);
+    await use(session);
+    await evidence(session);
+  }finally{
+    const [browser]=await Promise.allSettled([job.browser]);
+    main?.close();
+    await shutdown(browser.value,job.launcher,job.exited);
+    fs.rmSync(root,{force:true,recursive:true,maxRetries:10,retryDelay:200});
+  }
+  job.watch.check();
+}
+
+function desktop(playwright){
+  return playwright.test.extend({
+    archivedApp:[async({viewport,colorScheme,timezoneId,deviceScaleFactor,reducedMotion},use,info)=>{
+      await run({viewport,colorScheme,timezoneId,deviceScaleFactor,reducedMotion},use,info);
+    },{auto:true,timeout:120000}],
+    context:async({archivedApp},use)=>use(archivedApp.context),
+    page:async({archivedApp},use)=>use(archivedApp.page)
+  });
+}
+module.exports={desktop,checkURL,verifyPackage};

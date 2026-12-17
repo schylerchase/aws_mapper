@@ -218,7 +218,7 @@ async function withPortable(env,profile,work){
   assert.equal(hash(),PORTABLE_SHA256);
 }
 
-module.exports={withPortable,runSession};
+module.exports={withPortable,runSession,connect,shutdown};
 
 async function main(){
   assert.equal(process.platform,'win32');

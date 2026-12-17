@@ -49,7 +49,10 @@ test('preview and downloaded console links open the exact URL for the resource',
   for(const target of [page,report]){
     const link=target.locator('#s-inventory').getByRole('link',{name:id,exact:true});
     await expect(link).toHaveAttribute('href',expectedUrl);
-    const [popup]=await Promise.all([target.waitForEvent('popup'),link.click()]);
-    await expect(popup).toHaveURL(expectedUrl);await popup.close();
+    if(page.archived)await require('./rc/exe-inputs.cjs').verifyLink(target,link,expectedUrl);
+  else{
+      const [popup]=await Promise.all([target.waitForEvent('popup'),link.click()]);
+      await expect(popup).toHaveURL(expectedUrl);await popup.close();
+  }
   }
 });

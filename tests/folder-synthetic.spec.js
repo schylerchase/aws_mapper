@@ -95,7 +95,7 @@ test('editing-state Import Folder opens a standard directory chooser', async ({ 
   await page.locator('#ctaPasteJson').click();
   await uploadDirectory(page, testInfo, {
     'us-east-1/vpcs.json': { Vpcs: [network(east, 'Editing-state folder')] }
-  }, '#importFolderBrowser');
+  }, (page.archived?'#importFolderBtn':'#importFolderBrowser'));
   await expect(page.locator('#folderImportDialog')).not.toBeVisible();
   await expect(page.locator('#mapSvg .vpc-group')).toContainText('Editing-state folder');
 });
@@ -109,7 +109,8 @@ test('a real directory drop imports a regional export when the embedded picker i
   await page.evaluate(() => {
     document.querySelector('#folderImportFiles').click = () => {};
   });
-  await page.locator('#ctaImportFolder').click();
+  if(page.archived)await page.locator('#importFolderBrowser').evaluate(button=>button.click());
+  else await page.locator('#ctaImportFolder').click();
   await expect(page.getByRole('dialog', { name: 'Import an export folder' })).toBeVisible();
   const bounds = await page.locator('#folderDropTarget').boundingBox();
   const cdp = await page.context().newCDPSession(page);
@@ -144,10 +145,13 @@ test('an unrecognized JSON folder keeps the map and gives an actionable message'
   await fs.mkdir(bad, { recursive: true });
   await fs.writeFile(path.join(bad, 'notes.json'), '{"note":"not inventory"}');
   const chosen = page.waitForEvent('filechooser');
-  await page.locator('#importFolderBrowser').click();
+  await page.locator((page.archived?'#importFolderBtn':'#importFolderBrowser')).click();
   await (await chosen).setFiles(bad);
-  await expect(page.locator('#folderImportStatus')).toContainText('vpcs.json');
-  await page.locator('#folderImportCancel').click();
+  if(page.archived)await expect(page.locator('#uploadStatus')).toContainText(/no usable inventory|no vpcs|folder import failed/i);
+  else{
+    await expect(page.locator('#folderImportStatus')).toContainText('vpcs.json');
+    await page.locator('#folderImportCancel').click();
+  }
   await expect(page.locator('#folderImportDialog')).toBeHidden();
   await expect(page.locator('#sidebarToggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#mapSvg .vpc-group')).toContainText('Original map');

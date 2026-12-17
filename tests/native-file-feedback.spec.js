@@ -1,4 +1,5 @@
 const {test,expect}=require('./support/browser-test');
+const desktop=require('./rc/exe-inputs.cjs');
 const {BASE}=require('./helpers');
 const fs=require('node:fs/promises');
 const {saveAs}=require('./electron/demo-exports.cjs');
@@ -6,6 +7,7 @@ const {saveAs}=require('./electron/demo-exports.cjs');
 test.beforeEach(async({page})=>{
   await page.addInitScript(()=>{
     localStorage.setItem('aws_mapper_onboarded','1');
+    if(window.electronAPI?.isElectron)return;
     window.files=[];
     window.electronAPI=new Proxy({
       isElectron:true,
@@ -36,7 +38,8 @@ test('native checks never read a partial project during a slow save',async({page
     await fs.appendFile(file,json.slice(10));
     return file;
   });
-  await page.evaluate(()=>{window.electronAPI.saveFile=window.writeProject;});
+  if(page.archived)await desktop.slowWriter(page);
+  else await page.evaluate(()=>{window.electronAPI.saveFile=window.writeProject;});
   const bytes=await saveAs(page,null,async()=>{},'#saveProjectBtn',file);
   expect(bytes).toEqual(await fs.readFile(file));
   expect(JSON.stringify(JSON.parse(bytes).textareas)).toContain('vpc-confirm');
@@ -46,7 +49,12 @@ for (const theme of ['light','dark']) {
   // Covers: src/app-core.js
   test('update warnings are readable and safe in '+theme,async({page})=>{
     await page.setViewportSize({width:900,height:600});
-    await page.evaluate(t=>{
+    if(page.archived){
+      await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+      await desktop.inject(page,'UpdateAvailable',{version:'3.0.0',currentVersion:'2.0.0'});
+      await expect(page.locator('#updateBanner')).toBeVisible();
+      await desktop.inject(page,'UpdateError','ENOENT: synthetic/resources/app-update.yml');
+    }else await page.evaluate(t=>{
       document.documentElement.dataset.theme=t;
       window.updateAvailable({version:'3.0.0',currentVersion:'2.0.0'});
       window.updateFailed('ENOENT: synthetic/resources/app-update.yml');
@@ -59,7 +67,8 @@ for (const theme of ['light','dark']) {
     const result=await warning.evaluate(require('./support/text-contrast.cjs').textContrast);
     expect(result.passed).toBeGreaterThan(0);
     expect(result.failed).toEqual([]);
-    await page.evaluate(()=>window.updateAvailable({version:'3.0.0',currentVersion:'2.0.0'}));
+    if(page.archived)await desktop.inject(page,'UpdateAvailable',{version:'3.0.0',currentVersion:'2.0.0'});
+    else await page.evaluate(()=>window.updateAvailable({version:'3.0.0',currentVersion:'2.0.0'}));
     await expect(warning).toHaveCount(0);
     await expect(page.locator('#updateBanner button').first()).toBeEnabled();
   });
@@ -81,8 +90,11 @@ test('a broken project keeps the current map and its error survives a background
 });
 
 test('a background message cannot erase native save cancellation',async({page})=>{
+  if(page.archived)await page.archived.main.evaluate(()=>{
+    process.mainModule.require('electron').dialog.showSaveDialog=async()=>({canceled:true});
+  });
   await page.locator('#saveProjectBtn').click();
-  await expect.poll(()=>page.evaluate(()=>window.cancelled)).toBe(true);
+  if(!page.archived)await expect.poll(()=>page.evaluate(()=>window.cancelled)).toBe(true);
   const cancelled=page.getByText('Save cancelled',{exact:true});
   await expect(cancelled).toBeVisible();
   await page.evaluate(()=>window.AppModules.showToast('Project loaded'));
@@ -96,9 +108,15 @@ test('native Terraform confirmation is above the open panel and matches the file
   await page.locator('#iacFormat').selectOption('json');
   await page.locator('#iacModular').uncheck();
   await page.locator('#iacGenerate').click();
-  await page.locator('#iacDownload').click();
-  await expect.poll(()=>page.evaluate(()=>files.length)).toBe(1);
-  const file=await page.evaluate(()=>files[0]);
+  let file;
+  if(page.archived){
+    const {name,bytes}=await desktop.exportBytes(page,'#iacDownload');
+    file={name,content:bytes.toString()};
+  }else{
+    await page.locator('#iacDownload').click();
+    await expect.poll(()=>page.evaluate(()=>files.length)).toBe(1);
+    file=await page.evaluate(()=>files[0]);
+  }
   expect(file.name).toBe('main.tf.json');
   expect(JSON.parse(file.content).import.map(item=>item.id)).toContain('vpc-confirm');
   const message=page.getByText('Exported: main.tf.json',{exact:true});
@@ -116,6 +134,7 @@ test('native Terraform confirmation is above the open panel and matches the file
 });
 
 test('a late save cannot replace the result of a newer failed save',async({page})=>{
+  if(page.archived)return desktop.lateWriter(page);
   await page.evaluate(()=>{
     window.electronAPI.saveFile=()=>new Promise(resolve=>{window.finishFirstSave=resolve;});
   });

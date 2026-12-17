@@ -1,0 +1,202 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {setTimeout:sleep}=require('node:timers/promises');
+
+const {promisify}=require('node:util');
+const execute=promisify(require('node:child_process').execFile);
+const childCheck=String.raw`
+$ErrorActionPreference='Stop'
+$child = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+[int]$env:MAPPER_LAUNCHER+" AND Name='AWS Network Mapper.exe'"))
+if ($child.Count -ne 1) { throw 'Expected one child of the verified EXE' }
+$app=$child[0]
+if ((Get-FileHash -LiteralPath $app.ExecutablePath).Hash -ne $env:MAPPER_CHILD) { throw 'Wrong running child' }
+$ports=@(Get-NetTCPConnection -OwningProcess $app.ProcessId -State Listen -LocalAddress 127.0.0.1 |
+  Where-Object LocalPort -ne ([int]$env:MAPPER_RENDERER))
+if ($ports.Count -ne 1) { throw 'Expected one private inspector' }
+Write-Output $ports[0].LocalPort
+`;
+
+async function inspectorAddress(launcher,profile){
+  const renderer=fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0];
+  assert.match(renderer,/^\d+$/);
+  const env={...process.env,MAPPER_LAUNCHER:String(launcher.pid),MAPPER_RENDERER:renderer};
+  const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',childCheck],
+    {env,windowsHide:true,timeout:25000});
+  const port=stdout.trim();
+  assert.match(port,/^\d+$/);
+  assert.notEqual(port,renderer);
+  const origin='127.0.0.1:'+port;
+  const result=await fetch('http://'+origin+'/json/list',{redirect:'error',signal:AbortSignal.timeout(4000)});
+  const targets=(await result.json()).filter(t=>t.type==='node');
+  assert.equal(targets.length,1);
+  const url=new URL(targets[0].webSocketDebuggerUrl);
+  assert.ok(url.protocol==='ws:'&&url.host===origin&&launcher.exitCode===null);
+  return url;
+}
+
+function evaluator(socket){
+  let next=0;
+  const calls=new Map();
+  socket.onmessage=({data})=>{
+    const {id,result,error}=JSON.parse(data);
+    const call=calls.get(id);
+    if(!call)return;
+    calls.delete(id);
+    clearTimeout(call.timer);
+    if(error||result.exceptionDetails)return call.reject(Error(error?.message||result.exceptionDetails.text));
+    call.resolve(result.result.value);
+  };
+  return (fn,...args)=>new Promise((resolve,reject)=>{
+    const id=++next;
+    const timer=setTimeout(()=>{calls.delete(id);reject(Error('Timed out waiting for Electron main process'));},15000);
+    calls.set(id,{resolve,reject,timer});
+    const expression='('+fn.toString()+')(...'+JSON.stringify(args)+')';
+    socket.send(JSON.stringify({id,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}));
+  });
+}
+
+async function attachMain(launcher,profile){
+  const socket=new WebSocket(await inspectorAddress(launcher,profile));
+  await new Promise((resolve,reject)=>{
+    socket.onopen=resolve;
+    socket.onerror=()=>reject(Error('Loopback inspector connection failed'));
+  });
+  const evaluate=evaluator(socket);
+  return {evaluate,close:()=>socket.close(),get closed(){return socket.readyState!==1;}};
+}
+
+// Executed in the verified disposable Electron process. Only select paths.
+// Keep the production preload, IPC handlers, serialization and disk writes.
+function fileChoices(root,expected){
+  const req=process.mainModule.require.bind(process.mainModule);
+  const {app,dialog,BrowserWindow,shell}=req('electron');
+  const path=req('node:path'),fs=req('node:fs');
+  if(path.resolve(process.env.PORTABLE_EXECUTABLE_FILE)!==path.resolve(expected))throw Error('Wrong launcher');
+  const windows=BrowserWindow.getAllWindows();
+  if(windows.length!==1||!app.isPackaged)throw Error('Unexpected app window');
+  const win=windows[0],session=win.webContents.session;
+  const state={saved:[],pending:[],external:[],serial:0,win};
+  globalThis.mapperTest=state;
+  shell.openExternal=async url=>{state.external.push(url);};
+  const destination=name=>{
+    if(!name||path.basename(name)!==name||/[\\/:]/.test(name))throw Error('Unsafe suggested name');
+    const folder=path.join(root,'save-'+(++state.serial));
+    fs.mkdirSync(folder);
+    return path.join(folder,name);
+  };
+  dialog.showOpenDialog=(_win,opts)=>new Promise(resolve=>{
+    state.pending.push({resolve,directory:opts.properties.includes('openDirectory')});
+  });
+  dialog.showSaveDialog=async(_win,opts)=>{
+    const filePath=destination(opts.defaultPath);
+    state.saved.push({file:filePath,name:opts.defaultPath});
+    return {canceled:false,filePath};
+  };
+  session.on('will-download',(_event,item)=>{
+    const name=item.getFilename(),file=destination(name);
+    item.setSavePath(file);
+    item.once('done',(_,status)=>state.saved.push({file,name,status}));
+  });
+  return {app:app.getAppPath(),exe:process.execPath};
+}
+
+function selectedFile(root,choice,dir){
+  if(typeof choice==='string'){
+    const file=path.resolve(choice);
+    assert.ok(file.startsWith(process.cwd()+path.sep),'Untrusted file selection');
+    assert.equal(fs.statSync(file).isDirectory(),dir);
+    return file;
+  }
+  const {name,buffer}=choice;
+  assert.equal(path.basename(name), name);
+  assert.ok(!dir&&Buffer.isBuffer(buffer)&&!/[:\\/]/.test(name));
+  const file=path.join(fs.mkdtempSync(path.join(root,'open-')),name);
+  fs.writeFileSync(file,buffer,{flag:'wx'});
+  return file;
+}
+
+function selection({main,root},directory){
+  return {isMultiple:()=>false,setFiles:async input=>{
+    const choice=Array.isArray(input)?input:[input];
+    assert.ok(choice.length<=1);
+    const file=choice.length?selectedFile(root,choice[0],directory):null;
+    await main.evaluate(file=>{
+      const item=globalThis.mapperTest.pending.shift();
+      item.resolve({canceled:!file,filePaths:file?[file]:[]});
+    },file);
+  }};
+}
+
+async function waitForChoice(session,timeout){
+  const {page,main}=session;
+  let chooser;
+  const found=item=>{chooser=item;};
+  page.on('filechooser',found);
+  const deadline=Date.now()+timeout;
+  try{
+    while(Date.now()<deadline){
+      if(chooser)return chooser;
+      const dir=await main.evaluate(()=>globalThis.mapperTest.pending[0]?.directory);
+      if(typeof dir==='boolean')return selection(session,dir);
+      await sleep(50);
+    }
+    throw Error('No Windows selection or DOM file chooser');
+  }finally{page.off('filechooser',found);}
+}
+
+async function completedFile(root,{name,file,status},deadline){
+  assert.equal(path.basename(name),name);
+  assert.equal(path.basename(file),name);
+  assert.ok(file.startsWith(root+path.sep));
+  if(status)assert.equal(status,'completed');
+  let size=0;
+  while(Date.now()<deadline){
+    const current=fs.statSync(file,{throwIfNoEntry:false})?.size;
+    if(current&&current===size){
+      assert.ok(fs.statSync(file).size > 0, 'Missing desktop export');
+      return {path:async()=>file,suggestedFilename:()=>name,failure:async()=>null};
+    }
+    size=current;
+    await sleep(100);
+  }
+  throw Error('Windows file not written: '+name);
+}
+
+async function waitForSave(session,timeout){
+  const deadline=Date.now()+timeout;
+  while(Date.now()<deadline){
+    const item=await session.main.evaluate(()=>globalThis.mapperTest.saved.shift());
+    if(item){
+      const download=await completedFile(session.root,item,deadline);
+      session.page.emit('download',download);
+      return download;
+    }
+    await sleep(50);
+  }
+  throw Error('No file exported by the packaged application');
+}
+
+async function configureWindows(session){
+  const {page,context,main,root}=session;
+  const identity=await main.evaluate(fileChoices,root,process.env.EXE);
+  const {fileURLToPath}=require('node:url');
+  assert.equal(path.resolve(identity.app,'index.html'),path.resolve(fileURLToPath(session.url)));
+  assert.equal(require('./archive.cjs').digest(identity.exe),session.files.child);
+  const on=page.on.bind(page);
+  page.on=(event,listener)=>{
+    if(event==='download')session.observingFiles=true;
+    return on(event,listener);
+  };
+  const wait=page.waitForEvent.bind(page);
+  page.waitForEvent=(kind,opts)=>{
+    if(kind==='download')return waitForSave(session,opts?.timeout||20000);
+    if(kind==='filechooser')return waitForChoice(session,opts?.timeout||20000);
+    return wait(kind,opts);
+  };
+  const grant=context.grantPermissions.bind(context);
+  context.grantPermissions=permissions=>grant(permissions);
+  page.archived=session;
+}
+
+module.exports={attachMain,configureWindows,selectedFile,completedFile};

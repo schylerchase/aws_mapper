@@ -10,7 +10,19 @@ const subnets = { Subnets: [{ SubnetId: 'subnet-a1234567', VpcId: 'vpc-a1234567'
   CidrBlock: '10.0.1.0/24', AvailabilityZone: 'us-east-1a' }] };
 
 async function openKit(page, info) {
-  const zip = await JSZip.loadAsync(await fs.readFile(path.join(root, 'dist/aws-mapper-export-kit.zip')));
+  let kit=path.join(root,'dist/aws-mapper-export-kit.zip');
+  if(page.archived){
+    await page.goto(BASE);
+    page.archived.mode='artifact';
+    const pending=page.waitForEvent('download');
+    await page.getByRole('link',{name:'Download collection scripts'}).click();
+    kit=await (await pending).path();
+    expect(await fs.readFile(kit)).toEqual(await fs.readFile(path.join(path.dirname(process.env.EXE),'aws-mapper-export-kit.zip')));
+    const viewport=page.viewportSize();
+    page=await page.context().newPage();
+    await page.setViewportSize(viewport);
+  }
+  const zip=await JSZip.loadAsync(await fs.readFile(kit));
   const folder = info.outputPath('unpacked');
   for (const file of Object.values(zip.files)) {
     if (file.dir) continue;
@@ -25,6 +37,7 @@ async function openKit(page, info) {
   await page.goto(pathToFileURL(viewer).href);
   await expect(page.locator('#kitChooseFolder')).toBeVisible();
   await expect(page.locator('#downloadCollectionScripts')).toBeHidden();
+  return page;
 }
 
 async function exportFolder(info, name) {
@@ -53,10 +66,13 @@ async function checkMap(page) {
 const {BASE,loadDemo}=require('./helpers');
 
 test('packaged welcome instructions import a folder',async({page},info)=>{
-  const kit=await JSZip.loadAsync(await fs.readFile(path.join(root,'dist/aws-mapper-export-kit.zip')));
-  const body=await kit.file('AWS-Mapper.html').async('string');
-  await page.route(BASE,route=>route.fulfill({contentType:'text/html',body}));
-  await page.goto(BASE);
+  if(page.archived)page=await openKit(page,info);
+  else{
+    const kit=await JSZip.loadAsync(await fs.readFile(path.join(root,'dist/aws-mapper-export-kit.zip')));
+    const body=await kit.file('AWS-Mapper.html').async('string');
+    await page.route(BASE,route=>route.fulfill({contentType:'text/html',body}));
+    await page.goto(BASE);
+  }
   await page.click('#kitWelcomeHelp');
   await expect(page.locator('#collectionGuide')).toBeVisible();
   await page.click('#collectionGuide summary');
@@ -117,7 +133,7 @@ test('download includes both collectors and a guided offline viewer', async ({ p
 
 test('offline folder picker renders PowerShell output', async ({ page }, info) => {
   await page.setViewportSize({ width: 1180, height: 820 });
-  await openKit(page, info);
+  page=await openKit(page, info);
   const sidebar = await page.locator('.sidebar').boundingBox();
   const welcome = await page.locator('.kit-welcome').boundingBox();
   expect(welcome.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
@@ -129,7 +145,7 @@ test('offline folder picker renders PowerShell output', async ({ page }, info) =
 });
 
 test('offline drop renders Bash output and surfaces incomplete collections', async ({ page }, info) => {
-  await openKit(page, info);
+  page=await openKit(page, info);
   await dropFiles(page, [['vpcs.json', '{']]);
   await expect(page.locator('#folderImportStatus')).toContainText('Invalid JSON');
   await page.locator('#folderImportCancel').click();
@@ -147,7 +163,7 @@ test('offline drop renders Bash output and surfaces incomplete collections', asy
 });
 
 test('offline folder drop reads every directory batch', async ({ page }, info) => {
-  await openKit(page, info);
+  page=await openKit(page, info);
   await page.locator('#landingDash').evaluate((landing, { vpc, subnets }) => {
     const file = (name, json) => ({
       name, isFile: true, file: ok => ok(new File([JSON.stringify(json)], name))

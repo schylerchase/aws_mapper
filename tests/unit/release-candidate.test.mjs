@@ -144,13 +144,19 @@ const native={exe:sha,launches:2,errors:[],cases:truth.expectedCases(),
   screens:['light','dark'].map(theme=>({theme,width:1500,height:900,dpi:192,scale:2})),
   flags:['update-menu','dialogs','cancel','overwrite','folder','keyboard','persisted','gpu-default','clean-exit']};
 const coverage={total:605,controls:815,browserEvents:743,scriptOnly:71,indirect:1,simulated:23};
-const results={native,desktop:15,browser:605,coverage,kit:2,collector:1,host:'NASA',platform:'win32-x64',unit:564,bash:5,mutation:{killed:5,survived:1,total:6,noCoverage:0,timeout:0},terraform:true,workers:12,discovered:605,run:'b'.repeat(32)};
+const exeUI={total:605,manifest:sha,evidence:sha,exe:sha,child:sha,asar:sha,injected:15,artifacts:4};
+const results={native,manifest:sha,exeUI,desktop:15,browser:605,coverage,kit:2,collector:1,host:'NASA',platform:'win32-x64',unit:564,bash:5,mutation:{killed:5,survived:1,total:6,noCoverage:0,timeout:0},terraform:true,workers:12,discovered:605,run:'b'.repeat(32)};
 
 // Covers: tests/rc/proof.cjs tests/rc/archive.cjs
 test('an exact archive cannot be represented by a typed digest or an earlier result',()=>{
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
   const record=proof.sign(specimen,results,privateKey);
-  assert.equal(record.data.schema,2);
+  assert.equal(record.data.schema,3);
+  assert.throws(()=>proof.verify({...record,data:{...record.data,schema:2}},specimen,publicKey));
+  for(const patch of [{total:604},{manifest:'b'.repeat(64)},{exe:'c'.repeat(64)},{evidence:''}]){
+    assert.throws(()=>proof.sign(specimen,{...results,exeUI:{...exeUI,...patch}},privateKey));
+  }
+  assert.throws(()=>proof.sign(specimen,{...results,exeUI:null},privateKey));
   assert.throws(()=>proof.verify({...record,data:{...record.data,schema:1}},specimen,publicKey));
   assert.equal(proof.verify(record,specimen,publicKey).exe,sha);
   assert.throws(()=>proof.verify(sha,specimen,publicKey));

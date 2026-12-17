@@ -213,9 +213,12 @@ test('compliance summary, docs and each resource jump navigate to the displayed 
   const url=await docs.getAttribute('href');
   expect(new URL(url).protocol).toBe('https:');
   await context.route('https://**/*',route=>route.fulfill({body:'Offline reference'}));
-  const [external]=await Promise.all([context.waitForEvent('page'),docs.click()]);
-  await expect(external).toHaveURL(url);
-  await external.close();
+  if(page.archived)await require('./rc/exe-inputs.cjs').verifyLink(page,docs,url);
+  else{
+    const [external]=await Promise.all([context.waitForEvent('page'),docs.click()]);
+    await expect(external).toHaveURL(url);
+    await external.close();
+  }
   const mapIds=await page.locator('#mapSvg .vpc-group').evaluateAll(nodes=>nodes.map(node=>node.dataset.vpcId));
   for(const selector of ['.rc-jump','.comp-jump-btn','.comp-res-link']){
     const view=selector==='.rc-jump'?'action':'table';

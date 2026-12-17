@@ -12,7 +12,20 @@ function validateMutation(mutation){
   assert.ok(mutation.killed>0,'No deliberate change was caught');
 }
 
+function validateExeUI(files,results){
+  const ui=results.exeUI;
+  assert.ok(ui,'Missing archived EXE UI results');
+  assert.equal(ui.total,results.discovered);
+  assert.match(results.manifest,hex);
+  assert.equal(ui.manifest,results.manifest);
+  assert.match(ui.evidence,hex);
+  for(const key of ['exe','asar','child'])assert.equal(ui[key],files[key]);
+  for(const n of [ui.injected,ui.artifacts])assert.ok(Number.isSafeInteger(n)&&n>=0);
+  assert.ok(ui.injected+ui.artifacts<ui.total);
+}
+
 function validate(files,results){
+  validateExeUI(files,results);
   assert.match(files.version,/^\d+\.\d+\.\d+$/);
   for(const key of ['archive','exe','kit','child','asar','policy'])assert.match(files[key],hex);
   assert.match(files.commit,/^[a-f0-9]{40}$/);
@@ -67,13 +80,13 @@ function publicKey(encoded){
 
 function sign(files,results,key){
   validate(files,results);
-  const data={schema:2,checked:new Date().toISOString(),files,results};
+  const data={schema:3,checked:new Date().toISOString(),files,results};
   return {data,signature:crypto.sign(null,Buffer.from(JSON.stringify(data)),key).toString('base64')};
 }
 
 function verify(record,files,key){
   const {data,signature}=record;
-  assert.ok(data&&data.schema===2&&typeof signature==='string','Missing signed NASA evidence');
+  assert.ok(data&&data.schema===3&&typeof signature==='string','Missing signed NASA evidence');
   assert.equal(key.asymmetricKeyType,'ed25519');
   assert.ok(crypto.verify(null,Buffer.from(JSON.stringify(data)),key,Buffer.from(signature,'base64')),'Invalid signature');
   assert.deepEqual(data.files,files,'Candidate or test suite changed');

@@ -1,7 +1,7 @@
 const fs=require('node:fs');
 module.exports=class Progress {
   completed=0;
-  constructor({file='browser-progress.log'}={}){this.file=file;}
+  constructor({file=process.env.MAPPER_EXE_UI?'exe-progress.log':'browser-progress.log'}={}){this.file=file;}
   onBegin(_config,suite){
     this.total=suite.allTests().length;
     fs.writeFileSync(this.file,'',{flag:'wx'});

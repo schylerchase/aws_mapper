@@ -13,7 +13,7 @@ function describe(nodes){
 }
 
 async function axeScan(page){
-  const {violations,incomplete,passes}=await new AxeBuilder({page}).withRules(['color-contrast']).analyze();
+  const {violations,incomplete,passes}=await new AxeBuilder({page}).setLegacyMode(!!process.env.MAPPER_EXE_UI).withRules(['color-contrast']).analyze();
   const failed=violations.flatMap(v=>describe(v.nodes));
   const review=incomplete.flatMap(v=>describe(v.nodes));
   const passed=passes.reduce((n,v)=>n+v.nodes.length,0);
@@ -87,6 +87,13 @@ async function reports(page,theme){
 }
 
 test('contrast detector distinguishes unreadable, translucent, hidden and empty text',async({page})=>{
+  if(page.archived){
+    await page.goto(BASE);
+    await expect(page.locator('#landingDash')).toBeVisible();
+    const sample=await page.locator('#landingDash').evaluate(textContrast);
+    expect(sample.passed).toBeGreaterThan(0);
+    page=await page.context().newPage();
+  }
   await page.setContent('<main style="background:white"><span style="color:#888">faint</span>'+
     '<b style="opacity:.2">washed out</b><b hidden>hidden</b><strong>clear</strong><div></div></main>');
   const result=await page.locator('main').evaluate(textContrast);

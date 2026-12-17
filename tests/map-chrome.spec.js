@@ -151,7 +151,7 @@ test('upload actions stay aligned and the export script menu remains clickable',
   await loadDemoWithOpenSidebar(page);
   for (const width of [1473, 980, 430]) {
     await page.setViewportSize({ width, height: 1000 });
-    const actions = page.locator('#uploadBtn, #importFolderBrowser, #dlExportScript');
+    const actions = page.locator(page.archived?'#uploadBtn, #importFolderBtn, #dlExportScript':'#uploadBtn, #importFolderBrowser, #dlExportScript');
     await expect(actions.last()).toBeVisible();
     await expect.poll(() => actions.evaluateAll(buttons => {
       const boxes = buttons.map(button => button.getBoundingClientRect());

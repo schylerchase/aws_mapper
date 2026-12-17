@@ -10,6 +10,10 @@ const accounts = ['111111111111', '222222222222'];
 const identity = (i) => i === 0 ? 'a' : 'b';
 
 test.beforeEach(async ({ page }) => {
+  if(page.archived){
+    expect(new URL(page.url()).protocol).toBe('file:');
+    return;
+  }
   const headers = Object.fromEntries(require('../vercel.json').headers[0].headers.map(h => [h.key, h.value]));
   await page.route('**/index.html', async route => {
     const response = await route.fetch();

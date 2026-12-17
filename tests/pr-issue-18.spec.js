@@ -9,9 +9,12 @@ function project(id, extra = {}) {
   return { _format: 'awsmap', textareas: { in_vpcs: { Vpcs: [{ VpcId: id, CidrBlock: '10.0.0.0/16', OwnerId: '111111111111' }] } }, ...extra };
 }
 async function recoverFolder(page,ids){
-  await expect.poll(()=>page.evaluate(()=>Boolean(sessionStorage.getItem('aws_mapper_session')))).toBe(true);
-  await page.reload();
-  await page.getByRole('button',{name:'Restore',exact:true}).click();
+  if(page.archived)await require('./rc/exe-inputs.cjs').reopen(page);
+  else{
+    await expect.poll(()=>page.evaluate(()=>Boolean(sessionStorage.getItem('aws_mapper_session')))).toBe(true);
+    await page.reload();
+    await page.getByRole('button',{name:'Restore',exact:true}).click();
+  }
   await expect.poll(()=>page.locator('#mapSvg .vpc-group').evaluateAll(nodes=>nodes.map(n=>n.dataset.vpcId).sort())).toEqual(ids);
   return require('./map-workflow-fixture.cjs').jsonDownload(page,()=>page.locator('#saveProjectBtn').click());
 }

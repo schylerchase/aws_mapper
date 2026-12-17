@@ -78,7 +78,7 @@ function sourceChecks(){
   const report=JSON.parse(capture(run('browser',['tests/rc/full-ui.cjs']),/^RC_BROWSER (.+)$/gm));
   fs.copyFileSync('browser-progress.log',evidence('browser-progress.log'));
   return {unit,bash,kit,terraform:true,mutation,coverage:report.summary,browser:report.summary.total,
-    workers:report.workers,discovered:report.discovered};
+    workers:report.workers,discovered:report.discovered,manifest:report.manifest};
 }
 
 function desktopChecks(env){
@@ -102,9 +102,13 @@ function runChecks({dir,files}){
   const env={EXE:path.join(dir,archive.name),PORTABLE_SHA256:files.exe,PORTABLE_VERSION:version,
     PORTABLE_PROFILE:path.resolve('release-profile'),MAPPER_CHILD:files.child,MAPPER_ASAR:files.asar};
   assert.equal(archive.digest(env.EXE),files.exe);
+  const exeUI=JSON.parse(capture(run('exe-ui',['tests/rc/exe-ui.cjs'],env),/^RC_EXE_UI (.+)$/gm));
+  fs.copyFileSync('exe-progress.log',evidence('exe-progress.log'));
+  assert.equal(exeUI.manifest,source.manifest);
+  assert.equal(archive.digest(env.EXE),files.exe);
   const desktop=desktopChecks(env);
   assert.equal(archive.digest(env.EXE),files.exe);
-  return {host:'NASA',platform:'win32-x64',run:crypto.randomBytes(16).toString('hex'),...source,...desktop};
+  return {host:'NASA',platform:'win32-x64',run:crypto.randomBytes(16).toString('hex'),...source,exeUI,...desktop};
 }
 
 function packageInputs(source){

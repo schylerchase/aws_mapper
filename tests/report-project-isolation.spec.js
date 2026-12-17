@@ -120,7 +120,7 @@ async function importRegionalFolder(page,info,account) {
   }
   const expand=page.getByRole('button',{name:'Expand sidebar',exact:true});
   if(await expand.isVisible())await expand.click();
-  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator('#importFolderBrowser').click()]);
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.locator((page.archived?'#importFolderBtn':'#importFolderBrowser')).click()]);
   await picker.setFiles(root);
   await expect(page.locator('.vpc-group[data-vpc-id="vpc-'+account.key+'"]')).toBeVisible();
 }

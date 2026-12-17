@@ -2,7 +2,7 @@ const { test, expect } = require('./support/browser-test');
 const { BASE } = require('./helpers');
 
 async function open(page, textareas, layout) {
-  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.route('**/*', route => (new URL(route.request().url()).hostname === '127.0.0.1' || (page.archived && route.request().url().startsWith('file:'))) ? route.continue() : route.abort());
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => typeof _loadProjectData === 'function');

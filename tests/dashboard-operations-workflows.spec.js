@@ -68,8 +68,11 @@ test('inventory filters select the same resources in the table, tree, CSV and JS
   const destination=await consoleLink.getAttribute('href');
   expect(new URL(destination).hostname).toMatch(/(^|\.)console\.aws\.amazon\.com$/);
   await page.context().route('https://**/*',route=>route.fulfill({body:'Offline console link'}));
-  const popup=page.context().waitForEvent('page');await consoleLink.click();
-  const tab=await popup;await expect(tab).toHaveURL(destination);await tab.close();
+  if(page.archived)await require('./rc/exe-inputs.cjs').verifyLink(page,consoleLink,destination);
+  else{
+    const popup=page.context().waitForEvent('page');await consoleLink.click();
+    const tab=await popup;await expect(tab).toHaveURL(destination);await tab.close();
+  }
   await page.locator('.gov-iam-expand.open .inv-goto-map').click();
   await expect(page.locator('#udash')).toBeHidden();
   await expect(page.locator('#detailPanel')).toContainText(item.id);
@@ -274,10 +277,13 @@ test('posture service and footer links point at the AWS console without contacti
     expect(link.target).toBe('_blank');expect(link.rel).toContain('noopener');
   }
   await context.route('https://**/*',route=>route.fulfill({status:200,body:'Synthetic offline destination'}));
-  const [opened]=await Promise.all([context.waitForEvent('page'),links.first().click()]);
-  await expect(opened).toHaveURL(urls[0].url);
-  await expect(opened.locator('body')).toHaveText('Synthetic offline destination');
-  await opened.close();
+  if(page.archived)await require('./rc/exe-inputs.cjs').verifyLink(page,links.first(),urls[0].url);
+  else{
+    const [opened]=await Promise.all([context.waitForEvent('page'),links.first().click()]);
+    await expect(opened).toHaveURL(urls[0].url);
+    await expect(opened.locator('body')).toHaveText('Synthetic offline destination');
+    await opened.close();
+  }
 });
 
 

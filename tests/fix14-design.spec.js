@@ -4,7 +4,7 @@ const baseline = { _format: 'awsmap', textareas: { in_vpcs: { Vpcs: [
   { VpcId: 'vpc-base', CidrBlock: '10.0.0.0/16', OwnerId: '111111111111' }
 ] } } };
 async function openApp(page) {
-  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.route('**/*', route => (new URL(route.request().url()).hostname === '127.0.0.1' || (page.archived && route.request().url().startsWith('file:'))) ? route.continue() : route.abort());
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
   await page.goto(BASE);
   await page.waitForFunction(() => typeof _loadProjectData === 'function');

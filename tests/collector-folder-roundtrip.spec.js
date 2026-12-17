@@ -89,6 +89,7 @@ test('a busy browser still refreshes the selected account before showing its inv
     };
   });
   await page.goto(BASE);
+  if(page.archived)await page.locator('#helpBtn').click({button:'right'});
   await page.locator('#onboardSkip').click();
   await expect(page.locator('#onboardOverlay')).toBeHidden();
   await page.locator('#landingDemo').click();

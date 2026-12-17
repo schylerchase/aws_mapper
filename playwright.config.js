@@ -19,7 +19,7 @@ module.exports = defineConfig({
     trace: {mode:'retain-on-failure',snapshots:false,screenshots:false},
     viewport: { width: 1400, height: 900 },
   },
-  webServer: {
+  webServer: process.env.MAPPER_EXE_UI ? undefined : {
     command: `node node_modules/serve/build/main.js ${process.env.AWS_MAPPER_REQUIRE_UI_COVERAGE === '1' ? 'out/web' : '.'} -l tcp://127.0.0.1:${testPort} --no-port-switching --no-clipboard`,
     url: process.env.AWS_MAPPER_TEST_URL,
     reuseExistingServer: false,

@@ -4,6 +4,10 @@ const {sample,openSample,subnet,target,upload,more,expectMapHighlight,vpc}=requi
 
 test('first-run guide advances all steps, and replay can be skipped',async({page})=>{
   await page.goto(BASE);
+  if(page.archived){
+    await expect(page.locator('#onboardOverlay')).toBeHidden();
+    await page.locator('#helpBtn').click({button:'right'});
+  }
   const guide=page.locator('#onboardTooltip');
   for(let step=1;step<=4;step++){
     await expect(guide.locator('.onboard-step')).toHaveText(step+' / 4');

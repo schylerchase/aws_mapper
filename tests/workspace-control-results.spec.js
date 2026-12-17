@@ -20,10 +20,13 @@ test('the project link opens the intended repository without leaving the map',as
   const repository='https://github.com/schylerchase/aws_mapper';
   await context.route(repository,route=>route.fulfill({contentType:'text/html',body:'<title>Project</title>'}));
   await page.goto(BASE);
-  const popup=page.waitForEvent('popup');
-  await page.locator('.landing-footer a').click();
-  const opened=await popup;
-  await expect(opened).toHaveURL(repository);
+  if(page.archived)await require('./rc/exe-inputs.cjs').verifyLink(page,page.locator('.landing-footer a'),repository);
+  else{
+    const popup=page.waitForEvent('popup');
+    await page.locator('.landing-footer a').click();
+    const opened=await popup;
+    await expect(opened).toHaveURL(repository);
+  }
   await expect(page.locator('#landingDash')).toBeVisible();
 });
 

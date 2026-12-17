@@ -15,7 +15,7 @@ for (const colorScheme of ['light', 'dark']) {
       for (const name of names) {
         await test.step(name, async () => {
           await tabs.getByRole('button', { name, exact: true }).click();
-          const { violations } = await new AxeBuilder({ page }).include('#udash')
+          const { violations } = await new AxeBuilder({ page }).setLegacyMode(!!process.env.MAPPER_EXE_UI).include('#udash')
             .withRules(['color-contrast', 'label', 'select-name', 'button-name']).analyze();
           expect.soft(violations.map(v => ({
             rule: v.id, targets: v.nodes.map(n => n.target),

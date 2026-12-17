@@ -8,7 +8,7 @@ const accounts = ['a', 'b'].map((name, index) => ({
 const merged = { _format: 'awsmap', _version: '2.0', textareas: {}, multiViewMode: true, accounts };
 
 async function open(page, project) {
-  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.route('**/*', route => (new URL(route.request().url()).hostname === '127.0.0.1' || (page.archived && route.request().url().startsWith('file:'))) ? route.continue() : route.abort());
   await page.addInitScript(() => localStorage.setItem('aws_mapper_onboarded', '1'));
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => typeof _loadProjectData === 'function');

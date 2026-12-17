@@ -26,7 +26,7 @@ async function importSnapshots(page,root,accounts,failed){
       await fs.writeFile(path.join(dir,file),JSON.stringify(data));
   }
   if(await page.locator('#sidebarToggle').getAttribute('aria-expanded')==='false')await page.locator('#sidebarToggle').click();
-  const trigger=await page.locator('#ctaImportFolder').isVisible()?'#ctaImportFolder':'#importFolderBrowser';
+  const trigger=await page.locator('#ctaImportFolder').isVisible()?'#ctaImportFolder':(page.archived?'#importFolderBtn':'#importFolderBrowser');
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator(trigger).click()]);
   await chooser.setFiles(root);
 }
@@ -52,14 +52,17 @@ async function expectFlowStatus(page,expected){
 
 test('Restore recovers the selected account, map layout and failed collection evidence from a real browser session',async({page},info)=>{
   await start(page,info,unavailable);
-  await expect.poll(()=>session(page)).not.toBeNull();
+  if(!page.archived)await expect.poll(()=>session(page)).not.toBeNull();
   const previous=await session(page);
   await chip(page,healthy).click();
   await expectVisibleVpcs(page,[unavailable.vpc]);
-  await expect.poll(()=>session(page)).not.toBe(previous);
+  if(!page.archived)await expect.poll(()=>session(page)).not.toBe(previous);
   await expectFlowStatus(page,'UNKNOWN');
-  await page.reload();
-  await page.getByRole('button',{name:'Restore',exact:true}).click();
+  if(page.archived)await require('./rc/exe-inputs.cjs').reopen(page);
+  else{
+    await page.reload();
+    await page.getByRole('button',{name:'Restore',exact:true}).click();
+  }
   await expectVisibleVpcs(page,[unavailable.vpc]);
   await expect(page.locator('#layoutMode')).toHaveValue('executive');
   await expect(chip(page,healthy)).toHaveClass(/hidden-chip/);
@@ -77,9 +80,12 @@ async function checkEmptyRecovery(page){
   const previous=await session(page);
   await chip(page,healthy).click();
   await expectVisibleVpcs(page,[]);
-  await expect.poll(()=>session(page)).not.toBe(previous);
-  await page.reload();
-  await page.getByRole('button',{name:'Restore',exact:true}).click();
+  if(!page.archived)await expect.poll(()=>session(page)).not.toBe(previous);
+  if(page.archived)await require('./rc/exe-inputs.cjs').reopen(page);
+  else{
+    await page.reload();
+    await page.getByRole('button',{name:'Restore',exact:true}).click();
+  }
   await expect(chip(page,healthy)).toHaveClass(/hidden-chip/);
   await expect(chip(page,unavailable)).toHaveClass(/hidden-chip/);
   await expectVisibleVpcs(page,[]);

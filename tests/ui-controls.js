@@ -39,7 +39,7 @@ async function checkControls(region) {
 
 async function checkAccessibility(page, selector) {
   await expect(page.locator(selector)).toBeVisible();
-  const { violations } = await new AxeBuilder({ page }).include(selector)
+  const { violations } = await new AxeBuilder({ page }).setLegacyMode(!!process.env.MAPPER_EXE_UI).include(selector)
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(violations.map(v => ({
     rule: v.id, targets: v.nodes.map(node => node.target), help: v.helpUrl,

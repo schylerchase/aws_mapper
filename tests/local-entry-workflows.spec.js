@@ -1,4 +1,8 @@
 const {test,expect}=require('./support/browser-test');
+const desktop=require('./rc/exe-inputs.cjs');
+const calls=page=>page.archived?desktop.recordedCalls(page):page.evaluate(()=>window.fixtureBridge.calls);
+const send=(page,type,data)=>page.archived?desktop.inject(page,type,data):
+  page.evaluate(([key,value])=>window.fixtureBridge.events[key](value),[type,data]);
 const {BASE}=require('./helpers');
 const name='Chooser fixture',vpc='vpc-example-chooser';
 const vpcs={Vpcs:[{VpcId:vpc,CidrBlock:'10.61.0.0/16',Tags:[{Key:'Name',Value:name}]}]};
@@ -34,9 +38,15 @@ test('browser folder chooser can be cancelled, reopened and used for a real sele
   await fs.mkdir(dir,{recursive:true});await fs.writeFile(path.join(dir,'vpcs.json'),JSON.stringify(vpcs));
   await start(page);
   const pending=page.waitForEvent('filechooser');await page.locator('#ctaImportFolder').click();
+  if(page.archived)await (await pending).setFiles([]);
   await pending; // The host may dismiss the system picker without a change event.
-  await expect(page.locator('#folderImportDialog')).toBeVisible();
-  await choose(page,'folderImportChoose',dir);
+  if(page.archived){
+    await expect(page.locator('.vpc-group')).toHaveCount(0);
+    await choose(page,'ctaImportFolder',dir);
+  }else{
+    await expect(page.locator('#folderImportDialog')).toBeVisible();
+    await choose(page,'folderImportChoose',dir);
+  }
   await expect(page.locator('.vpc-group')).toContainText(name);
   if(await page.locator('#sidebarToggle').getAttribute('aria-expanded')==='false')await page.locator('#sidebarToggle').click();
   await page.getByRole('button',{name:'View import summary'}).click();
@@ -44,7 +54,14 @@ test('browser folder chooser can be cancelled, reopened and used for a real sele
   await page.locator('#summaryEditBtn').click();await expect(page.locator('#sidebarBody')).toBeVisible();
 });
 
-async function desktopBridge(page){
+async function desktopBridge(page,guided=false){
+  if(page.archived){
+    if(/scan|SSO|account|update banner/.test(test.info().title)){
+      page.archived.mode='injected';
+      await page.archived.main.evaluate(desktop.offlineServices,guided);
+    }
+    return start(page);
+  }
   await page.addInitScript(()=>{
     const events={},calls=[];
     window.fixtureBridge={events,calls};
@@ -61,9 +78,10 @@ async function desktopBridge(page){
 }
 async function guidedDesktop(page) {
   await page.setViewportSize({width:1080,height:700});
-  await desktopBridge(page);
+  await desktopBridge(page,true);
   await page.addInitScript(()=>{
     localStorage.removeItem('aws_mapper_onboarded');
+    if(!window.fixtureBridge)return;
     window.electronAPI.scanProfiles=async()=>['example'];
     window.electronAPI.discardScanIdentity=()=>window.fixtureBridge.calls.push(['discard']);
     window.electronAPI.checkScanIdentity=async({mode,profile,region})=>{
@@ -90,6 +108,10 @@ test('scan help opens the documented setup destinations',async({page,context})=>
     'https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows'
   ];
   for(const url of destinations){
+    if(page.archived){
+      await desktop.verifyLink(page,page.locator('#scanModal a[href="'+url+'"]'),url);
+      continue;
+    }
     const popup=page.waitForEvent('popup');
     await page.locator('#scanModal a[href="'+url+'"]').click();
     const help=await popup;
@@ -106,6 +128,7 @@ test('desktop Design is accessible from an empty workspace',async({page})=>{
 
 test('first screen offers native folder import without any AWS setup',async({page})=>{
   await guidedDesktop(page);
+  if(page.archived)return desktop.cancelDialog(page,'#kitChooseFolder');
   await page.locator('#kitChooseFolder').click();
   expect(await page.evaluate(()=>window.fixtureBridge.calls)).toEqual([['folder']]);
   await expect(page.locator('#scanModal')).toBeHidden();
@@ -128,12 +151,12 @@ test('desktop confirms account before scan, clears keys and opens the map and re
   await page.getByRole('button',{name:'Check account'}).click();
   await expect(page.locator('#scanIdentity')).toContainText('111122223333');
   for(const id of ['scanKey','scanSecret','scanToken'])await expect(page.locator('#'+id)).toHaveValue('');
-  expect(await page.evaluate(()=>window.fixtureBridge.calls.length)).toBe(1);
+  expect((await calls(page)).length).toBe(1);
   await page.getByRole('button',{name:'Start scan'}).click();
-  expect(await page.evaluate(() => window.fixtureBridge.calls.at(-1)))
+  expect((await calls(page)).at(-1))
     .toEqual(['scan', {region:'us-east-1'}]);
-  await page.evaluate(vpcs=>window.fixtureBridge.events.ScanComplete({files:{'vpcs.json':JSON.stringify(vpcs)},
-    collectionLog:[{file:'vpcs.json',count:1,status:'OK'}]}),vpcs);
+  await send(page,'ScanComplete',{files:{'vpcs.json':JSON.stringify(vpcs)},
+    collectionLog:[{file:'vpcs.json',count:1,status:'OK'}]});
   await expect(page.locator('.vpc-group')).toContainText(name);
   await page.locator('#reportsBtn').click();
   await expect(page.locator('#rptExportHTML')).toBeVisible();
@@ -149,7 +172,7 @@ test('saved profile and SSO recheck after a region change',async({page})=>{
     await page.locator('#scanRegion').fill('us-east-1');
     await page.locator('#scanStart').click();
     await expect(page.locator('#scanStart')).toHaveText('Start scan');
-    expect(await page.evaluate(()=>window.fixtureBridge.calls.at(-1))).toEqual(['check',mode,'example','us-east-1']);
+    expect((await calls(page)).at(-1)).toEqual(['check',mode,'example','us-east-1']);
     await page.locator('#scanRegion').fill('us-west-2');
     await expect(page.locator('#scanStart')).toHaveText('Check account');
     await expect(page.locator('#scanIdentity')).toBeEmpty();
@@ -160,21 +183,28 @@ test('desktop scan renderer supports cancel, stop, retry and ignores late result
   await desktopBridge(page);
   await page.locator('#loadProjectInput').setInputFiles(file('project.awsmap',{_format:'awsmap',textareas:{in_vpcs:vpcs}}));
   await expect(page.locator('.vpc-group')).toContainText(name);
-  await page.locator('#scanAwsBtn').click();await expect(page.locator('#scanProfile')).toBeVisible();await page.locator('#scanCancel').click();
+  await page.locator('#scanAwsBtn').click();
+  if(page.archived)await page.locator('#scanMethod').selectOption('profile');
+  await expect(page.locator('#scanProfile')).toBeVisible();await page.locator('#scanCancel').click();
   await expect(page.locator('#scanModal')).toBeHidden();await page.locator('#scanAwsBtn').click();
+  if(page.archived)await page.locator('#scanMethod').selectOption('profile');
   await page.locator('#scanProfile').fill('fictional-profile');await page.locator('#scanRegion').fill('us-west-2');
+  if(page.archived)await page.getByRole('button',{name:'Check account'}).click();
   await page.locator('#scanStart').click();
-  expect(await page.evaluate(()=>window.fixtureBridge.calls.at(-1))).toEqual(['scan',{profile:'fictional-profile',region:'us-west-2'}]);
-  await page.evaluate(()=>window.fixtureBridge.events.ScanProgress('Reading sample region'));
+  expect((await calls(page)).at(-1)).toEqual(['scan',{profile:'fictional-profile',region:'us-west-2'}]);
+  await send(page,'ScanProgress','Reading sample region');
   await expect(page.locator('#scanLog')).toContainText('Reading sample region');
   await page.locator('#scanAbort').click();await expect(page.locator('#scanStatus')).toHaveText('Scan stopped');
-  await page.evaluate(()=>window.fixtureBridge.events.ScanComplete({files:{}}));
-  await page.locator('#scanEdit').click();await expect(page.locator('#scanProfile')).toBeEditable();await page.locator('#scanStart').click();
-  await page.evaluate(()=>window.fixtureBridge.events.ScanError('fixture declined'));
+  await send(page,'ScanComplete',{files:{}});
+  await page.locator('#scanEdit').click();await expect(page.locator('#scanProfile')).toBeEditable();
+  if(page.archived)await page.getByRole('button',{name:'Check account'}).click();
+  await page.locator('#scanStart').click();
+  await send(page,'ScanError','fixture declined');
   await expect(page.locator('#scanLog')).toContainText('fixture declined');await page.locator('#scanDone').click();await expect(page.locator('#scanModal')).toBeHidden();
   await expect(page.locator('.vpc-group')).toContainText(name);
   if(await page.locator('#sidebarToggle').getAttribute('aria-expanded')==='false')await page.locator('#sidebarToggle').click();
-  await page.locator('#importFolderBtn').click();expect(await page.evaluate(()=>window.fixtureBridge.calls.at(-1))).toEqual(['folder']);
+  if(page.archived)return desktop.cancelDialog(page,'#importFolderBtn');
+  await page.locator('#importFolderBtn').click();expect((await calls(page)).at(-1)).toEqual(['folder']);
 });
 
 test('desktop recovery export sends the selected assessment in an actual XLSX payload to IPC',async({page})=>{
@@ -185,9 +215,15 @@ test('desktop recovery export sends the selected assessment in an actual XLSX pa
       DBSubnetGroup:{VpcId:vpc,Subnets:[{SubnetIdentifier:'subnet-test-db'}]},BackupRetentionPeriod:0,MultiAZ:false}]}
   }}));
   await page.locator('#statsBar .compliance-chip').filter({hasText:'BUDR'}).click();
-  await page.locator('#budrExportXLSX').click();
-  await expect.poll(()=>page.evaluate(()=>window.fixtureBridge.saved?.name||'')).toMatch(/\.xlsx$/);
-  const zip=await require('../libs/jszip.min.js').loadAsync(Buffer.from(await page.evaluate(()=>window.fixtureBridge.saved.bytes)));
+  let saved;
+  if(page.archived)saved=await desktop.exportBytes(page,'#budrExportXLSX');
+  else{
+    await page.locator('#budrExportXLSX').click();
+    await expect.poll(()=>page.evaluate(()=>window.fixtureBridge.saved?.name||'')).toMatch(/\.xlsx$/);
+    saved=await page.evaluate(()=>window.fixtureBridge.saved);
+  }
+  expect(saved.name).toMatch(/\.xlsx$/);
+  const zip=await require('../libs/jszip.min.js').loadAsync(Buffer.from(saved.bytes));
   const sheets=Object.keys(zip.files).filter(n=>/^xl\/worksheets\/sheet\d+\.xml$/.test(n));
   expect(sheets).toHaveLength(4);
   const contents=await Promise.all(sheets.map(n=>zip.file(n).async('string')));
@@ -196,15 +232,15 @@ test('desktop recovery export sends the selected assessment in an actual XLSX pa
 
 test('update banner routes progress, errors, dismissal and restart to a simulated desktop bridge',async({page})=>{
   await desktopBridge(page);
-  const announce=()=>page.evaluate(()=>window.fixtureBridge.events.UpdateAvailable({version:'9.0.0',currentVersion:'2.0.0'}));
+  const announce=()=>send(page,'UpdateAvailable',{version:'9.0.0',currentVersion:'2.0.0'});
   const banner=page.locator('#updateBanner');
   await announce();await banner.getByRole('button',{name:'Download',exact:true}).click();
-  await page.evaluate(()=>window.fixtureBridge.events.UpdateDownloadProgress({percent:35}));
-  await expect(banner).toContainText('35%');await page.evaluate(()=>window.fixtureBridge.events.UpdateError('fixture offline'));
+  await send(page,'UpdateDownloadProgress',{percent:35});
+  await expect(banner).toContainText('35%');await send(page,'UpdateError','fixture offline');
   await expect(banner).toHaveCount(0);await announce();await banner.getByRole('button').last().click();await expect(banner).toHaveCount(0);
-  await announce();await page.evaluate(()=>window.fixtureBridge.events.UpdateDownloaded());
+  await announce();await send(page,'UpdateDownloaded');
   await banner.getByRole('button',{name:'Later'}).click();await expect(banner).toHaveCount(0);
-  await announce();await page.evaluate(()=>window.fixtureBridge.events.UpdateDownloaded());
+  await announce();await send(page,'UpdateDownloaded');
   await banner.getByRole('button',{name:'Restart & Install'}).click();
-  expect(await page.evaluate(()=>window.fixtureBridge.calls)).toEqual([['download'],['install']]);
+  await expect.poll(()=>calls(page)).toEqual([['download'],['install']]);
 });

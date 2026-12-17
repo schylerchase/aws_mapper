@@ -1,7 +1,8 @@
 const playwright = require('@playwright/test');
 const {observeMapperControls} = require('./observe-controls');
 
-const checked=playwright.test.extend({
+const base=process.env.MAPPER_EXE_UI?require('../rc/exe-fixture.cjs').desktop(playwright):playwright.test;
+const checked=base.extend({
   uncaughtMapperErrors: [async ({context},use) => {
     const errors=[];
     context.on('page',page=>page.on('pageerror',error=>errors.push(error.message)));

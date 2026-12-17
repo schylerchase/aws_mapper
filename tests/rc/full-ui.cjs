@@ -22,6 +22,10 @@ function cases(suites){
   return suites.flatMap(s=>[...s.specs.flatMap(spec=>spec.tests.map(t=>spec.id+':'+t.projectId)),...cases(s.suites||[])]).sort();
 }
 
+function manifestHash(report){
+  return require('node:crypto').createHash('sha256').update(JSON.stringify(cases(report.suites))).digest('hex');
+}
+
 function reconcile(discovery,report,workers){
   const expected=cases(discovery.suites);
   assert.ok(expected.length>=605&&new Set(expected).size===expected.length,'Incomplete test discovery');
@@ -46,7 +50,7 @@ function main(){
   const report=read('browser.json');
   const discovered=reconcile(read('list.json'),report,workers);
   const summary=summarize(report,read('test-results/ui-coverage/control-coverage.json'));
-  console.log('RC_BROWSER '+JSON.stringify({summary,discovered,workers}));
+  console.log('RC_BROWSER '+JSON.stringify({summary,discovered,workers,manifest:manifestHash(report)}));
 }
 if(require.main===module)main();
-module.exports={summarize,reconcile};
+module.exports={summarize,reconcile,cases,manifestHash};

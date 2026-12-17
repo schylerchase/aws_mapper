@@ -127,7 +127,11 @@ Use the [engineer exercise](tests/fixtures/REPORT-CHECK.md) for an optional walk
 
 ### Inspecting NASA checks
 
-NASA builds the web app and runs unit, collector, Terraform, mutation and Playwright checks. The strict browser run compares against saved screenshots with updates disabled. On Windows the visual suite includes all nine dashboard tabs, a selected database in its hosting subnet, and the load balancer drawer.
+NASA builds the web app and runs unit, collector, Terraform, mutation and Playwright checks. For every Windows release candidate, the runner repeats the entire discovered UI suite inside the portable EXE extracted from the encrypted 7z. The desktop pass has no web server. Playwright attaches to the packaged window in a fresh profile per case. The runner compares test IDs, launcher, child process and app.asar fingerprints and saves per-case results in `exe-scenarios.json`. Missing, skipped, duplicated, failed, retried or mismatched cases block the signed result. Earlier receipts do not qualify.
+
+The parallel desktop tests supply file selections, use isolated offline test data and inspect written files. Injected scenarios (including offline scans and update failures) and collector kit checks are recorded separately. The additional native run drives the real Windows dialogs and menu, checks cancellation and overwrite, and exercises the unmodified file path. The portable launch and packaged desktop checks remain mandatory.
+
+ The strict browser run compares against saved screenshots with updates disabled. On Windows the visual suite includes all nine dashboard tabs, a selected database in its hosting subnet, and the load balancer drawer.
 
 During the run, open `test-results/ui-coverage/control-outcomes.md` to see each control, expected result, passing scenario and assertion location. The gate requires the control’s own action before its expected assertion and reports unverified outcomes individually. `test-results/ui-coverage/feature-verification.md` summarizes the broader workflows. `test-results/ui-coverage/control-coverage.json` contains the detailed evidence. `controls` lists interactions. `outcomes.workflows` names the expected user-visible result and its passing test. `outcomes.placements` checks each expanded card family in Grid and Hub-Spoke. `outcomes.visuals` lists the screenshot comparisons. Failed browser tests also retain a screenshot and Playwright action trace in the output directory. A new dashboard or a declared or observed map card family without an outcome check fails the strict run.
 

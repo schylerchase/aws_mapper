@@ -16,7 +16,7 @@ async function folder(page,info,name,files){
     await fs.writeFile(dest,JSON.stringify(body));
   }
   if(await page.locator('#sidebarToggle').getAttribute('aria-expanded')==='false')await page.locator('#sidebarToggle').click();
-  const trigger=await page.locator('#ctaImportFolder').isVisible()?'#ctaImportFolder':'#importFolderBrowser';
+  const trigger=await page.locator('#ctaImportFolder').isVisible()?'#ctaImportFolder':(page.archived?'#importFolderBtn':'#importFolderBrowser');
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator(trigger).click()]);
   await chooser.setFiles(root);
 }
