@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 public class MapperWindows {
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
  [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, time; }
  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
@@ -125,6 +126,7 @@ function Select-MapperWindow($windows,[IntPtr]$handle,[int]$expectedProcess){
 function Wait-MapperWindow([int]$timeoutMs=4000){
   $until=[DateTime]::UtcNow.AddMilliseconds($timeoutMs)
   $requested=[IntPtr]::Zero
+  $accepted=$false
   do {
     $verifyRequest=$false
     $owner.Refresh()
@@ -139,7 +141,7 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
       if([MapperWindows]::GetForegroundWindow() -eq $handle){return $main}
       if($requested -eq [IntPtr]::Zero -and [MapperWindows]::CanRequestFocus($handle,$child.ProcessId)){
         $requested=$handle
-        $main.SetFocus()
+        $accepted=[MapperWindows]::SetForegroundWindow($handle)
         $verifyRequest=$true
         continue
       }
@@ -147,7 +149,7 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
     Start-Sleep -Milliseconds 100
   }while($verifyRequest -or [DateTime]::UtcNow -lt $until)
   $sent=$requested -ne [IntPtr]::Zero
-  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent. No input sent."
+  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted. No input sent."
 }
 
 function FindDialog {

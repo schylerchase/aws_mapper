@@ -83,6 +83,16 @@ $ErrorActionPreference='Stop'
 class MapperWindows {
   static [IntPtr] $front
   static [bool] $idle
+  static [int] $requests
+  static [string] $response
+  static [object] $owner
+  static [bool] SetForegroundWindow([IntPtr]$window){
+    if($window -ne [IntPtr]22){throw "Activated the wrong window"}
+    [MapperWindows]::requests++
+    if([MapperWindows]::response -eq 'accept'){[MapperWindows]::front=$window}
+    if([MapperWindows]::response -eq 'replace'){[MapperWindows]::owner.MainWindowHandle=[IntPtr]33}
+    return [MapperWindows]::response -ne 'deny'
+  }
   static [IntPtr] GetForegroundWindow(){return [MapperWindows]::front}
   static [bool] CanRequestFocus([IntPtr]$handle,[int]$expected){
     return [MapperWindows]::idle -and $handle -eq [IntPtr]22 -and $expected -eq 44
@@ -104,30 +114,29 @@ const focusScenarios=String.raw`
 $active=[pscustomobject]@{Current=@{ProcessId=44;ClassName='Chrome_WidgetWin_1';NativeWindowHandle=22;IsOffscreen=$false}}
 $other=[pscustomobject]@{Current=@{ProcessId=44;ClassName='Chrome_WidgetWin_1';NativeWindowHandle=33;IsOffscreen=$false}}
 $script:windows=@($other,$active)
-$script:requests=0
-$active | Add-Member ScriptMethod SetFocus {
-  $script:requests++
-  if($script:response -eq 'accept'){[MapperWindows]::front=[IntPtr]22}
-  if($script:response -eq 'replace'){$owner.MainWindowHandle=[IntPtr]33}
-}
+[MapperWindows]::owner=$owner
+[MapperWindows]::requests=0
 [MapperWindows]::front=[IntPtr]33
 [MapperWindows]::idle=$false
 ExpectFailure 'No input sent'
-if($script:requests -ne 0){throw 'Requested focus during user input'}
+if([MapperWindows]::requests -ne 0){throw 'Requested focus during user input'}
 [MapperWindows]::idle=$true
-$script:response='deny'
+[MapperWindows]::response='deny'
 ExpectFailure 'No input sent'
-if($script:requests -ne 1){throw 'Focus must be requested exactly once'}
-$script:response='accept'
-if((Wait-MapperWindow 0) -ne $active -or $script:requests -ne 2){throw 'Did not verify the activated main window'}
-if((Wait-MapperWindow) -ne $active -or $script:requests -ne 2){throw 'Unnecessary activation'}
+if([MapperWindows]::requests -ne 1){throw 'Focus must be requested exactly once'}
+[MapperWindows]::response='unchanged'
+ExpectFailure 'accepted: True'
+if([MapperWindows]::requests -ne 2){throw 'Blind retry or no request'}
+[MapperWindows]::response='accept'
+if((Wait-MapperWindow 0) -ne $active -or [MapperWindows]::requests -ne 3){throw 'Did not verify the activated main window'}
+if((Wait-MapperWindow) -ne $active -or [MapperWindows]::requests -ne 3){throw 'Unnecessary activation'}
 $kind='focus'
 [MapperWindows]::front=[IntPtr]33
 $script:windows+=@([pscustomobject]@{Current=@{ClassName='#32770'}})
 ExpectFailure 'Unexpected native dialog'
-if($script:requests -ne 2){throw 'Focus requested over a modal'}
+if([MapperWindows]::requests -ne 3){throw 'Focus requested over a modal'}
 $script:windows=@($other,$active)
-$script:response='replace'
+[MapperWindows]::response='replace'
 ExpectFailure 'window changed'
 `;
 
@@ -135,7 +144,8 @@ ExpectFailure 'window changed'
 test('focus request stays with one verified main window until Windows confirms activation',()=>{
   const ps=source('dialog.ps1');
   const logic=ps.slice(ps.indexOf('function Select-MapperWindow'),ps.indexOf('function FindDialog'));
-  assert.match(logic,/\$main\.SetFocus\(\)/);
+  assert.match(logic,/CanRequestFocus\(\$handle,\$child\.ProcessId\)[\s\S]*::SetForegroundWindow\(\$handle\)/);
+  assert.doesNotMatch(logic,/\.SetFocus\(\)/);
   assert.doesNotMatch(logic,/\$handle=\[MapperWindows\]::GetForegroundWindow/);
   assert.match(ps,/GetWindowThreadProcessId\(window,out process\)!=0 && process==expectedProcess/);
   if(process.platform!=='win32')return;
