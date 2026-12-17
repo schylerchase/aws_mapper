@@ -23,7 +23,17 @@ function reports(parent,current){
   return result.sort((a,b)=>b.time-a.time);
 }
 
+function isFullHistory(file,rows){
+  if(rows.length<605||new Set(rows.map(row=>row.id)).size!==rows.length)return false;
+  const timing=path.join(path.dirname(file),'timing.jsonl');
+  if(!fs.existsSync(timing))return false;
+  assert.ok(fs.lstatSync(timing).isFile(),'Invalid NASA stage history');
+  return fs.readFileSync(timing,'utf8').trim().split(/\r?\n/).filter(Boolean)
+    .some(line=>JSON.parse(line).name==='exe-ui');
+}
+
 function isFailure(row){
+  if(row.status==='skipped'||row.result?.every(r=>['skipped','interrupted'].includes(r.status)))return false;
   return row.status!=='expected'||row.result?.length!==1||row.result[0].status!=='passed';
 }
 
@@ -38,9 +48,10 @@ function previous(current,files){
     if(inputs.commit===files.commit&&(inputs.archive===files.archive||inputs.exe===files.exe))
       throw Error('Unchanged failed candidate. Stop and diagnose before another run.');
   }
-  for(const {file,full} of reports(path.dirname(current),path.basename(current))){
+  for(const {file,full:rootReport} of reports(path.dirname(current),path.basename(current))){
     const rows=read(file);
     assert.ok(Array.isArray(rows)&&rows.length,'Incomplete NASA history');
+    const full=rootReport&&isFullHistory(file,rows);
     for(const row of rows){
       assert.match(row.id,/^[a-zA-Z0-9-]+$/);
       if(full)known.add(row.id);

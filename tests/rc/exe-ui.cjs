@@ -63,6 +63,7 @@ function execute(nonce,workers,{replay=false,list=false,selected=false,report='e
     '--timeout=120000','--retries=0','--update-snapshots=none',
     '--output=test-results/'+(replay?'exe-replay':'exe-ui')];
   if(selected)args.push('--last-failed');
+  if (replay && !list) args.push('--max-failures=1');
   if(list)args.push('--list','--reporter=json');
   else args.push('--reporter=dot,json,./tests/rc/progress.cjs');
   const env={...process.env,MAPPER_EXE_UI:nonce,MAPPER_REPLAY:replay?'yes':'',PLAYWRIGHT_JSON_OUTPUT_FILE:report,

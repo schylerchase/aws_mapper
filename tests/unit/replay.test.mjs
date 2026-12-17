@@ -81,6 +81,31 @@ test('replay covers failures and new cases with three rounds of real parallel wo
   assert.throws(()=>selectTests([...specs,specs[0]],{failed:[],known},24));
 });
 
+// Covers: tests/rc/replay.cjs tests/rc/exe-ui.cjs
+test('a root-level timing diagnostic cannot replace the last full EXE history',t=>{
+  const folder=job(t),full=folder('a'),diagnostic=folder('b'),current=folder('c');
+  const row=(id,status)=>({id,status:status==='passed'?'expected':'unexpected',result:[{status}]});
+  const baseline=specs.slice(0,605).map(({id},i)=>row(id,i<37?'failed':'passed'));
+  const report=path.join(full,'exe-scenarios.json');
+  fs.writeFileSync(report,JSON.stringify(baseline));
+  fs.writeFileSync(path.join(full,'timing.jsonl'),'{"name":"browser"}\r\n{"name":"exe-ui","status":1}\r\n');
+  fs.utimesSync(report,1,1);
+  const samples=specs.slice(70,142).map(({id},i)=>row(id,i<4?'failed':'passed'));
+  fs.writeFileSync(path.join(diagnostic,'exe-scenarios.json'),JSON.stringify(samples));
+  const history=previous(current,files);
+  assert.equal(history.known.length,605);
+  const plan=selectTests(specs,history,24);
+  assert.equal(plan.ids.length,72);
+  assert.equal(plan.failed.length,41);
+  for(const item of [...baseline.slice(0,37),...samples.slice(0,4),specs[605]]){
+    assert.ok(plan.ids.includes(item.id));
+  }
+  const stopped=specs.map(({id})=>row(id,'interrupted'));
+  fs.writeFileSync(path.join(diagnostic,'exe-scenarios.json'),JSON.stringify(stopped));
+  assert.equal(previous(current,files).failed.length,37);
+  assert.match(source('exe-ui.cjs'),/if \(replay && !list\) args.push\('--max-failures=1'\)/);
+});
+
 // Covers: tests/rc/replay.cjs
 test('wrong workers, missing IDs and absent archived visits fail replay verification',()=>{
   const plan={ids:['a'],failed:['a']};
