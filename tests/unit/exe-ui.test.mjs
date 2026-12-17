@@ -183,3 +183,30 @@ test('a failed UI suite still runs independent desktop checks but blocks signing
   assert.deepEqual(order,['web']);
   assert.deepEqual(requiredStages({exeUI:()=>605},()=>{}),{exeUI:605});
 });
+
+// Covers: tests/rc/qualify.cjs
+test('test-only checks the supplied archive before execution and all identities after failure',async()=>{
+  const {recheck}=await import('../rc/qualify.cjs');
+  const archive='c'.repeat(64);
+  const visited=[];
+  const read=async(dir,stage)=>{
+    visited.push([dir,stage]);
+    return {files:{...files,archive}};
+  };
+  const fail=()=>{throw Error('UI failed');};
+  await assert.rejects(recheck('kit',files.exe,read,fail),/Expected values/);
+  assert.deepEqual(visited.splice(0),[['kit','before']]);
+  await assert.rejects(recheck('kit',archive,read,fail),/UI failed/);
+  assert.deepEqual(visited.splice(0),[['kit','before'],['kit','after']]);
+  const changed=async(dir,stage)=>{
+    const result=await read(dir,stage);
+    if(stage==='after')result.files.child=archive;
+    return result;
+  };
+  await assert.rejects(recheck('kit',archive,changed,()=>true),/Candidate changed/);
+  assert.equal(await recheck('kit',archive,read,before=>before.files.exe),files.exe);
+  const runner=readFileSync('tests/rc/qualify.cjs','utf8');
+  const branch=runner.slice(runner.indexOf("if(mode==='test-only')"),runner.indexOf('const pub=proof.publicKey'));
+  assert.match(branch,/await recheck\(base,source\)[\s\S]*return;/);
+  assert.doesNotMatch(branch,/proof\.sign|renameSync|writeFile|signing\.pem|NASA\.json/);
+});

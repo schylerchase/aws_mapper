@@ -180,11 +180,27 @@ async function inspect(base,name){
   return {dir,files};
 }
 
+async function recheck(base,expected,read=inspect,test=runChecks){
+  assert.match(expected,/^[a-f0-9]{64}$/);
+  const before=await read(base,'before');
+  assert.equal(before.files.archive,expected);
+  try{return await test(before);}
+  finally{
+    const after=await read(base,'after');
+    assert.deepEqual(after.files,before.files,'Candidate changed during QA');
+  }
+}
+
 async function main([mode,base,source]){
   assert.ok(process.platform==='win32'&&process.arch==='x64','Use NASA on Windows x64');
   assert.equal(process.env.MAPPER_COMMIT,proof.revision().commit);
-  assert.ok(['create','qualify','verify'].includes(mode)&&path.isAbsolute(base));
-  const keys=permissions.keys();
+  assert.ok(['create','qualify','verify','test-only'].includes(mode)&&path.isAbsolute(base));
+  const keys=permissions.keys(); // Check the protected directory and NASA machine identity.
+  if(mode==='test-only'){
+    const results=await recheck(base,source);
+    console.log('UNSIGNED_TEST_RESULTS '+JSON.stringify(results));
+    return;
+  }
   const pub=proof.publicKey(fs.readFileSync(path.join(keys,'verification.pub'),'utf8'));
   const inputs=mode==='create'?seal(base,source):null;
   const file=path.join(base,'Private','NASA.json');
@@ -210,4 +226,4 @@ async function main([mode,base,source]){
 if(require.main===module){
   main(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1;});
 }
-module.exports={passed,capture,desktopPassed,mutationResults,StageFailure,requiredStages};
+module.exports={passed,capture,desktopPassed,mutationResults,StageFailure,requiredStages,recheck};
