@@ -36,6 +36,15 @@ test('after noninteractive work, NASA waits for an active desktop and ten quiet 
   assert.equal(run.status,0,run.stderr);
 });
 
+// Covers: tests/rc/windows.cjs tests/rc/dialog.ps1
+test('the update helper waits out renewed activity before identifying Mapper and keeps the focus deadline',()=>{
+  const ps=source('dialog.ps1');
+  assert.match(ps,/if\(\$kind -eq 'update'\)\{\s*& .*idle\.ps1'\)\s*\}\s*\$child=Get-CimInstance/);
+  assert.match(ps,/function Wait-MapperWindow\(\[int\]\$timeoutMs=4000\)/);
+  assert.match(ps,/FocusBlock=idle\?"waiting for foreground":"recent input"/);
+  assert.match(source('windows.cjs'),/timeout=kind==='update'\?1800000:25000/);
+});
+
 function dialogWithRecorder(events,deny=false){
   function execFile(program,args,options,done){
     events.push(options.env.MAPPER_DIALOG);
@@ -108,6 +117,7 @@ test('file dialogs require confirmed Windows focus before browser input',async()
 const desktopFixture=String.raw`
 $ErrorActionPreference='Stop'
 class MapperWindows {
+  static [string] $FocusBlock='fixture'
   static [IntPtr] $front
   static [bool] $idle
   static [int] $requests
@@ -188,7 +198,8 @@ test('the native focus guard compiles in Windows PowerShell and rejects an inval
   const preamble=ps.slice(0,ps.indexOf('$auto=['));
   assert.match(preamble,/unchecked\(Environment.TickCount-\(int\)info.time\)>=2000/);
   if(process.platform!=='win32')return;
-  const script=preamble+'\nif([MapperWindows]::CanRequestFocus([IntPtr]::Zero,0)){throw "Invalid window accepted"}';
+  const script=preamble+'\nif([MapperWindows]::CanRequestFocus([IntPtr]::Zero,0)){throw "Invalid window accepted"}'+
+    '\nif([MapperWindows]::FocusBlock -ne "owner mismatch"){throw "Missing ownership diagnostic"}';
   const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
     {timeout:15000,windowsHide:true,encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);

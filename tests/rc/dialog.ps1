@@ -10,12 +10,18 @@ public class MapperWindows {
  [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, time; }
  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
+ public static string FocusBlock="no matching window";
+ static bool Blocked(string reason) { FocusBlock=reason; return false; }
  public static bool CanRequestFocus(IntPtr window,uint expectedProcess) {
    uint process;
    var info=new LastInput { size=(uint)Marshal.SizeOf(typeof(LastInput)) };
-   return GetWindowThreadProcessId(window,out process)!=0 && process==expectedProcess &&
-     IsWindowEnabled(window) && IsWindowVisible(window) && GetLastInputInfo(ref info) &&
-     unchecked(Environment.TickCount-(int)info.time)>=2000;
+   if(!(GetWindowThreadProcessId(window,out process)!=0 && process==expectedProcess))return Blocked("owner mismatch");
+   if(!IsWindowEnabled(window))return Blocked("window disabled");
+   if(!IsWindowVisible(window))return Blocked("window hidden");
+   if(!GetLastInputInfo(ref info))return Blocked("input status unavailable");
+   bool idle=unchecked(Environment.TickCount-(int)info.time)>=2000;
+   FocusBlock=idle?"waiting for foreground":"recent input";
+   return idle;
  }
  delegate bool Visitor(IntPtr h, IntPtr arg);
  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,Visitor callback,IntPtr arg);
@@ -105,6 +111,8 @@ public class MapperWindows {
 $auto=[System.Windows.Automation.AutomationElement]
 $tree=[System.Windows.Automation.TreeScope]
 $kind=$env:MAPPER_DIALOG
+# Startup can take long enough for the user to return after the stage-level idle check.
+if($kind -eq 'update'){ & (Join-Path (Get-Location).Path 'tests\rc\idle.ps1') }
 $child=Get-CimInstance Win32_Process -Filter ("ParentProcessId="+[int]$env:MAPPER_LAUNCHER+" AND Name='AWS Network Mapper.exe'") |
   Select-Object -First 1
 if(!$child){throw 'Missing child of tested portable launcher'}
@@ -128,7 +136,6 @@ function Select-MapperWindow($windows,[IntPtr]$handle,[int]$expectedProcess){
   })
   if($matchesByHandle.Count -eq 1){return $matchesByHandle[0]}
 }
-
 function Wait-MapperWindow([int]$timeoutMs=4000){
   $until=[DateTime]::UtcNow.AddMilliseconds($timeoutMs)
   $requested=[IntPtr]::Zero
@@ -155,9 +162,8 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
     Start-Sleep -Milliseconds 100
   }while($verifyRequest -or [DateTime]::UtcNow -lt $until)
   $sent=$requested -ne [IntPtr]::Zero
-  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted. No input sent."
+  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted. Block: $([MapperWindows]::FocusBlock). No input sent."
 }
-
 function FindDialog {
   $until=[DateTime]::UtcNow.AddSeconds(14)
   do {
