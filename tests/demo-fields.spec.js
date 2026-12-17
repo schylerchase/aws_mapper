@@ -28,6 +28,7 @@ async function assertAllInputs(page, ids){
   await expect.poll(()=>page.locator('textarea.ji.valid').count()).toBe(ids.length);
 }
 
+// Covers: src/app-core.js
 test('every sidebar collection accepts its generated JSON and survives save and reload',async({page})=>{
   test.setTimeout(90000);
   await start(page);
@@ -37,6 +38,7 @@ test('every sidebar collection accepts its generated JSON and survives save and 
   const collapsed=page.locator('#dataSidebar .sec-hdr.collapsed');
   while(await collapsed.count())await collapsed.first().click();
   expect(await page.locator('textarea.ji').count()).toBe(ids.length);
+  expect(await page.locator('textarea.ji').evaluateAll(fields=>fields.filter(f=>f.spellcheck).map(f=>f.id))).toEqual([]);
   for(const id of ids)await page.locator('#'+id).fill('{');
   await expect(page.locator('textarea.ji.invalid')).toHaveCount(ids.length);
   for(const id of ids)await page.locator('#'+id).fill('');

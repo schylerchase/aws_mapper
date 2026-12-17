@@ -188,26 +188,23 @@ function validateClose({closed,quit,code},start,finished){
   assert.equal(code,0,'Electron reported an unsuccessful quit');
   assert.ok(closed>=start&&closed<=quit&&quit-start<=15000,'Window or Electron quit exceeded 15s');
   assert.ok(quit<=finished,'Invalid shutdown order');
-  assert.ok(finished-quit<=30000,'Portable cleanup exceeded 30s');
+  assert.ok(finished-start<=15000,'Portable exit exceeded 15s');
   return {windowMs:closed-start,quitMs:quit-start,cleanupMs:finished-quit};
 }
 
 async function waitForExit(launcher,exited,session,start){
   const wait=ms=>Promise.race([exited,sleep(Math.max(0,ms),null,{ref:false})]);
   if(launcher.exitCode===null)await wait(start+15000-Date.now());
+  const finished=Date.now();
   if(session){
     const file=path.join(session.root,'window-ended.json');
     assert.ok(fs.existsSync(file),'No verified window close and Electron quit within 15s');
     const events=JSON.parse(fs.readFileSync(file,'utf8'));
-    validateClose(events,start,Date.now());
-    if(launcher.exitCode===null)await wait(events.quit+30000-Date.now());
-    const times=validateClose(events,start,Date.now());
-    assert.equal(launcher.exitCode,0,'Portable launcher did not exit cleanly');
+    const times=validateClose(events,start,finished);
     const row={id:session.info.testId,...times};
     assert.ok(Number.isSafeInteger(session.info.workerIndex));
     const output=path.join(process.env.MAPPER_EVIDENCE,'exit-'+session.info.workerIndex+'.jsonl');
     fs.appendFileSync(output,JSON.stringify(row)+'\n');
-    return;
   }
   assert.notEqual(launcher.exitCode,null,'Portable launcher still running 15s after renderer shutdown');
   assert.equal(launcher.exitCode,0,'Portable launcher did not exit cleanly');

@@ -66,11 +66,11 @@ test('only the verified main window receives normal Windows close after secondar
 });
 
 // Covers: tests/rc/exe-windows.cjs tests/rc/native.cjs
-test('cleanup time is allowed only after the verified window closed and Electron quit successfully',()=>{
+test('window, Electron and portable launcher must all exit successfully within 15 seconds',()=>{
   const events={closed:500,quit:600,code:0};
-  assert.deepEqual(validateClose(events,0,18600),{windowMs:500,quitMs:600,cleanupMs:18000});
+  assert.deepEqual(validateClose(events,0,15000),{windowMs:500,quitMs:600,cleanupMs:14400});
   assert.throws(()=>validateClose({...events,quit:15001},0,15002),/exceeded 15s/);
-  assert.throws(()=>validateClose(events,0,30601),/exceeded 30s/);
+  assert.throws(()=>validateClose(events,0,15001),/Portable exit exceeded 15s/);
   assert.throws(()=>validateClose({...events,closed:601},0,700),/exceeded 15s/);
   assert.throws(()=>validateClose({...events,code:1},0,700),/unsuccessful quit/);
   assert.throws(()=>validateClose({quit:30,code:0},0,700),/Missing shutdown event/);

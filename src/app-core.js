@@ -270,7 +270,7 @@ inputSections.forEach(sec=>{
   const dotColor=sec.t.includes('Network')?'var(--accent-blue)':sec.t.includes('Gateway')?'var(--accent-green)':sec.t.includes('Compute')?'var(--accent-cyan)':sec.t.includes('Load')?'var(--accent-cyan)':sec.t.includes('Connectivity')?'var(--accent-purple)':sec.t.includes('Edge')?'var(--accent-orange)':sec.t.includes('Security')?'var(--accent-red)':sec.t.includes('DNS')?'var(--accent-purple)':sec.t.includes('Storage')?'var(--accent-green)':sec.t.includes('Database')?'var(--accent-orange)':sec.t.includes('IAM')?'var(--accent-orange)':'var(--text-muted)';
   h.innerHTML=`<span class="sec-dot" style="background:${dotColor}"></span><span>${sec.t}</span><span class="arr">&#9660;</span>`;
   const b=document.createElement('div');b.className='sec-body'+(openByDefault?'':' hidden');
-  var ih='';sec.inputs.forEach(inp=>{ih+=`<div class="ig"><div class="ig-lbl"><span>${inp.l}</span><code>${inp.c}</code></div><textarea id="${inp.id}" class="ji" placeholder="Paste ${inp.c} JSON..."></textarea></div>`});b.innerHTML=ih;
+  var ih='';sec.inputs.forEach(inp=>{ih+=`<div class="ig"><div class="ig-lbl"><span>${inp.l}</span><code>${inp.c}</code></div><textarea id="${inp.id}" class="ji" spellcheck="false" placeholder="Paste ${inp.c} JSON..."></textarea></div>`});b.innerHTML=ih;
   h.addEventListener('click',()=>{h.classList.toggle('collapsed');b.classList.toggle('hidden')});
   sb.appendChild(h);sb.appendChild(b);
 });
