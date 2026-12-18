@@ -80,20 +80,12 @@ public partial class MapperWindows {
    },IntPtr.Zero);
    return choices.Count==1?choices[0]:IntPtr.Zero;
  }
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr size, IntPtr extra);
- public static void Fill(IntPtr field,string target) {
-   if(!WritableEdit(field))throw new Exception("Filename field is no longer writable");
-   SendMessage(GetParent(field),40,field,new IntPtr(1));
-   SendMessage(field,12,IntPtr.Zero,"");
-   foreach(char value in target) SendMessage(field,258,new IntPtr(value),IntPtr.Zero);
-   var text=new System.Text.StringBuilder(4096);
-   SendMessage(field,13,new IntPtr(text.Capacity),text);
-   if(text.ToString()!=target) throw new Exception("Windows did not populate the selected name");
- }
 }
 '@
-$caption=Join-Path (Get-Location).Path 'tests\rc\caption-focus.cs'
-Add-Type -TypeDefinition ($windowCode+[Environment]::NewLine+[IO.File]::ReadAllText($caption))
+$helpers=foreach($name in 'caption-focus.cs','filename.cs'){
+  [IO.File]::ReadAllText((Join-Path (Get-Location).Path "tests\rc\$name"))
+}
+Add-Type -TypeDefinition ((@($windowCode)+$helpers) -join [Environment]::NewLine)
 $auto=[System.Windows.Automation.AutomationElement]
 $tree=[System.Windows.Automation.TreeScope]
 $kind=$env:MAPPER_DIALOG
@@ -270,7 +262,7 @@ function SetNameField {
     $field=[MapperWindows]::NameField([IntPtr]$dialog.Current.NativeWindowHandle)
     if($field -ne [IntPtr]::Zero){
       ConfirmFocus $dialog
-      [MapperWindows]::Fill($field,$target)
+      [MapperWindows]::Fill([IntPtr]$dialog.Current.NativeWindowHandle,$field,$child.ProcessId,$target)
       return
     }
     $edits=$dialog.FindAll($tree::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
