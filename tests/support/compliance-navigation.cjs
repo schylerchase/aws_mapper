@@ -54,9 +54,34 @@ async function fromPlan(page,mapIds){
   await openDashTab(page,'compliance');
 }
 
+// Covers: src/app-core.js
+async function checkAllRows(page,table){
+  const all=await page.locator('#compSevPills [data-sev="ALL"]').innerText();
+  const total=Number(/^All \((\d+)\)$/.exec(all)?.[1]);
+  expect(total).toBeGreaterThan(1000);
+  await expect(table).toHaveAttribute('aria-busy','false',{timeout:40000});
+  const summary=await table.evaluate(body=>{
+    const expected=body._displayedFindings;
+    const mismatches=Array.from(body.rows).filter((row,i)=>{
+      const finding=expected[i];
+      if(!finding||row.dataset.resource!==(finding.resource||'')||
+          row.dataset.control!==String(finding.control))return true;
+      const target=finding.resource&&finding.resource!=='Multiple'?finding.resource:undefined;
+      return row.querySelector('.comp-res-link')?.dataset.rid!==target||
+        row.querySelector('.comp-jump-btn')?.dataset.rid!==target;
+    }).length;
+    return {rows:body.rows.length,expected:expected.length,mismatches};
+  });
+  expect(summary.expected).toBe(total);
+  expect(summary.rows).toBe(total);
+  expect(summary.mismatches).toBe(0);
+  console.log('Compliance rows verified',summary.rows,'of',total);
+}
+
 async function fromTable(page,mapIds){
   const table=await selectView(page,'table');
   await expect(page.locator('#compSearch')).toHaveValue('');
+  await checkAllRows(page,table);
   // Check the unfiltered table, including rows rendered after the first batch.
   const row=table.locator(mapIds.map(id=>'tr[data-resource="'+id+'"]').join(',')).first();
   await expect(row,'A mapped VPC finding must load in the unfiltered table').toBeVisible();
@@ -77,6 +102,7 @@ async function fromSearch(page,id){
   const before=await total.innerText();
   await page.locator('#compSearch').fill(id);
   await expect(total).not.toHaveText(before);
+  await expect(page.locator('#compTbody')).toHaveAttribute('aria-busy','false');
   const row=page.locator('#compTbody tr[data-resource="'+id+'"]').first();
   await expect(row).toBeVisible();
   await follow(page,row.locator('.comp-res-link'),id);

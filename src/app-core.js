@@ -782,27 +782,43 @@ function _attachCompRowListeners(tbody,filtered){
     }
   };
 }
+// Required rows must keep loading even when the browser has no idle periods.
+// One task per batch lets input and filter changes run between DOM updates.
+function _queueCompRows(append){
+  const {port1,port2}=new MessageChannel();
+  port1.onmessage=()=>{
+    let more=false;
+    try{more=append();}
+    finally{
+      if(more)port2.postMessage(null);
+      else{port1.close();port2.close();}
+    }
+  };
+  port2.postMessage(null);
+}
 function _renderCompTableRows(filtered){
   var tbody=document.getElementById('compTbody');if(!tbody)return;
   _attachCompRowListeners(tbody,filtered);
+  tbody.setAttribute('aria-busy',String(filtered.length>_compFirstChunk));
   if(!filtered.length){tbody.textContent='';var emptyRow=document.createElement('tr');var emptyTd=document.createElement('td');emptyTd.setAttribute('colspan','6');emptyTd.style.cssText='text-align:center;padding:40px;color:var(--text-muted)';emptyTd.textContent='No findings match current filters';emptyRow.appendChild(emptyTd);tbody.appendChild(emptyRow);return}
-  // Render first chunk immediately (capped smaller for responsiveness), defer rest via requestIdleCallback
+  // Keep the initial render small and yield between the remaining batches.
   var first=Math.min(_compFirstChunk,filtered.length);
   var h='';for(let i=0;i<first;i++)h+=_buildCompRow(filtered[i],i);
   tbody.textContent='';var tmp=document.createElement('tbody');tmp.innerHTML=h; // safe: esc() applied to all values
   while(tmp.firstChild)tbody.appendChild(tmp.firstChild);
   if(filtered.length<=first)return;
   var rendered=first;
-  function renderNextChunk(){
-    if(rendered>=filtered.length || !tbody.isConnected || tbody._displayedFindings!==filtered)return;
+  _queueCompRows(function renderNextChunk(){
+    if(!tbody.isConnected || tbody._displayedFindings!==filtered)return false;
     var end=Math.min(rendered+_compChunkSize,filtered.length);
     var chunk='';for(let j=rendered;j<end;j++)chunk+=_buildCompRow(filtered[j],j);
     var t2=document.createElement('tbody');t2.innerHTML=chunk; // safe: esc() applied
     while(t2.firstChild)tbody.appendChild(t2.firstChild);
     rendered=end;
-    if(rendered<filtered.length)(typeof requestIdleCallback==='function'?requestIdleCallback:setTimeout)(renderNextChunk);
-  }
-  (typeof requestIdleCallback==='function'?requestIdleCallback:setTimeout)(renderNextChunk);
+    if(rendered<filtered.length)return true;
+    tbody.setAttribute('aria-busy','false');
+    return false;
+  });
 }
 // Action plan view / full body rebuild (complex nested DOM with expand/collapse state)
 function _renderCompShellAction(view){
