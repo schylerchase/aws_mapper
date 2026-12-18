@@ -288,7 +288,8 @@ test('desktop comparisons use a pinned independent image and never replace it wi
   assert.throws(stage,/EEXIST/);
   const manifest=require('../rc/desktop-reference.json');
   assert.deepEqual(Object.keys(manifest).sort(),[
-    'appsummary','budr','classification','firewall','iam','inventory','posture','selected-lower-subnet-contrast','welcome'
+    'appsummary','budr','classification','dependency-dialog','dependency-dialog-alt','dependency-map-highlight',
+    'firewall','iam','inventory','posture','selected-lower-subnet-contrast','welcome'
   ]);
   assert.equal(new Set(Object.values(manifest)).size,Object.keys(manifest).length);
   for(const digest of Object.values(manifest))assert.match(digest,/^[0-9a-f]{64}$/);

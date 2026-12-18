@@ -2,6 +2,8 @@ const {test,expect}=require('./support/browser-test');
 const {sample,openSample,vpc,subnet}=require('./map-workflow-fixture.cjs');
 const {scopedProject,loadPlacementProject,subnets,ids}=require('./support/map-placement-truth.cjs');
 const {recordVisualComparison}=require('./support/placement-coverage.cjs');
+const {dialogReference}=require('./rc/dependency-screenshot.cjs');
+const {desktopReference}=require('./rc/desktop-reference.cjs');
 
 test.use({viewport:{width:1520,height:900},colorScheme:'dark',reducedMotion:'reduce'});
 
@@ -42,6 +44,15 @@ async function waitForMapPosition(page) {
   }));
 }
 
+async function verifyEastDependency(panel){
+  const row=panel.getByRole('listitem');
+  await expect(row).toHaveCount(1);
+  await expect(row.locator('.dep-relation')).toHaveText('Secured by');
+  await expect(row.locator('.dep-target')).toHaveText('East application access');
+  await expect(row.locator('.dep-id')).toHaveText(first);
+}
+
+// Covers: tests/rc/dependency-screenshot.cjs tests/rc/desktop-reference.json
 test('highlight shows the security group beside the exact selected database placement',async({page},info)=>{
   const project=scopedProject();
   for(const [index,account] of project.accounts.entries()){
@@ -54,18 +65,21 @@ test('highlight shows the security group beside the exact selected database plac
   await source.click();
   await page.locator('#spotlightCard').getByRole('button',{name:'Dependencies'}).click();
   const dialog=page.getByRole('dialog',{name:'Dependencies',exact:true});
-  await expect(dialog).toContainText('East application access');
+  await expect(dialog.locator('#depResource')).toContainText(ids.db);
+  await verifyEastDependency(dialog);
   await expect(dialog).not.toContainText('West application access');
   await expect(dialog).toContainText(first);
   await expect(dialog.locator('.dep-presence')).toHaveText('Shown beside selected resource');
   if(process.platform==='win32'){
-    await expect(dialog).toHaveScreenshot('dependency-dialog.png',{maxDiffPixels:40,animations:'disabled'});
+    const reference=await dialogReference(page,dialog,info);
+    await expect(dialog).toHaveScreenshot(reference,{maxDiffPixels:40,animations:'disabled'});
     await recordVisualComparison(info,'dialog/dependencies');
   }
   await dialog.getByRole('button',{name:'Highlight on map'}).click();
   const annotation=page.getByRole('complementary',{name:'Highlighted dependencies'});
   await expect(annotation).toBeVisible();await expect(annotation).toContainText('Secured by');
-  await expect(annotation).toContainText('East application access');await expect(annotation).toContainText(first);
+  await expect(annotation).toHaveAttribute('data-source',ids.db);
+  await verifyEastDependency(annotation);
   await expect(annotation).not.toContainText('West application access');
   await expect(page.locator('.dep-related-node')).toHaveCount(0);
   await expect(page.locator('.res-node[data-id="'+ids.db+'"].blast-glow-hard')).toHaveCount(1);
@@ -77,7 +91,8 @@ test('highlight shows the security group beside the exact selected database plac
   if(process.platform==='win32'){
     const x=Math.floor(Math.min(note.x,ring.x))-4,y=Math.floor(Math.min(note.y,ring.y))-4;
     const clip={x,y,width:Math.ceil(Math.max(note.x+note.width,ring.x+ring.width))-x+4,height:Math.ceil(Math.max(note.y+note.height,ring.y+ring.height))-y+4};
-    await expect(page).toHaveScreenshot('dependency-map-highlight.png',{clip,maxDiffPixels:85,animations:'disabled'});
+    const reference=page.archived?desktopReference('dependency-map-highlight',info):'dependency-map-highlight.png';
+    await expect(page).toHaveScreenshot(reference,{clip,maxDiffPixels:85,animations:'disabled'});
     await recordVisualComparison(info,'map/dependency-highlight');
   }
   await annotation.getByRole('button',{name:'Clear dependency highlights'}).click();
