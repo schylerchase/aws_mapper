@@ -39,6 +39,7 @@ test('recovery keeps input controls open when the saved VPC data cannot be rende
   await expect(page.locator('#sidebarToggle')).toHaveAttribute('aria-expanded','true');
 });
 
+// Covers: src/app-core.js
 test('choose a different hub, collapse detail and save the visible settings',async({page})=>{
   const data=sample('Original hub');
   data.textareas.in_vpcs.Vpcs.push({VpcId:'vpc-workflow-green',CidrBlock:'10.45.0.0/16',Tags:[{Key:'Name',Value:'Green network'}]});
@@ -47,10 +48,22 @@ test('choose a different hub, collapse detail and save the visible settings',asy
   await page.locator('#btnExpand').click();await expect(page.locator('#mapSvg .res-node').first()).toBeVisible();
   await page.locator('#btnCollapse').click();await expect(page.locator('#mapSvg .res-node')).toHaveCount(0);
   await page.locator('#zoomLayoutSel [data-layout=landingzone]').click();
-  const hubName=page.locator('#zoomHubVpc');await hubName.fill('Green network');await hubName.press('Tab');
+  const original=page.locator('.vpc-group[data-vpc-id="'+vpc+'"]');
+  const green=page.locator('.vpc-group[data-vpc-id=vpc-workflow-green]');
+  const hubName=page.locator('#zoomHubVpc');
+  await expect(page.locator('#loadingOverlay')).toBeHidden();
+  await expect(original).toContainText('HUB');
+  await expect(green).not.toContainText('HUB');
+  await hubName.fill('Green network');await hubName.press('Tab');
   await expect(page.locator('#hubVpcName')).toHaveValue('Green network');
-  await expect(page.locator('.vpc-group[data-vpc-id=vpc-workflow-green]')).toContainText('HUB');
-  await expect(page.locator('.vpc-group[data-vpc-id="'+vpc+'"]')).not.toContainText('HUB');
+  await expect(green).toContainText('HUB');
+  await expect(original).not.toContainText('HUB');
+  await hubName.clear();await hubName.press('Enter');
+  await expect(original).toContainText('HUB');
+  await expect(green).not.toContainText('HUB');
+  await hubName.fill('Green network');await hubName.press('Enter');
+  await expect(green).toContainText('HUB');
+  await expect(original).not.toContainText('HUB');
   if(await page.locator('#sidebarToggle').getAttribute('aria-expanded')==='false')await page.locator('#sidebarToggle').click();
   await page.locator('#accountLabel').fill('Hub fixture');
   const saved=await jsonDownload(page,()=>page.locator('#saveProjectBtn').click());

@@ -18701,6 +18701,7 @@ document.getElementById('layoutMode').addEventListener('change',function(){
   }
 });
 document.getElementById('hubVpcName').addEventListener('change',function(){
+  if(_rlCtx)_sessionDirty=true;
   const svg=d3.select('#mapSvg');
   if(svg.node()&&svg.style('display')!=='none'){
     renderMap();
@@ -19160,6 +19161,13 @@ function _wrapImportForSummary(result){
   // Sync hub VPC input to hidden input
   if(hubZoom&&hubHidden){
     hubZoom.addEventListener('input',function(){hubHidden.value=this.value});
+    hubZoom.addEventListener('change',function(){
+      hubHidden.value=this.value;
+      hubHidden.dispatchEvent(new Event('change'));
+    });
+    hubZoom.addEventListener('keydown',function(event){
+      if(event.key==='Enter'&&!event.isComposing)this.blur();
+    });
   }
 })();
 
