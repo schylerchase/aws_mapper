@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {reportFixture, candidateMutation} from '../support/mutation-fixture.cjs';
-import {inspect, approvedKeys, validateMutation} from '../rc/mutation-review.cjs';
+import {reportFixture, candidateMutation, planFixture} from '../support/mutation-fixture.cjs';
+import {inspect, approvedKeys, matchReviews, validateMutation} from '../rc/mutation-review.cjs';
 import {targets, patterns} from '../rc/mutation-scope.cjs';
 const require = createRequire(import.meta.url);
 const first = 'src/modules/recovery-estimates.js';
@@ -13,6 +13,7 @@ test('configured Stryker run includes every risk area and runs the review gate',
   const config = require('../../stryker.config.cjs');
   assert.deepEqual(config.mutate,patterns());
   assert.equal(config.concurrency,24);
+  assert.ok(config.reporters.includes('event-recorder'));
   assert.match(require('../../package.json').scripts['test:mutation'],/stryker run stryker.config.cjs && node tests\/rc\/mutation-review.cjs$/);
   assert.equal(config.coverageAnalysis,'off');
   for(const file of ['recovery-estimates','mutation-exports','mutation-outcomes','export-rule-integrity']){
@@ -51,13 +52,13 @@ test('missing source, duplicate changes, invalid status and stale code cannot qu
     assert.throws(()=>inspect(report),/Unverified/);
   }
   mutant.status = 'Survived';
-  const original = inspect(report).summary.keys;
+  const original = inspect(report,planFixture(report)).summary.keys;
   assert.equal(original.length,1);
   mutant.id='999';
   entry.source=entry.source.replaceAll('\n','\r\n');
-  assert.deepEqual(inspect(report).summary.keys,original);
+  assert.deepEqual(inspect(report,planFixture(report)).summary.keys,original);
   mutant.replacement='false';
-  assert.notDeepEqual(inspect(report).summary.keys,original);
+  assert.notDeepEqual(inspect(report,planFixture(report)).summary.keys,original);
   entry.mutants.push({...mutant,id:'123'});
   assert.throws(()=>inspect(report),/Duplicate mutation/);
   entry.mutants.pop();
@@ -65,4 +66,25 @@ test('missing source, duplicate changes, invalid status and stale code cannot qu
   assert.throws(()=>inspect(report),/Wrong mutation source/);
   delete report.files[first];
   assert.throws(()=>inspect(report),/Missing or extra/);
+});
+
+// Covers: tests/rc/mutation-review.cjs stryker.config.cjs
+test('removing a survivor still fails when every function has a detected mutation',()=>{
+  const report=reportFixture();
+  const rows=report.files[first].mutants;
+  rows.push({...rows[0],id:'extra',status:'Survived',replacement:'false'});
+  const plan=planFixture(report);
+  const result=inspect(report,plan);
+  assert.equal(result.summary.survived,1);
+  assert.equal(result.survivors[0].original,'e');
+  const recorded=[{key:result.summary.keys[0],reviewer:'QA',reason:'Reviewed this exact synthetic replacement.'}];
+  assert.doesNotThrow(()=>matchReviews(result.summary.keys,recorded));
+  rows.at(-1).replacement='true';
+  assert.throws(()=>inspect(report,plan),/mutation plan/);
+  const changed=inspect(report,planFixture(report)).summary;
+  assert.equal(changed.total,result.summary.total);
+  assert.equal(changed.survived,result.summary.survived);
+  assert.throws(()=>matchReviews(changed.keys,recorded),/Review every new survivor/);
+  rows.pop();
+  assert.throws(()=>inspect(report,plan),/mutation plan/);
 });

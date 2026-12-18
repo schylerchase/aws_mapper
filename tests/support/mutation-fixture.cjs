@@ -14,12 +14,18 @@ function reportFixture() {
   return {files};
 }
 
+function planFixture(report) {
+  return {mutantPlans:Object.entries(report.files).flatMap(([fileName,file]) =>
+    file.mutants.map(m=>({mutant:structuredClone({...m,fileName})})))};
+}
+
 function candidateMutation() {
-  const {summary} = inspect(reportFixture());
+  const report = reportFixture();
+  const {summary} = inspect(report,planFixture(report));
   summary.keys = approvedKeys(reviews);
   summary.survived = summary.keys.length;
   summary.total += summary.survived;
   return summary;
 }
 
-module.exports = {reportFixture, candidateMutation};
+module.exports = {reportFixture, candidateMutation, planFixture};

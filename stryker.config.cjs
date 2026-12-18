@@ -10,7 +10,8 @@ module.exports = {
   coverageAnalysis: 'off',
   concurrency: 24,
   tempDirName: 'test-results/stryker-tmp',
-  reporters: ['clear-text', 'html', 'json'],
+  reporters: ['clear-text', 'html', 'json', 'event-recorder'],
+  eventReporter: {baseDir:'test-results/mutation/events'},
   htmlReporter: {fileName:'test-results/mutation/index.html'},
   jsonReporter: {fileName:'test-results/mutation/results.json'}
 };
