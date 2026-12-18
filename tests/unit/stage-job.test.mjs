@@ -26,9 +26,10 @@ test('isolated supervisors wrap browser and every archived stage, including the 
 });
 
 const options={encoding:'utf8',windowsHide:true,timeout:25000};
+// Default Node children already die with their parent on Windows. Exercise the outer job instead.
 const interruptedWorker=`
   const child=require('node:child_process').spawn(process.execPath,
-    ['-e','setTimeout(()=>{},30000)'],{stdio:'ignore',windowsHide:true});
+    ['-e','setTimeout(()=>{},30000)'],{stdio:'ignore',windowsHide:true,detached:true});
   child.unref();
   console.log(child.pid);
   process.exitCode=Number(process.argv[1]);
