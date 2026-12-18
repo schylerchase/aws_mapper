@@ -52,15 +52,18 @@ async function startup(browser,launcher,watch){
   return {launcher,page,dpi,...watch};
 }
 
+async function openDisplaySettings(page){
+  await page.getByRole('button',{name:'Expand sidebar',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+}
+
 async function chooseTheme(page,theme){
   console.log('Start screen',await page.evaluate(()=>({
     viewport:[innerWidth,innerHeight],sidebar:document.querySelector('.sidebar')?.className,
     visible:[...document.querySelectorAll('button')].filter(b=>b.getClientRects().length)
       .map(b=>b.id||b.ariaLabel).filter(Boolean).slice(0,30)
   })));
-  const expand=page.getByRole('button',{name:'Expand sidebar',exact:true});
-  if(await expand.isVisible())await expand.click();
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await openDisplaySettings(page);
   const button=page.locator('[data-theme-choice="'+theme+'"]');
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed','true');
@@ -245,7 +248,7 @@ async function withPortable(env,profile,work){
   assert.equal(hash(),PORTABLE_SHA256);
 }
 
-module.exports={withPortable,runSession,connect,readPortFile,shutdown,validateClose,recordClose};
+module.exports={withPortable,runSession,connect,readPortFile,shutdown,validateClose,recordClose,openDisplaySettings};
 
 async function main(){
   assert.equal(process.platform,'win32');
