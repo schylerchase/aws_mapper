@@ -1,28 +1,12 @@
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-Add-Type -TypeDefinition @'
+$windowCode=@'
 using System;
 using System.Runtime.InteropServices;
-public class MapperWindows {
+public partial class MapperWindows {
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
- [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, time; }
- [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
- [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
- public static string FocusBlock="no matching window";
- static bool Blocked(string reason) { FocusBlock=reason; return false; }
- public static bool CanRequestFocus(IntPtr window,uint expectedProcess) {
-   uint process;
-   var info=new LastInput { size=(uint)Marshal.SizeOf(typeof(LastInput)) };
-   if(!(GetWindowThreadProcessId(window,out process)!=0 && process==expectedProcess))return Blocked("owner mismatch");
-   if(!IsWindowEnabled(window))return Blocked("window disabled");
-   if(!IsWindowVisible(window))return Blocked("window hidden");
-   if(!GetLastInputInfo(ref info))return Blocked("input status unavailable");
-   bool idle=unchecked(Environment.TickCount-(int)info.time)>=2000;
-   FocusBlock=idle?"waiting for foreground":"recent input";
-   return idle;
- }
  delegate bool Visitor(IntPtr h, IntPtr arg);
  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,Visitor callback,IntPtr arg);
  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr child);
@@ -108,6 +92,8 @@ public class MapperWindows {
  }
 }
 '@
+$caption=Join-Path (Get-Location).Path 'tests\rc\caption-focus.cs'
+Add-Type -TypeDefinition ($windowCode+[Environment]::NewLine+[IO.File]::ReadAllText($caption))
 $auto=[System.Windows.Automation.AutomationElement]
 $tree=[System.Windows.Automation.TreeScope]
 $kind=$env:MAPPER_DIALOG
@@ -140,6 +126,7 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
   $until=[DateTime]::UtcNow.AddMilliseconds($timeoutMs)
   $requested=[IntPtr]::Zero
   $accepted=$false
+  $clicked=$false
   do {
     $verifyRequest=$false
     $owner.Refresh()
@@ -151,10 +138,23 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
     $main=Select-MapperWindow $windows $handle $child.ProcessId
     if($main){
       if($kind -in @('measure','clear')){return $main}
-      if([MapperWindows]::GetForegroundWindow() -eq $handle){return $main}
+      if([MapperWindows]::GetForegroundWindow() -eq $handle){
+        if ($env:MAPPER_EVIDENCE) {
+          "$kind requested=$($requested -ne [IntPtr]::Zero) accepted=$accepted caption=$clicked verified=True" |
+            Add-Content -LiteralPath (Join-Path $env:MAPPER_EVIDENCE 'focus.log')
+        }
+        return $main
+      }
       if($requested -eq [IntPtr]::Zero -and [MapperWindows]::CanRequestFocus($handle,$child.ProcessId)){
         $requested=$handle
+        $front=[MapperWindows]::GetForegroundWindow()
         $accepted=[MapperWindows]::SetForegroundWindow($handle)
+        $verifyRequest=$true
+        continue
+      }
+      if (!$accepted -and !$clicked -and $requested -eq $handle) {
+        $clicked=$true
+        [MapperWindows]::ClickCaption($handle,$child.ProcessId,$front)
         $verifyRequest=$true
         continue
       }
@@ -162,7 +162,7 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
     Start-Sleep -Milliseconds 100
   }while($verifyRequest -or [DateTime]::UtcNow -lt $until)
   $sent=$requested -ne [IntPtr]::Zero
-  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted. Block: $([MapperWindows]::FocusBlock). No input sent."
+  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted, caption: $clicked. Block: $([MapperWindows]::FocusBlock). No menu or dialog input sent."
 }
 function FindDialog {
   $until=[DateTime]::UtcNow.AddSeconds(14)
