@@ -199,40 +199,17 @@ test('preview jump links, control expansion and table pagination keep the report
 });
 
 
+// Covers: tests/support/compliance-navigation.cjs
 test('compliance summary, docs and each resource jump navigate to the displayed finding',async({page,context})=>{
+  const navigation=require('./support/compliance-navigation.cjs');
   await openDashboard(page,'compliance');
-  await page.locator('#compToggleSummary').click();
-  await expect(page.locator('#compExecSummary')).toBeVisible();
-  await page.locator('#compToggleSummary').click();
-  const header=page.locator('.comp-tier-header').first();
-  const state=await header.getAttribute('aria-expanded');
-  const tierItems=header.locator('xpath=../..').locator('.comp-resource-card');
-  await header.click();await expect(header).not.toHaveAttribute('aria-expanded',state);
-  await header.click();await expect(tierItems.first()).toBeVisible();
-  const docs=page.locator('.fr-docs:visible').first();
-  const url=await docs.getAttribute('href');
-  expect(new URL(url).protocol).toBe('https:');
-  await context.route('https://**/*',route=>route.fulfill({body:'Offline reference'}));
-  if(page.archived)await require('./rc/exe-inputs.cjs').verifyLink(page,docs,url);
-  else{
-    const [external]=await Promise.all([context.waitForEvent('page'),docs.click()]);
-    await expect(external).toHaveURL(url);
-    await external.close();
-  }
+  await test.step('Check the summary and finding documentation',()=>navigation.summaryAndDocs(page,context));
   const mapIds=await page.locator('#mapSvg .vpc-group').evaluateAll(nodes=>nodes.map(node=>node.dataset.vpcId));
-  for(const selector of ['.rc-jump','.comp-jump-btn','.comp-res-link']){
-    const view=selector==='.rc-jump'?'action':'table';
-    await page.locator('#compViewToggle button[data-view="'+view+'"]').click();
-    if(view==='action')await require('./support/deferred-cards.cjs').loadDeferredCards(page);
-    const viewBody=page.locator(view==='action'?'.comp-plan':'#compTbody');
-    await expect(viewBody).toBeVisible();
-    const link=page.locator(mapIds.map(id=>selector+'[data-rid="'+id+'"]:visible').join(',')).first();
-    const id=await link.getAttribute('data-rid');
-    await link.click();
-    await expect(page.locator('#udash')).toBeHidden();
-    await expect(page.locator('#detailPanel.open')).toContainText(id);
-    await page.locator('#dpClose').click();await openDashTab(page,'compliance');
-  }
+  expect(mapIds.length).toBeGreaterThan(0);
+  await test.step('Open a mapped VPC from the action plan',()=>navigation.fromPlan(page,mapIds));
+  const id=await test.step('Check both controls on the unfiltered finding and jump',()=>navigation.fromTable(page,mapIds));
+  expect(mapIds).toContain(id);
+  await test.step('Find the same VPC and open its resource link',()=>navigation.fromSearch(page,id));
 });
 
 
