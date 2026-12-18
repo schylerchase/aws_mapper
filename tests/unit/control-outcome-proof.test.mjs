@@ -71,9 +71,13 @@ function shiftedAssertions(){
 }
 
 // Covers: tests/support/control-outcomes-dashboards.cjs tests/support/compliance-navigation.cjs
-test('all seven Compliance controls need their own post-action steps even with shifted helper locations',()=>{
+test('all eight Compliance controls need their own post-action steps even with shifted helper locations',()=>{
   const actions=Object.fromEntries(complianceRules.flatMap(([, ,controls])=>controls.map(id=>[id,100])));
-  assert.equal(Object.keys(actions).length,7);
+  assert.deepEqual(Object.keys(actions).sort(),[
+    '#compToggleSummary','compliance/a.fr-docs','compliance/button.comp-jump-btn',
+    'compliance/button.comp-res-link','compliance/button.comp-tier-header',
+    'compliance/button.rc-jump','compliance/view/action','compliance/view/table'
+  ].sort());
   const verified=assertions=>controlOutcomes([],[
     {test:compliance,actions,assertions}
   ],{},complianceRules).every(result=>result.verified);
