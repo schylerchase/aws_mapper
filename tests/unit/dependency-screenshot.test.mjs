@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {dialogReference,pointerReference,frameDistances} from '../rc/dependency-screenshot.cjs';
+import {dialogReference,frameDistances} from '../rc/dependency-screenshot.cjs';
 
 const first={width:1,height:2,data:[255,0,0,255,0,0,0,255]};
 const second={width:1,height:2,data:[0,0,0,255,255,0,0,255]};
@@ -19,26 +19,11 @@ test('compare complete known text placements and reject dimension changes',async
   await assert.rejects(frameDistances([first,resized],decode),/size changed/);
 });
 
-// Covers: tests/rc/dependency-screenshot.cjs tests/rc/desktop-reference.json
-test('pointer references use the full original crop and cannot borrow the keyboard image',async t=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'pointer-ref-'));
-  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const info={snapshotPath:name=>path.join(root,name)};
-  const names=['dependency-map-highlight','dependency-map-highlight-alt'];
-  for(const name of names)fs.writeFileSync(info.snapshotPath(name),name);
-  const clip={x:547,y:407,width:694,height:133};
-  const page={archived:true,screenshot:async options=>{
-    assert.deepEqual(options,{clip,animations:'disabled'});
-    return Buffer.from('actual');
-  },evaluate:async(fn,images)=>{
-    if(fn!==frameDistances)return;
-    assert.deepEqual(images.map(x=>Buffer.from(x,'base64').toString()),['actual',...names]);
-    return [5000,0];
-  }};
-  assert.equal(await pointerReference(page,clip,info,key=>key),names[1]);
-  assert.equal(await pointerReference({},clip,info),'dependency-map-highlight.png');
-  fs.unlinkSync(info.snapshotPath(names[0]));
-  await assert.rejects(pointerReference(page,clip,info,key=>key),/ENOENT/);
+// Covers: tests/rc/desktop-reference.json tests/rc/dependency-screenshot.cjs
+test('mouse and keyboard have one approved dependency highlight',()=>{
+  const manifest=JSON.parse(fs.readFileSync('tests/rc/desktop-reference.json','utf8'));
+  assert.deepEqual(Object.keys(manifest).filter(key=>key.startsWith('dependency-map-')),['dependency-map-highlight']);
+  assert.equal(manifest['dependency-map-highlight'],'7d1901cd772436cda3d0f4ec22189fc200fd5119e2b810516bbe9e3fa6f7697a');
 });
 
 // Covers: tests/rc/dependency-screenshot.cjs

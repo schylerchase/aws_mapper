@@ -2925,10 +2925,13 @@ div.analysis-empty {border:1px solid var(--border);border-radius:8px;background:
 }
 
 /* Plain field lists used by individual resource records. */
-.res-node.is-selected > rect:first-child,.res-node:focus-visible > rect:first-child{
+/* Returning from the Dependencies dialog must paint the same focus ring for mouse and keyboard. */
+.res-node.is-selected > rect:first-child,
+.res-node:focus-visible > rect:first-child,
+.res-node.blast-glow-hard:focus > rect:first-child{
   stroke:var(--accent-cyan);stroke-width:2.5px;vector-effect:non-scaling-stroke
 }
-.res-node:focus-visible{outline:none}
+.res-node:focus-visible,.res-node.blast-glow-hard:focus{outline:none}
 
 .record-facts {
   display:grid;grid-template-columns:fit-content(38%) minmax(0,1fr);align-items:baseline;

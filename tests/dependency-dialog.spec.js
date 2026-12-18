@@ -2,7 +2,7 @@ const {test,expect}=require('./support/browser-test');
 const {sample,openSample,vpc,subnet}=require('./map-workflow-fixture.cjs');
 const {scopedProject,loadPlacementProject,subnets,ids}=require('./support/map-placement-truth.cjs');
 const {recordVisualComparison}=require('./support/placement-coverage.cjs');
-const {dialogReference,pointerReference}=require('./rc/dependency-screenshot.cjs');
+const {dialogReference}=require('./rc/dependency-screenshot.cjs');
 const {desktopReference}=require('./rc/desktop-reference.cjs');
 
 test.use({viewport:{width:1520,height:900},colorScheme:'dark',reducedMotion:'reduce'});
@@ -44,11 +44,7 @@ async function waitForMapPosition(page) {
   }));
 }
 
-async function verifyKeyboardHighlight(page,source,clip,info){
-  await page.mouse.move(0,0);
-  await page.keyboard.press('Tab');
-  await expect(source).not.toBeFocused();
-  await page.keyboard.press('Shift+Tab');
+async function verifyCardFocus(page,source){
   await expect(source).toBeFocused();
   await expect(source).toHaveCSS('outline-style','none');
   const card=source.locator(':scope > rect').first();
@@ -56,11 +52,19 @@ async function verifyKeyboardHighlight(page,source,clip,info){
   await expect(card).toHaveCSS('stroke',cyan);
   await expect(card).toHaveCSS('stroke-width','2.5px');
   await expect(card).toHaveCSS('vector-effect','non-scaling-stroke');
+}
+
+async function verifyHighlightInputs(page,source,clip,info){
+  const reference=page.archived?desktopReference('dependency-map-highlight',info):'dependency-map-highlight.png';
+  const compare=()=>expect(page).toHaveScreenshot(reference,{clip,maxDiffPixels:85,animations:'disabled'});
+  await compare();
+  await page.mouse.move(0,0);
+  await page.keyboard.press('Tab');
+  await expect(source).not.toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await verifyCardFocus(page,source);
   await verifyPaintedRing(page,source);
-  if(page.archived){
-    const reference=desktopReference('dependency-map-keyboard',info);
-    await expect(page).toHaveScreenshot(reference,{clip,maxDiffPixels:85,animations:'disabled'});
-  }
+  await compare();
 }
 
 async function verifyEastDependency(panel){
@@ -71,7 +75,7 @@ async function verifyEastDependency(panel){
   await expect(row.locator('.dep-id')).toHaveText(first);
 }
 
-// Covers: tests/rc/dependency-screenshot.cjs tests/rc/desktop-reference.json
+// Covers: src/styles/main.css tests/rc/dependency-screenshot.cjs tests/rc/desktop-reference.json
 test('highlight shows the security group beside the exact selected database placement',async({page},info)=>{
   const project=scopedProject();
   for(const [index,account] of project.accounts.entries()){
@@ -103,6 +107,8 @@ test('highlight shows the security group beside the exact selected database plac
   await expect(page.locator('.dep-related-node')).toHaveCount(0);
   await expect(page.locator('.res-node[data-id="'+ids.db+'"].blast-glow-hard')).toHaveCount(1);
   await waitForMapPosition(page);
+  await expect(source).toHaveClass(/\bblast-glow-hard\b/);
+  await verifyCardFocus(page,source);
   const ring=await verifyPaintedRing(page,source);
   const note=await annotation.boundingBox();
   expect(note.x+note.width<=ring.x || note.x>=ring.x+ring.width || note.y>=ring.y+ring.height || note.y+note.height<=ring.y).toBe(true);
@@ -110,12 +116,13 @@ test('highlight shows the security group beside the exact selected database plac
   if(process.platform==='win32'){
     const x=Math.floor(Math.min(note.x,ring.x))-4,y=Math.floor(Math.min(note.y,ring.y))-4;
     const clip={x,y,width:Math.ceil(Math.max(note.x+note.width,ring.x+ring.width))-x+4,height:Math.ceil(Math.max(note.y+note.height,ring.y+ring.height))-y+4};
-    await expect(source).toBeFocused();
-    const reference=await pointerReference(page,clip,info);
-    await expect(page).toHaveScreenshot(reference,{clip,maxDiffPixels:85,animations:'disabled'});
-    await verifyKeyboardHighlight(page,source,clip,info);
+    await verifyHighlightInputs(page,source,clip,info);
     await recordVisualComparison(info,'map/dependency-highlight');
   }
+  await page.evaluate(()=>window.setTheme('light'));
+  await expect(page.locator('html')).toHaveAttribute('data-theme','light');
+  await verifyCardFocus(page,source);
+  await verifyPaintedRing(page,source);
   await annotation.getByRole('button',{name:'Clear dependency highlights'}).click();
   await expect(annotation).toHaveCount(0);await expect(page.locator('.dep-selection-outline,.blast-glow-hard')).toHaveCount(0);
   await expect(source).toBeFocused();

@@ -25,24 +25,16 @@ async function frameDistances(images,decode){
   });
 }
 
-async function reviewedPair(page,info,key,capture,stage=desktopReference){
-  if(!page.archived)return key+'.png';
-  const names=[key,key+'-alt'].map(name=>stage(name,info));
+async function dialogReference(page,dialog,info,stage=desktopReference){
+  if(!page.archived)return 'dependency-dialog.png';
+  const names=['dependency-dialog','dependency-dialog-alt'].map(key=>stage(key,info));
   const files=names.map(name=>fs.readFileSync(info.snapshotPath(name)));
   await page.evaluate(async()=>{await document.fonts.ready;});
-  const image=await capture();
+  const image=await dialog.screenshot({animations:'disabled'});
   const scores=await page.evaluate(frameDistances,[image,...files].map(bytes=>bytes.toString('base64')));
   assert.ok(scores.length===2&&scores.every(n=>Number.isSafeInteger(n)&&n>=0));
   // The caller still runs the full Playwright comparison and original limit.
   return names[scores[1]<scores[0]?1:0];
 }
 
-function dialogReference(page,dialog,info,stage){
-  return reviewedPair(page,info,'dependency-dialog',()=>dialog.screenshot({animations:'disabled'}),stage);
-}
-
-function pointerReference(page,clip,info,stage){
-  return reviewedPair(page,info,'dependency-map-highlight',()=>page.screenshot({clip,animations:'disabled'}),stage);
-}
-
-module.exports={dialogReference,pointerReference,frameDistances};
+module.exports={dialogReference,frameDistances};
