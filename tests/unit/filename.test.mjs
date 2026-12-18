@@ -9,7 +9,10 @@ const fixture=String.raw`
 public partial class MapperWindows {
   static string scenario,content;
   static int writes,reads;
-  static IntPtr GetForegroundWindow(){return new IntPtr(scenario=="other"?77:22);}
+  static void RequireDialog(IntPtr dialog){
+    if(dialog.ToInt32()!=22 || scenario=="other")throw new Exception("Unowned dialog");
+  }
+  static bool IsControl(IntPtr dialog,IntPtr field){return scenario!="foreign";}
   static bool WritableEdit(IntPtr h){return scenario!="locked";}
   static IntPtr NameField(IntPtr h){return new IntPtr(scenario=="replaced"?88:33);}
   static uint GetWindowThreadProcessId(IntPtr h,out uint pid){
@@ -40,7 +43,7 @@ test('the real picker requires the exact stable path before Save and never retyp
   assert.match(dialog,/\[MapperWindows\]::Fill\(\[IntPtr\]\$dialog\.Current\.NativeWindowHandle,\$field,\$child\.ProcessId,\$target\)/);
   assert.doesNotMatch(dialog+file,/SendMessage\(field,258|SendMessage\(GetParent\(field\),40/);
   assert.equal((file.match(/SendMessage\(field,12,/g)||[]).length,1);
-  assert.match(file,/NameField\(dialog\)!=field \|\| GetForegroundWindow\(\)!=dialog/);
+  assert.match(file,/RequireDialog\(dialog\)[\s\S]*!IsControl\(dialog,field\)[\s\S]*NameField\(dialog\)!=field/);
   if(process.platform!=='win32')return;
   const script=[
     "$ErrorActionPreference='Stop'","Add-Type -TypeDefinition @'",'using System;',file,fixture,"'@",
@@ -50,6 +53,6 @@ test('the real picker requires the exact stable path before Save and never retyp
     {timeout:15000,windowsHide:true,encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
   assert.deepEqual(result.stdout.trim().split(/\r?\n/),[
-    'pass 1 2','blocked 0 0','blocked 0 0','blocked 0 0','blocked 0 0','blocked 1 0','blocked 1 2'
+    'pass 1 2','blocked 0 0','blocked 0 0','blocked 0 0','blocked 0 0','blocked 0 0','blocked 1 0','blocked 1 2'
   ]);
 });

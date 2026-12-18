@@ -5,8 +5,6 @@ using System;
 using System.Runtime.InteropServices;
 public partial class MapperWindows {
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
- [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
- [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
  delegate bool Visitor(IntPtr h, IntPtr arg);
  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,Visitor callback,IntPtr arg);
  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr child);
@@ -32,33 +30,15 @@ public partial class MapperWindows {
  }
  public static void Click(IntPtr window,int id,string label) {
    IntPtr button=GetDlgItem(window,id);
-   if(window!=GetForegroundWindow()||!IsWindowEnabled(button)||ButtonLabel(window,id)!=label)
+   RequireDialog(window);
+   if(!IsControl(window,button)||ButtonLabel(window,id)!=label)
      throw new Exception("Dialog action no longer valid");
    if(!PostMessage(button,245,IntPtr.Zero,IntPtr.Zero))throw new Exception("Button invocation failed");
  }
  public static void ConfirmTask(IntPtr window,int id) {
-   if(window!=GetForegroundWindow() || !PostMessage(window,1126,new IntPtr(id),IntPtr.Zero))
+   RequireDialog(window);
+   if(!PostMessage(window,1126,new IntPtr(id),IntPtr.Zero))
      throw new Exception("Cannot confirm the expected dialog");
- }
- [DllImport("user32.dll")] static extern IntPtr GetMenu(IntPtr window);
- [DllImport("user32.dll")] static extern IntPtr GetSubMenu(IntPtr menu,int index);
- [DllImport("user32.dll")] static extern uint GetMenuItemID(IntPtr menu,int index);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu,uint item,System.Text.StringBuilder text,int size,uint flags);
- [DllImport("user32.dll")] static extern void keybd_event(byte key,byte code,uint flags,UIntPtr info);
- public static bool OpenUpdate(IntPtr window) {
-   if(window!=GetForegroundWindow())throw new Exception("Mapper lost focus");
-   IntPtr menu=GetMenu(window);
-   if(menu==IntPtr.Zero){
-     keybd_event(18,56,0,UIntPtr.Zero);
-     keybd_event(18,56,2,UIntPtr.Zero);
-     return false;
-   }
-   var sub=GetSubMenu(menu,3);
-   var text=new System.Text.StringBuilder(256);
-   GetMenuString(sub,2,text,256,1024);
-   if(!text.ToString().Replace("&","").StartsWith("Check for Updates"))throw new Exception("Unexpected menu");
-   if(!PostMessage(window,273,new IntPtr(GetMenuItemID(sub,2)),IntPtr.Zero))throw new Exception("Cannot choose update");
-   return true;
  }
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowLong(IntPtr h,int index);
  static bool WritableEdit(IntPtr h) {
@@ -82,174 +62,119 @@ public partial class MapperWindows {
  }
 }
 '@
-$helpers=foreach($name in 'window-focus.cs','filename.cs'){
+$helpers=foreach($name in 'owned-window.cs','filename.cs'){
   [IO.File]::ReadAllText((Join-Path (Get-Location).Path "tests\rc\$name"))
 }
 Add-Type -TypeDefinition ((@($windowCode)+$helpers) -join [Environment]::NewLine)
 $auto=[System.Windows.Automation.AutomationElement]
 $tree=[System.Windows.Automation.TreeScope]
 $kind=$env:MAPPER_DIALOG
-# Startup can take long enough for the user to return after the stage-level idle check.
-if($kind -eq 'update'){ & (Join-Path (Get-Location).Path 'tests\rc\idle.ps1') }
+if($kind -eq 'update-ready'){ & (Join-Path (Get-Location).Path 'tests\rc\idle.ps1') }
 $child=Get-CimInstance Win32_Process -Filter ("ParentProcessId="+[int]$env:MAPPER_LAUNCHER+" AND Name='AWS Network Mapper.exe'")
 if(!$child -or @($child).Count -ne 1){throw 'Expected one child of tested portable launcher'}
+if($child.ProcessId -ne [int]$env:MAPPER_CHILD_PID -or $child.ExecutablePath -ne $env:MAPPER_BINARY){
+  throw 'Wrong Mapper child'
+}
 if($kind -eq 'measure'){
   if((Get-FileHash -LiteralPath $child.ExecutablePath -Algorithm SHA256).Hash -ne $env:MAPPER_CHILD){throw 'Wrong application'}
   $asar=Join-Path (Split-Path -LiteralPath $child.ExecutablePath) 'resources\app.asar'
   if((Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash -ne $env:MAPPER_ASAR){throw 'Wrong app.asar'}
 }
-$owner=Get-Process -Id $child.ProcessId
-$filter=New-Object System.Windows.Automation.PropertyCondition($auto::ProcessIdProperty,[int]$child.ProcessId)
-function OwnedWindows {
-  $auto::RootElement.FindAll($tree::Children,$filter)
-}
-Add-Type -AssemblyName Microsoft.VisualBasic
-function Request-MapperActivation([int]$processId){
-  [Microsoft.VisualBasic.Interaction]::AppActivate($processId)
-}
-function Select-MapperWindow($windows,[IntPtr]$handle,[int]$expectedProcess){
-  if($handle -eq [IntPtr]::Zero){return}
-  $matchesByHandle=@($windows | Where-Object {
-    $_.Current.ProcessId -eq $expectedProcess -and
-    $_.Current.ClassName -like 'Chrome_WidgetWin*' -and
-    !$_.Current.IsOffscreen -and
-    [IntPtr]$_.Current.NativeWindowHandle -eq $handle
-  })
-  if($matchesByHandle.Count -eq 1){return $matchesByHandle[0]}
-}
-function Wait-MapperWindow([int]$timeoutMs=4000){
-  $until=[DateTime]::UtcNow.AddMilliseconds($timeoutMs)
-  $requested=[IntPtr]::Zero
-  $accepted=$false
-  $activated=$false
-  do {
-    $verifyRequest=$false
-    $owner.Refresh()
-    if($owner.HasExited){throw "Mapper exited during $kind"}
-    $handle=$owner.MainWindowHandle
-    if($requested -ne [IntPtr]::Zero -and $handle -ne $requested){throw 'Mapper window changed during focus request'}
-    $windows=@(OwnedWindows)
-    if($windows | Where-Object {$_.Current.ClassName -eq '#32770'}){throw 'Unexpected native dialog'}
-    $main=Select-MapperWindow $windows $handle $child.ProcessId
-    if($main){
-      if($kind -in @('measure','clear')){return $main}
-      if([MapperWindows]::GetForegroundWindow() -eq $handle){
-        if ($env:MAPPER_EVIDENCE) {
-          "$kind requested=$($requested -ne [IntPtr]::Zero) accepted=$accepted activated=$activated verified=True" |
-            Add-Content -LiteralPath (Join-Path $env:MAPPER_EVIDENCE 'focus.log')
-        }
-        return $main
-      }
-      if($requested -eq [IntPtr]::Zero -and [MapperWindows]::CanRequestFocus($handle,$child.ProcessId)){
-        $requested=$handle
-        $front=[MapperWindows]::GetForegroundWindow()
-        [MapperWindows]::VerifyIdle($handle,$child.ProcessId,$front)
-        $accepted=[MapperWindows]::SetForegroundWindow($handle)
-        $verifyRequest=$true
-        continue
-      }
-      if(!$accepted -and !$activated -and $requested -eq $handle){
-        $visible=@($windows | Where-Object { !$_.Current.IsOffscreen -and $_.Current.NativeWindowHandle })
-        if($visible.Count -ne 1){throw 'Ambiguous Mapper activation target'}
-        [MapperWindows]::VerifyIdle($handle,$child.ProcessId,$front)
-        $activated=$true
-        Request-MapperActivation $child.ProcessId
-        $verifyRequest=$true
-        continue
-      }
-    }
+$main=[IntPtr]([int64]$env:MAPPER_WINDOW)
+[MapperWindows]::Bind($main,$child.ProcessId)
+function Wait-Ready {
+  $watch=[Diagnostics.Stopwatch]::StartNew()
+  do{
+    if([MapperWindows]::Ready()){return}
     Start-Sleep -Milliseconds 100
-  }while($verifyRequest -or [DateTime]::UtcNow -lt $until)
-  $sent=$requested -ne [IntPtr]::Zero
-  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted, activated: $activated. Block: $([MapperWindows]::FocusBlock). No menu or dialog input sent."
+  }while($watch.ElapsedMilliseconds -lt 2500)
+  throw 'Mapper still blocked by a dialog'
 }
-function FindDialog {
-  if($kind -eq 'save'){
-    . (Join-Path (Get-Location).Path 'tests\rc\export-dialog.ps1')
-    return Find-ExportDialog
-  }
-  $until=[DateTime]::UtcNow.AddSeconds(14)
+if($kind -in @('ready','update-ready','measure','clear')){
+  Wait-Ready
+  if($kind -in @('measure','clear')){[MapperWindows]::GetDpiForWindow($main)}
+  exit 0
+}
+$expected=@{
+  update='Updating AWS Mapper'
+  folder='Select AWS Export Folder'
+  open='Open Project'
+  cancel='Open Project'
+  overwrite='Save Project'
+  save='Export'
+}
+if(!$expected.ContainsKey($kind)){throw 'Unknown dialog action'}
+function FindDialog([string]$title,[IntPtr]$previous=[IntPtr]::Zero){
+  $watch=[Diagnostics.Stopwatch]::StartNew()
   do {
-    $handle=[MapperWindows]::GetForegroundWindow()
+    $handle=[MapperWindows]::SelectDialog($title,$previous)
     if($handle -ne [IntPtr]::Zero){
       $item=$auto::FromHandle($handle)
-      if($item.Current.ProcessId -eq $child.ProcessId -and $item.Current.ClassName -eq '#32770'){return $item}
+      ConfirmOwner $item
+      if($item.Current.Name -cne $title){throw 'Dialog title differs from its window'}
+      return $item
     }
     Start-Sleep -Milliseconds 100
-  }while([DateTime]::UtcNow -lt $until)
-  $classes=OwnedWindows | ForEach-Object {$_.Current.ClassName}
-  throw "No owned $kind dialog. App windows: $classes; foreground belongs to app: $($item.Current.ProcessId -eq $child.ProcessId)"
+  }while($watch.ElapsedMilliseconds -lt 14000)
+  throw "No owned Mapper dialog for $kind ($title)"
 }
-function ConfirmFocus($win){
-  if([MapperWindows]::GetForegroundWindow() -ne [IntPtr]$win.Current.NativeWindowHandle){
-    throw "Mapper lost focus during $kind on $($win.Current.ClassName). Input stopped."
+function ConfirmOwner($win){
+  if($win.Current.ProcessId -ne $child.ProcessId -or $win.Current.ClassName -ne '#32770'){throw 'Wrong dialog owner'}
+  [MapperWindows]::RequireDialog([IntPtr]$win.Current.NativeWindowHandle)
+}
+function DialogText($win){
+  $items=$win.FindAll($tree::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  ($items | ForEach-Object {$_.Current.Name}) -join ' '
+}
+function Get-DialogAction($win,$label){
+  $cond=New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+  $buttons=@($win.FindAll($tree::Descendants,$cond) | Where-Object {
+    $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and $_.Current.Name -match $label
+  })
+  if($buttons.Count -gt 1){throw 'Ambiguous dialog button'}
+  if(!$buttons.Count){return}
+  $button=$buttons[0]
+  if($button.Current.ProcessId -ne $child.ProcessId -or !$button.Current.IsEnabled){throw 'Invalid dialog button'}
+  $action=$null
+  if($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$action)){
+    return $action
   }
-  if($win.Current.ProcessId -ne $child.ProcessId){throw 'Different process owns the dialog'}
 }
 function InvokeButton($win,$id){
-  $cond=New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
   $label=if($id -eq 2){'^Cancel$'}elseif($id -eq 6){'^Yes$'}elseif($kind -eq 'folder'){'^(Select Folder|Open)$'}
     elseif($kind -eq 'update'){'^OK$'}elseif($kind -eq 'open'){'^Open$'}else{'^Save$'}
   $window=[IntPtr]$win.Current.NativeWindowHandle
+  $action=Get-DialogAction $win $label
+  if($action){
+    ConfirmOwner $win
+    $action.Invoke()
+    return
+  }
   $title=[MapperWindows]::ButtonLabel($window,$id)
   if(!$title){
     Start-Sleep -Milliseconds 450
-    ConfirmFocus $win
+    ConfirmOwner $win
     $title=[MapperWindows]::ButtonLabel($window,$id)
   }
   if($title -match $label){
-    ConfirmFocus $win
+    ConfirmOwner $win
     [MapperWindows]::Click($window,$id,$title)
     return
   }
-  $buttons=@($win.FindAll($tree::Descendants,$cond) | Where-Object {
-    $_.Current.IsEnabled -and $_.Current.Name -match $label
-  })
-  if($buttons.Count -ne 1){
-    $names=$win.FindAll($tree::Descendants,$cond) | Where-Object {$_.Current.AutomationId -in @('1','2','6')} | ForEach-Object {$_.Current.Name}
-    $task=($id -eq 6 -and $kind -eq 'overwrite') -or ($id -eq 1 -and $kind -eq 'update')
-    if($task -and !$buttons.Count){
-      ConfirmFocus $win
-      [MapperWindows]::ConfirmTask($window,$id)
-      return
-    }
-    throw "Expected action $label for $kind, found $($buttons.Count). Standard labels: $title $names"
+  $task=($id -eq 6 -and $kind -eq 'overwrite') -or ($id -eq 1 -and $kind -eq 'update')
+  if($task -and !$title){
+    ConfirmOwner $win
+    [MapperWindows]::ConfirmTask($window,$id)
+    return
   }
-  $button=$buttons[0]
-  ConfirmFocus $win
-  $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  throw "Expected action $label for $kind. Standard label: $title"
 }
-if($kind -eq 'focus'){
-  ConfirmFocus (Wait-MapperWindow -timeoutMs 12000)
-  exit 0
-}
-if($kind -eq 'measure' -or $kind -eq 'clear'){
-  $main=Wait-MapperWindow
-  [MapperWindows]::GetDpiForWindow([IntPtr]$main.Current.NativeWindowHandle)
-  exit 0
-}
+$dialog=FindDialog ($expected[$kind])
+if($kind -eq 'cancel'){InvokeButton $dialog 2;Wait-Ready;exit 0}
 if($kind -eq 'update'){
-  $main=Wait-MapperWindow
-  ConfirmFocus $main
-  Add-Type -AssemblyName System.Windows.Forms
-  if(![MapperWindows]::OpenUpdate([IntPtr]$main.Current.NativeWindowHandle)){
-    foreach($key in @('{RIGHT}','{RIGHT}','{RIGHT}','{DOWN}','{END}','{ENTER}')){
-      Start-Sleep -Milliseconds 300
-      $focused=$auto::FromHandle([MapperWindows]::GetForegroundWindow())
-      if($focused.Current.ProcessId -ne $child.ProcessId){throw 'Mapper lost menu focus'}
-      [System.Windows.Forms.SendKeys]::SendWait($key)
-    }
-  }
-}
-$dialog=FindDialog
-ConfirmFocus $dialog
-if($kind -eq 'cancel'){InvokeButton $dialog 2;exit 0}
-if($kind -eq 'update'){
-  if($dialog.Current.Name -ne 'Updating AWS Mapper'){throw 'Wrong update dialog'}
-  $label=$dialog.FindAll($tree::Descendants,[System.Windows.Automation.Condition]::TrueCondition) |
-    ForEach-Object {$_.Current.Name}
-  if(($label -join ' ') -notmatch 'portable copy.*replace the EXE'){throw 'Wrong portable update message'}
+  if((DialogText $dialog) -notmatch 'portable copy.*replace the EXE'){throw 'Wrong portable update message'}
   InvokeButton $dialog 1
+  Wait-Ready
   exit 0
 }
 $target=[IO.Path]::GetFullPath($env:MAPPER_TARGET)
@@ -269,17 +194,17 @@ function Select-NamePattern($items){
 function SetNameField {
   $deadline=[DateTime]::UtcNow.AddSeconds(6)
   do {
-    ConfirmFocus $dialog
+    ConfirmOwner $dialog
     $field=[MapperWindows]::NameField([IntPtr]$dialog.Current.NativeWindowHandle)
     if($field -ne [IntPtr]::Zero){
-      ConfirmFocus $dialog
+      ConfirmOwner $dialog
       [MapperWindows]::Fill([IntPtr]$dialog.Current.NativeWindowHandle,$field,$child.ProcessId,$target)
       return
     }
     $edits=$dialog.FindAll($tree::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-    $value=Select-NamePattern $edits
+    $value=Select-NamePattern @($edits | Where-Object {$_.Current.ProcessId -eq $child.ProcessId})
     if($value){
-      ConfirmFocus $dialog
+      ConfirmOwner $dialog
       $value.SetValue($target)
       if($value.Current.Value -ne $target){throw 'Picker value differs'}
       return
@@ -290,12 +215,14 @@ function SetNameField {
   throw "Missing name field in $kind dialog: $([MapperWindows]::Fields) $classes"
 }
 SetNameField
+$dialogHandle=[IntPtr]$dialog.Current.NativeWindowHandle
 InvokeButton $dialog 1
 if($kind -eq 'overwrite'){
   Start-Sleep -Milliseconds 500
-  $confirm=FindDialog
-  if($confirm.Current.Name -notmatch 'Confirm Save As'){throw 'Missing overwrite prompt'}
+  $confirm=FindDialog 'Confirm Save As' ([IntPtr]$dialogHandle)
+  if((DialogText $confirm) -notmatch 'reopened\.awsmap'){throw 'Wrong overwrite prompt'}
   if([IO.Path]::GetFileName($target) -ne 'reopened.awsmap'){throw 'Unexpected overwrite target'}
   if((Get-Content -LiteralPath $target -Raw) -cne 'x'){throw 'Unexpected overwrite contents'}
   InvokeButton $confirm 6
 }
+Wait-Ready

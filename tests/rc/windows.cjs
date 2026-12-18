@@ -6,10 +6,15 @@ const assert=require('node:assert/strict');
 const {expect}=require('@playwright/test');
 const script=fs.readFileSync(path.join(__dirname,'dialog.ps1'),'utf8');
 
-async function native(launcher,kind,file=''){
+async function native(target,kind,file=''){
+  const {launcher,child,binary,handle}=target;
+  assert.equal(launcher.exitCode,null,'Launcher no longer running');
+  assert.ok(Number.isSafeInteger(child)&&child>0&&path.isAbsolute(binary));
+  assert.match(handle,/^[1-9]\d*$/);
   const env={...process.env,MAPPER_LAUNCHER:String(launcher.pid),MAPPER_DIALOG:kind,
+    MAPPER_WINDOW:handle,MAPPER_CHILD_PID:String(child),MAPPER_BINARY:binary,
     MAPPER_TARGET:file?path.resolve(file):''};
-  const timeout=kind==='update'?1800000:25000;
+  const timeout=kind==='update-ready'?1800000:25000;
   const options={env,timeout,windowsHide:true,maxBuffer:65536};
   const {stdout}=await promisify(execFile)('powershell.exe',
     ['-NoProfile','-NonInteractive','-Command',script],options).catch(e=>{
@@ -23,21 +28,10 @@ async function native(launcher,kind,file=''){
 }
 
 async function dialog(session,action,kind,file){
-  const {page,launcher}=session;
-  if(kind==='update'){
-    await action();
-    await native(launcher,kind,file);
-  }else{
-    // CDP can emulate page focus even when the Windows desktop is elsewhere.
-    await native(launcher,'focus');
-    if(kind==='save'){
-      await action();
-      await native(launcher,kind,file);
-    }else{
-      await Promise.all([action(),native(launcher,kind,file)]);
-    }
-  }
-  await page.waitForFunction(()=>document.hasFocus(),null,{timeout:10000});
+  const {target}=session;
+  await native(target,kind==='update'?'update-ready':'ready');
+  await action();
+  await native(target,kind,file);
   session.check();
 }
 

@@ -6,6 +6,8 @@ const {once}=require('node:events');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {chromium,expect}=require('@playwright/test');
 const {monitor}=require('./watch.cjs');
+const {attachMain}=require('./exe-windows.cjs');
+const {bindTarget}=require('./native-target.cjs');
 const {validateClose,recordClose}=require('./exit-timing.cjs');
 const {native,dialog,save,openProject}=require('./windows.cjs');
 const {themes,formats,expected,sequence,verifyFile}=require('./truth.cjs');
@@ -36,7 +38,7 @@ async function connect(launcher,file,client=chromium){
   throw Error('No private automation port');
 }
 
-async function startup(browser,launcher,watch){
+async function startup(browser,launcher,watch,main,env){
   const context=browser.contexts()[0];
   const page=context.pages()[0]||await context.waitForEvent('page',{timeout:20000});
   page.setDefaultTimeout(18000);
@@ -46,10 +48,11 @@ async function startup(browser,launcher,watch){
   await expect(page.locator('#landingDash')).toBeVisible({timeout:20000});
   assert.equal(await page.evaluate(()=>window.electronAPI?.isElectron),true);
   assert.equal(await page.locator('.brand-ver').first().textContent(),'v'+PORTABLE_VERSION);
-  const dpi=await native(launcher,'measure');
+  const target=await bindTarget(launcher,page,main,env);
+  const dpi=await native(target,'measure');
   await sleep(6500);
   await watch.review(page);
-  return {launcher,page,dpi,...watch};
+  return {target,page,dpi,...watch};
 }
 
 async function openDisplaySettings(page){
@@ -165,9 +168,9 @@ async function checkMaps(s,theme,evidence){
 }
 
 async function exercise(s,theme,evidence){
-  const {page,launcher,dpi}=s;
+  const {page,target,dpi}=s;
   if(theme==='light'){
-    await dialog(s,async()=>page.bringToFront(),'update');
+    await dialog(s,target.update,'update');
     evidence.flags.push('update-menu');
     await importFolder(s);
     await chooseTheme(page,'light');
@@ -186,7 +189,7 @@ async function exercise(s,theme,evidence){
   await reports(s,theme,evidence);
   await checkMaps(s,theme,evidence);
   await s.review(page);
-  assert.equal(await native(launcher,'clear'),dpi);
+  assert.equal(await native(target,'clear'),dpi);
 }
 
 async function runSession(start,...cleanup){
@@ -212,14 +215,23 @@ async function waitForExit(launcher,exited,session,before){
   assert.equal(launcher.exitCode,0,'Portable launcher did not exit cleanly');
 }
 
+async function closeWithin(operation,ms=15000){
+  let timer;
+  const deadline=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(Error('Timed out closing Mapper automation')),ms);
+  });
+  try{await Promise.race([operation,deadline]);}
+  finally{clearTimeout(timer);}
+}
+
 async function shutdown(browser,launcher,exited,session){
   await runSession(async()=>{
     if(!browser)return;
     if(session)assert.ok(!session.page.isClosed(),'Packaged window closed before verified shutdown');
     for(const page of browser.contexts()[0]?.pages()||[]){
-      if(page!==session?.page)await page.close();
+      if(page!==session?.page)await closeWithin(page.close());
     }
-    await browser.close();
+    await closeWithin(browser.close());
     await waitForExit(launcher,exited,session,Date.now());
   },async()=>{
     if(launcher.pid&&launcher.exitCode===null&&launcher.signalCode===null){
@@ -234,21 +246,23 @@ async function withPortable(env,profile,work){
   const portFile=path.join(profile,'DevToolsActivePort');
   fs.rmSync(portFile,{force:true});
   const launcher=spawn(EXE,['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
-    '--user-data-dir='+profile],{env,stdio:['ignore','pipe','pipe']});
+    '--inspect=127.0.0.1:0','--user-data-dir='+profile],{env,stdio:['ignore','pipe','pipe']});
   const watch=monitor(launcher);
   const exited=once(launcher,'close');
-  let browser;
+  let browser,main;
   await runSession(async()=>{
-    ({browser}=await connect(launcher,portFile));
-    const session=await startup(browser,launcher,watch);
+    const connection=await connect(launcher,portFile);
+    browser=connection.browser;
+    main=await attachMain(launcher,connection.renderer);
+    const session=await startup(browser,launcher,watch,main,env);
     await work(session);
     await session.review(session.page);
-  },()=>shutdown(browser,launcher,exited));
+  },()=>main?.close(),()=>shutdown(browser,launcher,exited));
   watch.check();
   assert.equal(hash(),PORTABLE_SHA256);
 }
 
-module.exports={withPortable,runSession,connect,readPortFile,shutdown,validateClose,recordClose,openDisplaySettings};
+module.exports={withPortable,runSession,connect,readPortFile,shutdown,closeWithin,validateClose,recordClose,openDisplaySettings};
 
 async function main(){
   assert.equal(process.platform,'win32');

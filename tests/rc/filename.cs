@@ -1,12 +1,13 @@
 // Compiled in the same helper as dialog.ps1. Never send global keystrokes to a picker.
 public partial class MapperWindows {
  static void VerifyField(IntPtr dialog,IntPtr field,uint expected) {
+   RequireDialog(dialog);
    uint pid;
    if(dialog==IntPtr.Zero || field==IntPtr.Zero || expected==0 ||
       GetWindowThreadProcessId(dialog,out pid)==0 || pid!=expected ||
       GetWindowThreadProcessId(field,out pid)==0 || pid!=expected ||
-      !WritableEdit(field) || NameField(dialog)!=field || GetForegroundWindow()!=dialog)
-     throw new Exception("Filename control or foreground owner changed");
+      !IsControl(dialog,field) || !WritableEdit(field) || NameField(dialog)!=field)
+     throw new Exception("Filename control or owner changed");
  }
 
  static void VerifyName(IntPtr dialog,IntPtr field,uint expected,string target) {
