@@ -51,3 +51,37 @@ test('Highlight requires the selected database, its exact group and painted pixe
   const wrong=actual.map(step=>({...step,text:step.text.replace('East application access','West application access')}));
   assert.equal(verified(wrong),false);
 });
+
+const compliance='dashboard-report-controls.spec.js / compliance summary, docs and each resource jump navigate to the displayed finding';
+const complianceRules=require('../support/control-outcomes-dashboards.cjs').filter(([name])=>name===compliance);
+const complianceSteps=[
+  'Compliance summary is visible','Finding documentation matches its link',
+  'Mapped VPC matches the jump button','Mapped VPC matches the resource link',
+  'Mapped VPC matches the action plan','Compliance view selected: action',
+  'Compliance view selected: table','Compliance tier closes','Compliance tier reopens'
+];
+
+function shiftedAssertions(){
+  const file=resolve('tests/support/compliance-navigation.cjs');
+  const steps=complianceSteps.map((title,index)=>({
+    category:'test.step',title,steps:[{category:'expect',startTime:new Date(110+index),
+      duration:1,location:{file,line:900+index}}]
+  }));
+  return captureSteps({steps});
+}
+
+// Covers: tests/support/control-outcomes-dashboards.cjs tests/support/compliance-navigation.cjs
+test('all seven Compliance controls need their own post-action steps even with shifted helper locations',()=>{
+  const actions=Object.fromEntries(complianceRules.flatMap(([, ,controls])=>controls.map(id=>[id,100])));
+  assert.equal(Object.keys(actions).length,7);
+  const verified=assertions=>controlOutcomes([],[
+    {test:compliance,actions,assertions}
+  ],{},complianceRules).every(result=>result.verified);
+  const all=shiftedAssertions();
+  assert.equal(verified(all),true);
+  for(const required of all){
+    assert.equal(verified(all.filter(item=>item!==required)),false);
+    assert.equal(verified(all.map(item=>item===required?{...item,after:90}:item)),false);
+    assert.equal(verified(all.map(item=>item===required?{...item,parents:['different control']}:item)),false);
+  }
+});

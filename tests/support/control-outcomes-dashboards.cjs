@@ -67,11 +67,14 @@ module.exports=[
     ["Muted findings disappear from active results and reappear with their muted state.",["#compShowMuted"],"expect(tr).toHaveClass(/muted/)"]
   ]),
   ...scenario("dashboard-report-controls.spec.js / compliance summary, docs and each resource jump navigate to the displayed finding",[
-    ["Executive Summary shows the active finding severity score panel.",["#compToggleSummary"],"expect(page.locator('#compExecSummary')).toBeVisible()"],
-    ["The documentation link opens its displayed external destination.",["compliance/a.fr-docs"],"expect(external).toHaveURL(url)"],
-    ["Resource and map navigation open details containing the chosen finding resource ID.",["compliance/button.comp-jump-btn","compliance/button.comp-res-link","compliance/button.rc-jump"],"expect(page.locator('#detailPanel.open')).toContainText(id)"],
-    ["Action Plan and Table expose the matching layout and its resource actions.",["compliance/view/action","compliance/view/table"],"expect(viewBody).toBeVisible()"],
-    ["The tier disclosure hides its resource group and restores it.",["compliance/button.comp-tier-header"],"expect(tierItems.first()).toBeVisible()"]
+    ["Executive Summary shows the active finding severity score panel.",["#compToggleSummary"],"step:Compliance summary is visible"],
+    ["The documentation link opens its displayed external destination.",["compliance/a.fr-docs"],"step:Finding documentation matches its link"],
+    ["Jump opens the finding's exact VPC.",["compliance/button.comp-jump-btn"],"step:Mapped VPC matches the jump button"],
+    ["The resource link opens the finding's exact VPC.",["compliance/button.comp-res-link"],"step:Mapped VPC matches the resource link"],
+    ["The action plan opens the finding's exact VPC.",["compliance/button.rc-jump"],"step:Mapped VPC matches the action plan"],
+    ["Action Plan exposes the matching layout.",["compliance/view/action"],"step:Compliance view selected: action"],
+    ["Table exposes the matching layout.",["compliance/view/table"],"step:Compliance view selected: table"],
+    ["The tier disclosure hides its resource group and restores it.",["compliance/button.comp-tier-header"],["step:Compliance tier closes","step:Compliance tier reopens"]]
   ]),
   ...scenario("dashboard-control-outcomes.spec.js / rule results paging and CSV preserve scoped synthetic rows",[
     ["Rule results shows the labelled decisions, pages to the last row and returns to the first page.",["compliance/view/rules","compliance/rules/next"],["toHaveText(\"pg-100\")","toHaveText(\"pg-000\")"]],

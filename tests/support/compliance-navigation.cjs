@@ -1,16 +1,25 @@
-const {expect}=require('@playwright/test');
+const {test,expect}=require('@playwright/test');
 const {openDashTab}=require('../helpers');
 const {loadDeferredCards}=require('./deferred-cards.cjs');
 
 async function summaryAndDocs(page,context){
   await page.locator('#compToggleSummary').click();
-  await expect(page.locator('#compExecSummary')).toBeVisible();
+  await test.step('Compliance summary is visible',async()=>{
+    await expect(page.locator('#compExecSummary')).toBeVisible();
+  });
   await page.locator('#compToggleSummary').click();
   const header=page.locator('.comp-tier-header').first();
   const state=await header.getAttribute('aria-expanded');
   const tierItems=header.locator('xpath=../..').locator('.comp-resource-card');
-  await header.click();await expect(header).not.toHaveAttribute('aria-expanded',state);
-  await header.click();await expect(tierItems.first()).toBeVisible();
+  await header.click();
+  await test.step('Compliance tier closes',async()=>{
+    await expect(header).not.toHaveAttribute('aria-expanded',state);
+    await expect(tierItems.first()).toBeHidden();
+  });
+  await header.click();
+  await test.step('Compliance tier reopens',async()=>{
+    await expect(tierItems.first()).toBeVisible();
+  });
   const docs=page.locator('.fr-docs:visible').first();
   const url=await docs.getAttribute('href');
   expect(new URL(url).protocol).toBe('https:');
@@ -18,7 +27,9 @@ async function summaryAndDocs(page,context){
   if(page.archived)await require('../rc/exe-inputs.cjs').verifyLink(page,docs,url);
   else{
     const [external]=await Promise.all([context.waitForEvent('page'),docs.click()]);
-    await expect(external).toHaveURL(url);
+    await test.step('Finding documentation matches its link',async()=>{
+      await expect(external).toHaveURL(url);
+    });
     await external.close();
   }
 }
@@ -26,19 +37,23 @@ async function summaryAndDocs(page,context){
 async function selectView(page,view){
   const toggle=page.locator('#compViewToggle button[data-view="'+view+'"]');
   await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed','true');
   const viewBody=page.locator(view==='action'?'.comp-plan':'#compTbody');
-  await expect(viewBody).toBeVisible();
+  await test.step('Compliance view selected: '+view,async()=>{
+    await expect(toggle).toHaveAttribute('aria-pressed','true');
+    await expect(viewBody).toBeVisible();
+  });
   return viewBody;
 }
 
-async function follow(page,link,id){
+async function follow(page,link,id,origin){
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute('data-rid',id);
   await link.click();
-  await expect(page.locator('#udash')).toBeHidden();
-  await expect(page.locator('#detailPanel.open')).toContainText(id);
-  await expect(page.locator('#detailPanel.open #dpSub [data-copy]')).toHaveAttribute('data-copy',id);
+  await test.step('Mapped VPC matches '+origin,async()=>{
+    await expect(page.locator('#udash')).toBeHidden();
+    await expect(page.locator('#detailPanel.open')).toContainText(id);
+    await expect(page.locator('#detailPanel.open #dpSub [data-copy]')).toHaveAttribute('data-copy',id);
+  });
   await page.locator('#dpClose').click();
   await expect(page.locator('#detailPanel.open')).toHaveCount(0);
 }
@@ -50,7 +65,7 @@ async function fromPlan(page,mapIds){
   await expect(link).toBeVisible();
   const id=await link.getAttribute('data-rid');
   expect(mapIds).toContain(id);
-  await follow(page,link,id);
+  await follow(page,link,id,'the action plan');
   await openDashTab(page,'compliance');
 }
 
@@ -90,7 +105,7 @@ async function fromTable(page,mapIds){
   await expect(row.locator('.comp-res-link')).toBeVisible();
   await expect(row.locator('.comp-res-link')).toHaveAttribute('data-rid',id);
   await expect(row.locator('.comp-jump-btn')).toHaveAttribute('data-rid',id);
-  await follow(page,row.locator('.comp-jump-btn'),id);
+  await follow(page,row.locator('.comp-jump-btn'),id,'the jump button');
   await openDashTab(page,'compliance');
   return id;
 }
@@ -105,7 +120,7 @@ async function fromSearch(page,id){
   await expect(page.locator('#compTbody')).toHaveAttribute('aria-busy','false');
   const row=page.locator('#compTbody tr[data-resource="'+id+'"]').first();
   await expect(row).toBeVisible();
-  await follow(page,row.locator('.comp-res-link'),id);
+  await follow(page,row.locator('.comp-res-link'),id,'the resource link');
 }
 
 module.exports={summaryAndDocs,fromPlan,fromTable,fromSearch};
