@@ -37,6 +37,11 @@ function isFailure(row){
   return row.status!=='expected'||row.result?.length!==1||row.result[0].status!=='passed';
 }
 
+function repeatedFailures(rows,previousIds){
+  const known=new Set(previousIds);
+  return rows.filter(row=>known.has(row.id)&&isFailure(row)).length;
+}
+
 function previous(current,files){
   const failed=new Set(),known=new Set();
   for(const item of fs.readdirSync(path.dirname(current),{withFileTypes:true})){
@@ -118,10 +123,10 @@ function run(){
   const status=execute(nonce,workers,{replay:true,selected:true,report:'replay.json'});
   const report=read('replay.json');
   const rows=saveResults(report,'test-results/exe-replay');
-  const repeats=rows.filter(r=>plan.failed.includes(r.id)&&r.status!=='expected').length;
+  const repeats=repeatedFailures(rows,plan.failed);
   assert.equal(status,0,'EXE replay failed. Repeated failures: '+repeats+'. Full run stopped.');
   console.log('RC_REPLAY '+JSON.stringify(verifyReplay(plan,report,files,nonce,workers)));
 }
 
 if(require.main===module)run();
-module.exports={previous,selectTests,verifyReplay};
+module.exports={previous,selectTests,verifyReplay,repeatedFailures};

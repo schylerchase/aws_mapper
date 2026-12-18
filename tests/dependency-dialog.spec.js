@@ -2,7 +2,7 @@ const {test,expect}=require('./support/browser-test');
 const {sample,openSample,vpc,subnet}=require('./map-workflow-fixture.cjs');
 const {scopedProject,loadPlacementProject,subnets,ids}=require('./support/map-placement-truth.cjs');
 const {recordVisualComparison}=require('./support/placement-coverage.cjs');
-const {dialogReference}=require('./rc/dependency-screenshot.cjs');
+const {dialogReference,pointerReference}=require('./rc/dependency-screenshot.cjs');
 const {desktopReference}=require('./rc/desktop-reference.cjs');
 
 test.use({viewport:{width:1520,height:900},colorScheme:'dark',reducedMotion:'reduce'});
@@ -42,6 +42,25 @@ async function waitForMapPosition(page) {
     }
     tick();
   }));
+}
+
+async function verifyKeyboardHighlight(page,source,clip,info){
+  await page.mouse.move(0,0);
+  await page.keyboard.press('Tab');
+  await expect(source).not.toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(source).toBeFocused();
+  await expect(source).toHaveCSS('outline-style','none');
+  const card=source.locator(':scope > rect').first();
+  const cyan=await page.locator('.dep-selection-outline').evaluate(el=>getComputedStyle(el).borderTopColor);
+  await expect(card).toHaveCSS('stroke',cyan);
+  await expect(card).toHaveCSS('stroke-width','2.5px');
+  await expect(card).toHaveCSS('vector-effect','non-scaling-stroke');
+  await verifyPaintedRing(page,source);
+  if(page.archived){
+    const reference=desktopReference('dependency-map-keyboard',info);
+    await expect(page).toHaveScreenshot(reference,{clip,maxDiffPixels:85,animations:'disabled'});
+  }
 }
 
 async function verifyEastDependency(panel){
@@ -91,8 +110,10 @@ test('highlight shows the security group beside the exact selected database plac
   if(process.platform==='win32'){
     const x=Math.floor(Math.min(note.x,ring.x))-4,y=Math.floor(Math.min(note.y,ring.y))-4;
     const clip={x,y,width:Math.ceil(Math.max(note.x+note.width,ring.x+ring.width))-x+4,height:Math.ceil(Math.max(note.y+note.height,ring.y+ring.height))-y+4};
-    const reference=page.archived?desktopReference('dependency-map-highlight',info):'dependency-map-highlight.png';
+    await expect(source).toBeFocused();
+    const reference=await pointerReference(page,clip,info);
     await expect(page).toHaveScreenshot(reference,{clip,maxDiffPixels:85,animations:'disabled'});
+    await verifyKeyboardHighlight(page,source,clip,info);
     await recordVisualComparison(info,'map/dependency-highlight');
   }
   await annotation.getByRole('button',{name:'Clear dependency highlights'}).click();

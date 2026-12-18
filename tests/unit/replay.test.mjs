@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {previous,selectTests,verifyReplay} from '../rc/replay.cjs';
+import {previous,selectTests,verifyReplay,repeatedFailures} from '../rc/replay.cjs';
 import {saveResults} from '../rc/exe-ui.cjs';
 import Progress from '../rc/progress.cjs';
 const source=file=>fs.readFileSync('tests/rc/'+file,'utf8').replaceAll('\r\n','\n');
@@ -19,6 +19,23 @@ function job(t){
     return dir;
   };
 }
+
+// Covers: tests/rc/replay.cjs
+test('the replay summary counts one actual repeat, excluding interrupted and unstarted cases',()=>{
+  const rows=specs.slice(0,65).map(({id},i)=>{
+    if(i===0)return {id,status:'unexpected',result:[{status:'failed'}]};
+    if(i<=22)return {id,status:'skipped',result:[{status:'interrupted'}]};
+    if(i<=48)return {id,status:'skipped',result:[]};
+    return {id,status:'expected',result:[{status:'passed'}]};
+  });
+  const prior=rows.map(row=>row.id);
+  rows.push({id:'new',status:'unexpected',result:[{status:'failed'}]});
+  assert.equal(repeatedFailures(rows,prior),1);
+  rows[0].result=[{status:'interrupted'}];
+  assert.equal(repeatedFailures(rows,prior),0);
+  rows[0].result=[{status:'timedOut'}];
+  assert.equal(repeatedFailures(rows,prior),1);
+});
 
 // Covers: tests/rc/replay.cjs tests/rc/qualify.cjs
 test('a failed stage blocks unchanged inputs even after another full run and repacking',t=>{

@@ -18,23 +18,31 @@ async function frameDistances(images,decode){
   }
   const [actual,...references]=await Promise.all(images.map(decode||pixels));
   return references.map(ref=>{
-    if(ref.width!==actual.width||ref.height!==actual.height)throw Error('Dependency dialog size changed');
+    if(ref.width!==actual.width||ref.height!==actual.height)throw Error('Dependency image size changed');
     let difference=0;
     for(let i=0;i<actual.data.length;i++)difference+=Math.abs(ref.data[i]-actual.data[i]);
     return difference;
   });
 }
 
-async function dialogReference(page,dialog,info,stage=desktopReference){
-  if(!page.archived)return 'dependency-dialog.png';
-  const names=['dependency-dialog','dependency-dialog-alt'].map(key=>stage(key,info));
+async function reviewedPair(page,info,key,capture,stage=desktopReference){
+  if(!page.archived)return key+'.png';
+  const names=[key,key+'-alt'].map(name=>stage(name,info));
   const files=names.map(name=>fs.readFileSync(info.snapshotPath(name)));
   await page.evaluate(async()=>{await document.fonts.ready;});
-  const image=await dialog.screenshot({animations:'disabled'});
+  const image=await capture();
   const scores=await page.evaluate(frameDistances,[image,...files].map(bytes=>bytes.toString('base64')));
   assert.ok(scores.length===2&&scores.every(n=>Number.isSafeInteger(n)&&n>=0));
   // The caller still runs the full Playwright comparison and original limit.
   return names[scores[1]<scores[0]?1:0];
 }
 
-module.exports={dialogReference,frameDistances};
+function dialogReference(page,dialog,info,stage){
+  return reviewedPair(page,info,'dependency-dialog',()=>dialog.screenshot({animations:'disabled'}),stage);
+}
+
+function pointerReference(page,clip,info,stage){
+  return reviewedPair(page,info,'dependency-map-highlight',()=>page.screenshot({clip,animations:'disabled'}),stage);
+}
+
+module.exports={dialogReference,pointerReference,frameDistances};
