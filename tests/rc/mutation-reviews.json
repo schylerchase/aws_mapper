@@ -1,1 +1,47 @@
-[]
+[
+  {
+    "key": "_rptBuildXlsxAppSummary@772:16/ArrayDeclaration/a15267839182369a776db5b7b0da19d3ce777a60d4a1638c3086d2bf9a64657c",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "The extra string has no row, column or URL. It has no cell in this worksheet, and _xlsxAddSheet writes a link only for an existing cell with a URL. The saved links and rows are unchanged."
+  },
+  {
+    "key": "_rptBuildXlsxAppSummary@776:8/ConditionalExpression/af3f95838eff2c07c313a1c6a56fcb6bccb6a38028af2c0b9c74a41874bde993",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "Removing the guard queues entries for empty URLs. _xlsxAddSheet checks lk.url again before setting the link or style. Saved cells with and without URLs were checked."
+  },
+  {
+    "key": "resourceKey@33:44/StringLiteral/dd94bb963186453e418b15f3ff9729d60ab6c774eef4ed78d6d35a51cdcf76d2",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "For a global service the region component is a single constant for every row. This private key is compared only within one service, so switching that constant preserves all groups and counts."
+  },
+  {
+    "key": "reportCount@58:59/StringLiteral/30fdbf75e6573bb267223a219a8c282d68fdc07e097482297957c8ed4ebf4961",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "The default all filter is converted to an empty owner on the next line. Defaulting to the empty string passes that same owner to mapCollectionState, including partial and empty inventories."
+  },
+  {
+    "key": "durationMinutes@2:28/StringLiteral/9bf6d3ed038b4db2970caa6abea6b643a9985095fa1ebcb93ceb2164ed92e0fd",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "The fallback is used only for null or undefined input. Both the empty string and the injected phrase fail the anchored duration pattern and return null, preserving unknown time."
+  },
+  {
+    "key": "_rptFilterByAccount@782:26/ConditionalExpression/53a1dd8c9b2b07cd5031087f1207ad5d4b886c6c5740b7002120fa8d83721888",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "When label equals acctId, every match by label already passes the direct ID check. For a different label the original condition is true. Removing this check only adds a lookup."
+  },
+  {
+    "key": "_rptFilterByAccount@780:46/ArrayDeclaration/5c9c56e567ee1af84773ebebc33a45e4c64363d09801c8b45bc2788019dbf72c",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "The fallback only runs with no loaded contexts. _rptAccountLabel then returns the selected ID, so hasUniqueLabel short-circuits and the extra string cannot select any rows."
+  },
+  {
+    "key": "_rptScopedAppRows@915:82/ArrayDeclaration/698679ff1b9ebac18f4c3a0582ebc5d46484556051251dfe6038c290c13305de",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "Without loaded contexts the inserted string has no visible property. The predicate requires visible to be exactly false, so the extra value cannot hide an unmatched application."
+  },
+  {
+    "key": "_rptScopedAppRows@920:7/EqualityOperator/8e9d87d133b3368fe324cc114d0a5c242ba607d684aaec3576d098a7afaab233",
+    "reviewer": "Codex (source and NASA evidence review)",
+    "reason": "The accumulator starts at low and can advance only to a listed tier. The priority list has unique strings. A tie therefore returns the same tier for either comparison."
+  }
+]

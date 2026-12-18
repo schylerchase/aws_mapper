@@ -210,6 +210,30 @@ test('all accounts and omitted filters use the full evidence for empty collectio
   assert.equal(reportCount(ctx,'instances',[],'b'),'Unknown');
 });
 
+test('a missing scope never inherits a user label or collapses with a literal placeholder',()=>{
+  // Include the observed injected fallback as an adversarial imported label.
+  const labels=['Unknown','unassigned','N/A','Stryker was here!'];
+  for(const label of labels){
+    globalThis.window={_loadedContexts:[{accountId:'a',accountLabel:label}]};
+    const named={account:label};
+    assert.deepEqual(_rptFilterByAccount([{},named],'a'),[named]);
+    for(const field of ['_accountId','_region']){
+      const instances=[{InstanceId:'i'},{InstanceId:'i',[field]:label}];
+      assert.deepEqual(uniqueMapInventory({instances}).instances,instances,field);
+    }
+    for(const field of ['OwnerId','Region']){
+      const peer={VpcPeeringConnectionId:'pcx',RequesterVpcInfo:{VpcId:'a'},AccepterVpcInfo:{VpcId:'b'}};
+      const peerings=[peer,{...peer,RequesterVpcInfo:{VpcId:'a',[field]:label}}];
+      assert.deepEqual(uniqueMapInventory({peerings}).peerings,peerings,field);
+    }
+  }
+});
+
+test('blank or unclassified resource tiers never override the default application tier',()=>{
+  globalThis.window={_appRegistry:[{name:'App'}],_matchAppResources:()=>[{}, {tier:''},{tier:'unrated'}]};
+  assert.equal(_rptScopedAppRows('all')[0].tier,'low');
+});
+
 test('account names require unambiguous visible context, including an ID reused as a label',()=>{
   globalThis.window={};
   assert.deepEqual(_rptVisibleContexts(),[]);

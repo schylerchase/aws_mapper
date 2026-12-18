@@ -51,6 +51,8 @@ test('an unreviewed edit blocks qualification even if the survivor count stays t
   }
   const review = {key,reviewer:'QA',reason:'Both strings produce an unknown duration.'};
   assert.deepEqual(approvedKeys([review]),[key]);
+  assert.throws(()=>matchReviews([], [review]),/Review every new survivor/);
+  assert.throws(()=>matchReviews([key], []),/Review every new survivor/);
   assert.throws(()=>approvedKeys([{...review,reason:' '}]));
   assert.throws(()=>approvedKeys([{...review,reviewer:''}]));
   assert.throws(()=>approvedKeys([review,review]));
