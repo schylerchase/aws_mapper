@@ -41,7 +41,7 @@ test('the update helper waits out renewed activity before identifying Mapper and
   const ps=source('dialog.ps1');
   assert.match(ps,/if\(\$kind -eq 'update'\)\{\s*& .*idle\.ps1'\)\s*\}\s*\$child=Get-CimInstance/);
   assert.match(ps,/function Wait-MapperWindow\(\[int\]\$timeoutMs=4000\)/);
-  assert.match(source('caption-focus.cs'),/elapsed<FocusIdleMs\)return Blocked\("recent input/);
+  assert.match(source('window-focus.cs'),/elapsed<FocusIdleMs\)return Blocked\("recent input/);
   assert.match(source('windows.cjs'),/timeout=kind==='update'\?1800000:25000/);
 });
 
@@ -138,13 +138,10 @@ class MapperWindows {
   static [IntPtr] $front
   static [bool] $idle
   static [int] $requests
-  static [int] $clicks
-  static [string] $caption
-  static [void] ClickCaption([IntPtr]$handle,[int]$expected,[IntPtr]$front){
+  static [int] $activations
+  static [string] $activation
+  static [void] VerifyIdle([IntPtr]$handle,[int]$expected,[IntPtr]$front){
     if($front -ne [MapperWindows]::front -or ![MapperWindows]::CanRequestFocus($handle,$expected)){throw 'Unsafe target'}
-    [MapperWindows]::clicks++
-    if([MapperWindows]::caption -eq 'accept'){[MapperWindows]::front=$handle}
-    if([MapperWindows]::caption -eq 'covered'){throw 'Covered window'}
   }
   static [string] $response
   static [object] $owner
@@ -153,6 +150,7 @@ class MapperWindows {
     [MapperWindows]::requests++
     if([MapperWindows]::response -eq 'accept'){[MapperWindows]::front=$window}
     if([MapperWindows]::response -eq 'replace'){[MapperWindows]::owner.MainWindowHandle=[IntPtr]33}
+    if([MapperWindows]::response -eq 'other'){[MapperWindows]::front=[IntPtr]66;return $false}
     if([MapperWindows]::response -eq 'busy'){[MapperWindows]::idle=$false;return $false}
     return [MapperWindows]::response -ne 'deny'
   }
@@ -166,6 +164,12 @@ $child=[pscustomobject]@{ProcessId=44}
 $owner=[pscustomobject]@{MainWindowHandle=[IntPtr]22;HasExited=$false}
 $owner | Add-Member ScriptMethod Refresh {}
 function OwnedWindows { $script:windows }
+function Request-MapperActivation([int]$processId){
+  if($processId -ne 44){throw 'Wrong process'}
+  [MapperWindows]::activations++
+  if([MapperWindows]::activation -eq 'accept'){[MapperWindows]::front=[IntPtr]22}
+  if([MapperWindows]::activation -eq 'deny'){throw 'Activation denied'}
+}
 function ExpectFailure([string]$reason) {
   try { $null=Wait-MapperWindow 350 }
   catch { if($_.Exception.Message -match $reason){return}; throw }
@@ -176,17 +180,17 @@ function ExpectFailure([string]$reason) {
 const focusScenarios=String.raw`
 $active=[pscustomobject]@{Current=@{ProcessId=44;ClassName='Chrome_WidgetWin_1';NativeWindowHandle=22;IsOffscreen=$false}}
 $other=[pscustomobject]@{Current=@{ProcessId=44;ClassName='Chrome_WidgetWin_1';NativeWindowHandle=33;IsOffscreen=$false}}
-$script:windows=@($other,$active)
+$script:windows=@($active)
 [MapperWindows]::owner=$owner
 [MapperWindows]::requests=0
 [MapperWindows]::front=[IntPtr]33
 [MapperWindows]::idle=$false
 ExpectFailure 'No menu or dialog input sent'
-if([MapperWindows]::requests -ne 0 -or [MapperWindows]::clicks){throw 'Requested focus during user input'}
+if([MapperWindows]::requests -ne 0 -or [MapperWindows]::activations){throw 'Requested focus during user input'}
 [MapperWindows]::idle=$true
 [MapperWindows]::response='deny'
 ExpectFailure 'No menu or dialog input sent'
-if([MapperWindows]::requests -ne 1 -or [MapperWindows]::clicks -ne 1){throw 'Repeated focus or caption request'}
+if([MapperWindows]::requests -ne 1 -or [MapperWindows]::activations -ne 1){throw 'Repeated focus or activation request'}
 [MapperWindows]::response='unchanged'
 ExpectFailure 'accepted: True'
 if([MapperWindows]::requests -ne 2){throw 'Blind retry or no request'}
@@ -198,31 +202,37 @@ $kind='focus'
 $script:windows+=@([pscustomobject]@{Current=@{ClassName='#32770'}})
 ExpectFailure 'Unexpected native dialog'
 if([MapperWindows]::requests -ne 3){throw 'Focus requested over a modal'}
-$script:windows=@($other,$active)
+$script:windows=@($active)
 [MapperWindows]::response='replace'
 ExpectFailure 'window changed'
-if([MapperWindows]::clicks -ne 1){throw 'Clicked after an accepted request, dialog or changed handle'}
+if([MapperWindows]::activations -ne 1){throw 'Activated after accepted request, dialog or changed handle'}
 $owner.MainWindowHandle=[IntPtr]22
 [MapperWindows]::response='busy'
 ExpectFailure 'Unsafe target'
 [MapperWindows]::idle=$true
 [MapperWindows]::response='deny'
-[MapperWindows]::caption='covered'
-ExpectFailure 'Covered window'
-[MapperWindows]::caption='accept'
-if((Wait-MapperWindow 350) -ne $active -or [MapperWindows]::clicks -ne 3){throw 'Caption activation was not verified'}
+$script:windows=@($other,$active)
+ExpectFailure 'Ambiguous'
+$script:windows=@($active)
+[MapperWindows]::response='other'
+ExpectFailure 'Unsafe target'
+[MapperWindows]::response='deny'
+[MapperWindows]::activation='deny'
+ExpectFailure 'Activation denied'
+[MapperWindows]::activation='accept'
+if((Wait-MapperWindow 350) -ne $active -or [MapperWindows]::activations -ne 3){throw 'Process activation was not verified'}
 `;
 
-// Covers: tests/rc/dialog.ps1 tests/rc/caption-focus.cs
+// Covers: tests/rc/dialog.ps1 tests/rc/window-focus.cs
 test('focus request stays with one verified main window until Windows confirms activation',()=>{
   const ps=source('dialog.ps1');
   const logic=ps.slice(ps.indexOf('function Select-MapperWindow'),ps.indexOf('function FindDialog'));
   assert.match(logic,/CanRequestFocus\(\$handle,\$child\.ProcessId\)[\s\S]*::SetForegroundWindow\(\$handle\)/);
   assert.doesNotMatch(logic,/\.SetFocus\(\)/);
   assert.doesNotMatch(logic,/\$handle=\[MapperWindows\]::GetForegroundWindow/);
-  assert.equal((logic.match(/::ClickCaption\(/g)||[]).length,1);
-  assert.match(logic,/!\$accepted -and !\$clicked -and \$requested -eq \$handle[\s\S]*\$clicked=\$true\s+\[MapperWindows\]::ClickCaption\(\$handle,\$child.ProcessId,\$front\)/);
-  assert.match(source('caption-focus.cs'),/GetWindowThreadProcessId\(window,out process\)!=0 && process==expectedProcess/);
+  assert.equal((logic.match(/Request-MapperActivation \$child\.ProcessId/g)||[]).length,1);
+  assert.match(logic,/!\$accepted -and !\$activated -and \$requested -eq \$handle[\s\S]*::VerifyIdle\(\$handle,\$child\.ProcessId,\$front\)\s+\$activated=\$true\s+Request-MapperActivation/);
+  assert.match(source('window-focus.cs'),/GetWindowThreadProcessId\(window,out process\)!=0 && process==expectedProcess/);
   if(process.platform!=='win32')return;
   const script=desktopFixture+logic+focusScenarios;
   const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
@@ -230,15 +240,14 @@ test('focus request stays with one verified main window until Windows confirms a
   assert.equal(run.status,0,run.stderr);
 });
 
-// Covers: tests/rc/dialog.ps1 tests/rc/caption-focus.cs
+// Covers: tests/rc/dialog.ps1 tests/rc/window-focus.cs
 test('the native focus guard compiles in Windows PowerShell and rejects an invalid handle',()=>{
   const ps=source('dialog.ps1');
   const preamble=ps.slice(0,ps.indexOf('$auto=['));
-  const guard=source('caption-focus.cs');
+  const guard=source('window-focus.cs');
   assert.match(guard,/GetLastInputInfo\(ref info\)[\s\S]*unchecked\(Environment.TickCount-\(int\)info.time\)[\s\S]*elapsed<FocusIdleMs/);
-  assert.match(guard,/CheckDesktop\(foreground\);\s+if\(!CanRequestFocus\(window,pid\)\)throw[\s\S]*VerifyIdle\(window,pid,foreground\);\s+if\(!SetCursorPos\(target/);
-  assert.match(guard,/WindowFromPoint\(point\) != window[\s\S]*hit.ToInt32\(\) == HTCAPTION/);
-  assert.match(guard,/!IsCaption\(window,target\)[\s\S]*owner!=pid[\s\S]*!CursorAt\(target\)[\s\S]*WindowFromPoint\(target\)!=window[\s\S]*SendInput\(2,click/);
+  assert.match(guard,/CheckDesktop\(foreground\);\s+if\(!CanRequestFocus\(window,pid\)\)throw/);
+  assert.match(guard,/GetForegroundWindow\(\)!=foreground[\s\S]*GetAsyncKeyState\(key\)<0/);
   assert.doesNotMatch(guard,/AttachThreadInput|SystemParametersInfo|keybd_event/);
   if(process.platform!=='win32')return;
   const script=preamble+'\nif([MapperWindows]::CanRequestFocus([IntPtr]::Zero,0)){throw "Invalid window accepted"}'+

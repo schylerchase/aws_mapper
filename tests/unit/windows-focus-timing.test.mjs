@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 
 const read=file=>readFileSync('tests/rc/'+file,'utf8').replaceAll('\r\n','\n');
 const dialog=read('dialog.ps1');
-const guard=read('caption-focus.cs');
+const guard=read('window-focus.cs');
 
 function section(source,start,end){
   const first=source.indexOf(start),last=source.indexOf(end,first);
@@ -21,7 +21,7 @@ public class MapperWindows {
   struct LastInput { public uint size,time; }
   static class Environment { public const int TickCount=500; }
   public static DateTime Now=DateTime.UtcNow;
-  public static int Idle,RequestedAt,ClickedAt,Requests,Clicks;
+  public static int Idle,RequestedAt,ActivatedAt,Requests,Activations;
   public static IntPtr Front=new IntPtr(33);
   public static string Change="";
   static uint GetWindowThreadProcessId(IntPtr window,out uint pid){
@@ -41,12 +41,11 @@ public class MapperWindows {
     RequestedAt=Idle;
     return false;
   }
-  public static void ClickCaption(IntPtr window,uint pid,IntPtr front){
-    if(Change=="recent input")Idle=1;
-    VerifyIdle(window,pid,front);
-    ClickedAt=Idle;
-    Clicks++;
-    Front=window;
+  public static void Activate(int expected){
+    if(expected!=44)throw new Exception("Wrong process");
+    ActivatedAt=Idle;
+    Activations++;
+    Front=new IntPtr(22);
   }
 `;
 
@@ -55,6 +54,7 @@ $kind='focus'
 $child=[pscustomobject]@{ProcessId=44}
 $owner=[pscustomobject]@{MainWindowHandle=[IntPtr]22;HasExited=$false}
 $owner | Add-Member ScriptMethod Refresh {}
+function Request-MapperActivation([int]$processId){[MapperWindows]::Activate($processId)}
 function OwnedWindows {
   [pscustomobject]@{Current=@{ProcessId=44;ClassName='Chrome_WidgetWin_1';NativeWindowHandle=22;IsOffscreen=$false}}
 }
@@ -65,7 +65,7 @@ function Start-Sleep([int]$Milliseconds){
 }
 $script:limit=[MapperWindows]::Now.AddSeconds(15)
 Open-AfterFocus
-'{0} {1} {2} {3}' -f [MapperWindows]::RequestedAt,[MapperWindows]::ClickedAt,[MapperWindows]::Requests,[MapperWindows]::Clicks
+'{0} {1} {2} {3}' -f [MapperWindows]::RequestedAt,[MapperWindows]::ActivatedAt,[MapperWindows]::Requests,[MapperWindows]::Activations
 [MapperWindows]::Idle=0
 $start=[MapperWindows]::Now
 Open-AfterFocus
@@ -78,7 +78,8 @@ foreach($ms in 0,2000,9999,10000,10001){
 foreach($reason in 'recent input','owner mismatch','input status unavailable'){
   [MapperWindows]::Idle=10000
   [MapperWindows]::Change=$reason
-  try{[MapperWindows]::ClickCaption([IntPtr]22,44,[MapperWindows]::Front);throw 'Unsafe click'}
+  if($reason -eq 'recent input'){[MapperWindows]::Idle=1}
+  try{[MapperWindows]::VerifyIdle([IntPtr]22,44,[MapperWindows]::Front);throw 'Unsafe activation'}
   catch{if($_.Exception.Message -notmatch $reason){throw}}
   $reason
 }
@@ -89,13 +90,13 @@ $script:busy=$true
 $script:limit=[MapperWindows]::Now.AddSeconds(15)
 try{Open-AfterFocus;throw 'Activated on busy desktop'}
 catch{if($_.Exception.Message -notmatch 'recent input'){throw}}
-if([MapperWindows]::Requests -ne 1 -or [MapperWindows]::Clicks -ne 1){throw 'Repeated input'}
+if([MapperWindows]::Requests -ne 1 -or [MapperWindows]::Activations -ne 1){throw 'Repeated input'}
 'timeout without input'
 `;
 
 function probe(){
-  const code=[fixture,section(guard,' public static string FocusBlock',' const uint WM_NCHITTEST'),
-    section(guard,' static void VerifyIdle',' static void ActivateCaption'),'}'].join('\n');
+  const code=[fixture,section(guard,' public static string FocusBlock',' [StructLayout(LayoutKind.Sequential)] struct Rect'),
+    guard.slice(guard.indexOf(' public static void VerifyIdle'))].join('\n');
   assert.doesNotMatch(code,/DllImport|SendInput|SetCursorPos/);
   const wait=section(dialog,'function Select-MapperWindow','function FindDialog')
     .replaceAll('[DateTime]::UtcNow','[MapperWindows]::Now');
@@ -105,8 +106,8 @@ function probe(){
     'function Open-AfterFocus {',focus,'}}',desktop].join('\n');
 }
 
-// Covers: tests/rc/dialog.ps1 tests/rc/caption-focus.cs
-test('second launch waits for the whole idle interval before a single denied request and caption fallback',()=>{
+// Covers: tests/rc/dialog.ps1 tests/rc/window-focus.cs
+test('second launch waits for the whole idle interval before a single denied request and process activation',()=>{
   const script=probe();
   if(process.platform!=='win32'){
     assert.match(script,/ConfirmFocus \(Wait-MapperWindow -timeoutMs 12000\)/);

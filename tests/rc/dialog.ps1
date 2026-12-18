@@ -82,7 +82,7 @@ public partial class MapperWindows {
  }
 }
 '@
-$helpers=foreach($name in 'caption-focus.cs','filename.cs'){
+$helpers=foreach($name in 'window-focus.cs','filename.cs'){
   [IO.File]::ReadAllText((Join-Path (Get-Location).Path "tests\rc\$name"))
 }
 Add-Type -TypeDefinition ((@($windowCode)+$helpers) -join [Environment]::NewLine)
@@ -91,9 +91,8 @@ $tree=[System.Windows.Automation.TreeScope]
 $kind=$env:MAPPER_DIALOG
 # Startup can take long enough for the user to return after the stage-level idle check.
 if($kind -eq 'update'){ & (Join-Path (Get-Location).Path 'tests\rc\idle.ps1') }
-$child=Get-CimInstance Win32_Process -Filter ("ParentProcessId="+[int]$env:MAPPER_LAUNCHER+" AND Name='AWS Network Mapper.exe'") |
-  Select-Object -First 1
-if(!$child){throw 'Missing child of tested portable launcher'}
+$child=Get-CimInstance Win32_Process -Filter ("ParentProcessId="+[int]$env:MAPPER_LAUNCHER+" AND Name='AWS Network Mapper.exe'")
+if(!$child -or @($child).Count -ne 1){throw 'Expected one child of tested portable launcher'}
 if($kind -eq 'measure'){
   if((Get-FileHash -LiteralPath $child.ExecutablePath -Algorithm SHA256).Hash -ne $env:MAPPER_CHILD){throw 'Wrong application'}
   $asar=Join-Path (Split-Path -LiteralPath $child.ExecutablePath) 'resources\app.asar'
@@ -103,6 +102,10 @@ $owner=Get-Process -Id $child.ProcessId
 $filter=New-Object System.Windows.Automation.PropertyCondition($auto::ProcessIdProperty,[int]$child.ProcessId)
 function OwnedWindows {
   $auto::RootElement.FindAll($tree::Children,$filter)
+}
+Add-Type -AssemblyName Microsoft.VisualBasic
+function Request-MapperActivation([int]$processId){
+  [Microsoft.VisualBasic.Interaction]::AppActivate($processId)
 }
 function Select-MapperWindow($windows,[IntPtr]$handle,[int]$expectedProcess){
   if($handle -eq [IntPtr]::Zero){return}
@@ -118,7 +121,7 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
   $until=[DateTime]::UtcNow.AddMilliseconds($timeoutMs)
   $requested=[IntPtr]::Zero
   $accepted=$false
-  $clicked=$false
+  $activated=$false
   do {
     $verifyRequest=$false
     $owner.Refresh()
@@ -132,7 +135,7 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
       if($kind -in @('measure','clear')){return $main}
       if([MapperWindows]::GetForegroundWindow() -eq $handle){
         if ($env:MAPPER_EVIDENCE) {
-          "$kind requested=$($requested -ne [IntPtr]::Zero) accepted=$accepted raised=$([MapperWindows]::RaisedCaption) caption=$clicked verified=True" |
+          "$kind requested=$($requested -ne [IntPtr]::Zero) accepted=$accepted activated=$activated verified=True" |
             Add-Content -LiteralPath (Join-Path $env:MAPPER_EVIDENCE 'focus.log')
         }
         return $main
@@ -140,13 +143,17 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
       if($requested -eq [IntPtr]::Zero -and [MapperWindows]::CanRequestFocus($handle,$child.ProcessId)){
         $requested=$handle
         $front=[MapperWindows]::GetForegroundWindow()
+        [MapperWindows]::VerifyIdle($handle,$child.ProcessId,$front)
         $accepted=[MapperWindows]::SetForegroundWindow($handle)
         $verifyRequest=$true
         continue
       }
-      if (!$accepted -and !$clicked -and $requested -eq $handle) {
-        $clicked=$true
-        [MapperWindows]::ClickCaption($handle,$child.ProcessId,$front)
+      if(!$accepted -and !$activated -and $requested -eq $handle){
+        $visible=@($windows | Where-Object { !$_.Current.IsOffscreen -and $_.Current.NativeWindowHandle })
+        if($visible.Count -ne 1){throw 'Ambiguous Mapper activation target'}
+        [MapperWindows]::VerifyIdle($handle,$child.ProcessId,$front)
+        $activated=$true
+        Request-MapperActivation $child.ProcessId
         $verifyRequest=$true
         continue
       }
@@ -154,7 +161,7 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
     Start-Sleep -Milliseconds 100
   }while($verifyRequest -or [DateTime]::UtcNow -lt $until)
   $sent=$requested -ne [IntPtr]::Zero
-  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted, caption: $clicked. Block: $([MapperWindows]::FocusBlock). No menu or dialog input sent."
+  throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted, activated: $activated. Block: $([MapperWindows]::FocusBlock). No menu or dialog input sent."
 }
 function FindDialog {
   if($kind -eq 'save'){
