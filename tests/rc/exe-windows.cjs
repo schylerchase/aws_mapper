@@ -227,17 +227,23 @@ function watchWritesInMain(){
   return {toString:()=> '()=>('+watchWrites.toString()+')(process.mainModule.require("fs").promises,globalThis.mapperTest)'};
 }
 
-async function reserveClipboard(session){
+async function reserveClipboard(session,{
+  directory='test-results',platform=process.platform,mkdir=fs.mkdirSync,delay=sleep
+}={}){
   if(session.releaseClipboard)return;
-  const lock=path.resolve('test-results','exe-clipboard.lock');
+  const lock=path.resolve(directory,'exe-clipboard.lock');
+  let denials=0;
   for(let i=0;i<300;i++){
     try{
-      fs.mkdirSync(lock);
+      mkdir(lock);
       session.releaseClipboard=()=>fs.rmdirSync(lock);
       return;
     }catch(error){
-      if(error.code!=='EEXIST')throw error;
-      await sleep(100);
+      // Windows can deny creation while the previous lock is pending deletion.
+      if(platform==='win32'&&error.code==='EPERM'){
+        if(++denials>10||i===299)throw error;
+      }else if(error.code!=='EEXIST')throw error;
+      await delay(100);
     }
   }
   throw Error('Clipboard busy');
@@ -281,4 +287,4 @@ async function configureWindows(session){
   page.archived=session;
 }
 
-module.exports={detachInspector,grantClipboard,watchWrites,attachMain,configureWindows,selectedFile,completedFile};
+module.exports={detachInspector,grantClipboard,reserveClipboard,watchWrites,attachMain,configureWindows,selectedFile,completedFile};
