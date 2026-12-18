@@ -47,7 +47,7 @@ test('the real picker requires the exact stable path before Save and never retyp
   if(process.platform!=='win32')return;
   const script=[
     "$ErrorActionPreference='Stop'","Add-Type -TypeDefinition @'",'using System;',file,fixture,"'@",
-    "foreach($item in 'normal','wrong','locked','other','replaced','reject','late'){[MapperWindows]::Probe($item)}"
+    "foreach($item in 'normal','wrong','locked','other','foreign','replaced','reject','late'){[MapperWindows]::Probe($item)}"
   ].join('\n');
   const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
     {timeout:15000,windowsHide:true,encoding:'utf8'});

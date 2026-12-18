@@ -24,12 +24,19 @@ test('the Windows helper compiles and rejects a missing main window before any d
   assert.match(code,/RequireDialog\(window\);\s+if\(!IsControl\(window,button\)/);
   if(process.platform!=='win32')return;
   const probe=code+String.raw`
-try{[MapperWindows]::Bind([IntPtr]::Zero,$PID);throw 'Accepted invalid owner'}
-catch{if($_.Exception.Message -notmatch 'Mapper window disappeared'){throw}}
+try { [MapperWindows]::Bind([IntPtr]::Zero,$PID) }
+catch {
+  $reason=$_.Exception.GetBaseException().Message
+  if($reason -ne 'Verified Mapper window disappeared'){throw}
+  Write-Output $reason
+  exit 0
+}
+throw 'Accepted invalid owner'
 `;
   const run=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',probe],
     {timeout:15000,windowsHide:true,encoding:'utf8'});
-  assert.equal(run.status,0,run.stderr);
+  assert.equal(run.status,0,run.stderr||run.stdout||run.error?.message);
+  assert.equal(run.stdout.trim(),'Verified Mapper window disappeared');
 });
 
 // Covers: tests/rc/dialog.ps1
