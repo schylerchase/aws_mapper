@@ -209,7 +209,7 @@ function InvokeButton($win,$id){
   $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 if($kind -eq 'focus'){
-  ConfirmFocus (Wait-MapperWindow)
+  ConfirmFocus (Wait-MapperWindow -timeoutMs 12000)
   exit 0
 }
 if($kind -eq 'measure' -or $kind -eq 'clear'){

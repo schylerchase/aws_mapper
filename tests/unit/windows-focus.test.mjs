@@ -41,7 +41,7 @@ test('the update helper waits out renewed activity before identifying Mapper and
   const ps=source('dialog.ps1');
   assert.match(ps,/if\(\$kind -eq 'update'\)\{\s*& .*idle\.ps1'\)\s*\}\s*\$child=Get-CimInstance/);
   assert.match(ps,/function Wait-MapperWindow\(\[int\]\$timeoutMs=4000\)/);
-  assert.match(source('caption-focus.cs'),/FocusBlock=idle\?"waiting for foreground":"recent input"/);
+  assert.match(source('caption-focus.cs'),/elapsed<FocusIdleMs\)return Blocked\("recent input/);
   assert.match(source('windows.cjs'),/timeout=kind==='update'\?1800000:25000/);
 });
 
@@ -235,8 +235,8 @@ test('the native focus guard compiles in Windows PowerShell and rejects an inval
   const ps=source('dialog.ps1');
   const preamble=ps.slice(0,ps.indexOf('$auto=['));
   const guard=source('caption-focus.cs');
-  assert.match(guard,/unchecked\(Environment.TickCount-\(int\)info.time\)>=2000/);
-  assert.match(guard,/CheckDesktop\(foreground\)[\s\S]*GetLastInputInfo\(ref info\)[\s\S]*<10000[\s\S]*SetCursorPos\(target/);
+  assert.match(guard,/GetLastInputInfo\(ref info\)[\s\S]*unchecked\(Environment.TickCount-\(int\)info.time\)[\s\S]*elapsed<FocusIdleMs/);
+  assert.match(guard,/CheckDesktop\(foreground\);\s+if\(!CanRequestFocus\(window,pid\)\)throw[\s\S]*VerifyIdle\(window,pid,foreground\);\s+if\(!SetCursorPos\(target/);
   assert.match(guard,/WindowFromPoint\(point\) != window[\s\S]*hit.ToInt32\(\) == HTCAPTION/);
   assert.match(guard,/!IsCaption\(window,target\)[\s\S]*owner!=pid[\s\S]*!CursorAt\(target\)[\s\S]*WindowFromPoint\(target\)!=window[\s\S]*SendInput\(2,click/);
   assert.doesNotMatch(guard,/AttachThreadInput|SystemParametersInfo|keybd_event/);

@@ -4,6 +4,7 @@ public partial class MapperWindows {
  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
  public static string FocusBlock="no matching window";
+ const int FocusIdleMs=10000;
  static bool Blocked(string reason) { FocusBlock=reason; return false; }
  public static bool CanRequestFocus(IntPtr window,uint expectedProcess) {
    uint process;
@@ -12,9 +13,10 @@ public partial class MapperWindows {
    if(!IsWindowEnabled(window))return Blocked("window disabled");
    if(!IsWindowVisible(window))return Blocked("window hidden");
    if(!GetLastInputInfo(ref info))return Blocked("input status unavailable");
-   bool idle=unchecked(Environment.TickCount-(int)info.time)>=2000;
-   FocusBlock=idle?"waiting for foreground":"recent input";
-   return idle;
+   int elapsed=unchecked(Environment.TickCount-(int)info.time);
+   if(elapsed<FocusIdleMs)return Blocked("recent input ("+elapsed+" ms idle, need "+FocusIdleMs+" ms)");
+   FocusBlock="waiting for foreground";
+   return true;
  }
  const uint WM_NCHITTEST=0x84, LEFTDOWN=2, LEFTUP=4;
  const int HTCAPTION=2;
@@ -82,9 +84,7 @@ public partial class MapperWindows {
 
  static void VerifyIdle(IntPtr window,uint pid,IntPtr foreground) {
    CheckDesktop(foreground);
-   var info=new LastInput{size=(uint)Marshal.SizeOf(typeof(LastInput))};
-   if(!CanRequestFocus(window,pid)||!GetLastInputInfo(ref info)||unchecked((uint)Environment.TickCount-info.time)<10000)
-     throw new Exception("Mapper activation refused: recent activity or lost target");
+   if(!CanRequestFocus(window,pid))throw new Exception("Mapper activation refused: "+FocusBlock);
  }
 
  static void ActivateCaption(IntPtr window,uint pid,IntPtr foreground,Point target) {
@@ -139,7 +139,7 @@ public partial class MapperWindows {
  }
 
  public static void ClickCaption(IntPtr window,uint pid,IntPtr foreground) {
-   if(!CanRequestFocus(window,pid))throw new Exception("Unsafe Mapper focus target");
+   if(!CanRequestFocus(window,pid))throw new Exception("Unsafe Mapper focus target: "+FocusBlock);
    if(GetForegroundWindow()==window)return;
    var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
    if(previous==IntPtr.Zero)throw new Exception("Cannot verify screen coordinates");
