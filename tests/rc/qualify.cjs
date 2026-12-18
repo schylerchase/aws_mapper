@@ -30,7 +30,14 @@ function requiredStages(stages,checkIdentity){
   return results;
 }
 
+function stageCommand(name,program,args,env){
+  if(!env.EXE && name!=='browser')return [program,args];
+  return ['pwsh.exe',['-NoProfile','-NonInteractive','-File',
+    path.join(__dirname,'stage-job.ps1'),JSON.stringify([program,...args])]];
+}
+
 function run(name,args,env={},program=process.execPath){
+  [program,args]=stageCommand(name,program,args,env);
   const start=Date.now();
   console.log('[NASA] Starting',name);
   const fd=fs.openSync(evidence(name+'.log'),'wx');
@@ -271,4 +278,4 @@ async function main([mode,base,source]){
 if(require.main===module){
   main(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1;});
 }
-module.exports={passed,capture,desktopPassed,mutationResults,StageFailure,requiredStages,recheck};
+module.exports={passed,capture,desktopPassed,mutationResults,StageFailure,requiredStages,recheck,stageCommand};
