@@ -5,12 +5,7 @@ const {expectedCases,themes}=require('./truth.cjs');
 const flags=['update-menu','dialogs','cancel','overwrite','folder','keyboard','persisted','gpu-default','clean-exit'];
 const hex=/^[a-f0-9]{64}$/;
 
-function validateMutation(mutation){
-  const outcomes=['killed','survived','timeout','noCoverage'].map(key=>mutation[key]);
-  assert.ok(outcomes.every(n=>Number.isSafeInteger(n)&&n>=0));
-  assert.equal(mutation.total,outcomes.reduce((sum,n)=>sum+n,0));
-  assert.ok(mutation.killed>0,'No deliberate change was caught');
-}
+const {validateMutation}=require('./mutation-review.cjs');
 
 function validateExeUI(files,results){
   const ui=results.exeUI;
@@ -82,13 +77,13 @@ function publicKey(encoded){
 
 function sign(files,results,key){
   validate(files,results);
-  const data={schema:3,checked:new Date().toISOString(),files,results};
+  const data={schema:4,checked:new Date().toISOString(),files,results};
   return {data,signature:crypto.sign(null,Buffer.from(JSON.stringify(data)),key).toString('base64')};
 }
 
 function verify(record,files,key){
   const {data,signature}=record;
-  assert.ok(data&&data.schema===3&&typeof signature==='string','Missing signed NASA evidence');
+  assert.ok(data&&data.schema===4&&typeof signature==='string','Missing signed NASA evidence');
   assert.equal(key.asymmetricKeyType,'ed25519');
   assert.ok(crypto.verify(null,Buffer.from(JSON.stringify(data)),key,Buffer.from(signature,'base64')),'Invalid signature');
   assert.deepEqual(data.files,files,'Candidate or test suite changed');

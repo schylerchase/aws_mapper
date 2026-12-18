@@ -80,21 +80,7 @@ function desktopPassed(desktop){
   return passed(desktop);
 }
 
-function mutationResults(report){
-  const module='src/modules/recovery-estimates.js';
-  const entries=Object.entries(report.files);
-  assert.equal(entries.length,1);
-  assert.equal(entries[0][0].replaceAll('\\','/'),module);
-  const counts={total:0,killed:0,survived:0,timeout:0,noCoverage:0};
-  const labels={Killed:'killed',Survived:'survived',Timeout:'timeout',NoCoverage:'noCoverage'};
-  for(const {status} of entries[0][1].mutants){
-    assert.ok(Object.hasOwn(labels,status),'Unverified mutation outcome '+status);
-    counts[labels[status]]++;
-    counts.total++;
-  }
-  proof.validateMutation(counts);
-  return counts;
-}
+const {mutationResults}=require('./mutation-review.cjs');
 
 function sourceChecks(){
   run('chromium',[require.resolve('@playwright/test/cli'),'install','chromium','--only-shell']);

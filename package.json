@@ -44,7 +44,7 @@
     "rc:create": "node tests/rc/cli.cjs create",
     "rc:verify": "node tests/rc/cli.cjs verify",
     "version:bump": "node scripts/bump-version.js",
-    "test:mutation": "stryker run",
+    "test:mutation": "node tests/rc/mutation-review.cjs --prepare && stryker run stryker.config.cjs && node tests/rc/mutation-review.cjs",
     "test:accuracy": "node --test tests/unit/report-properties.test.mjs tests/unit/recovery-estimates.test.mjs tests/unit/report-accuracy.test.mjs tests/unit/report-reconciliation.test.mjs tests/unit/report-math.test.mjs",
     "test:handoff": "node tests/rc/cli.cjs qualify"
   },

@@ -150,13 +150,16 @@ const native={exe:sha,launches:2,errors:[],cases:truth.expectedCases(),
   flags:['update-menu','dialogs','cancel','overwrite','folder','keyboard','persisted','gpu-default','clean-exit']};
 const coverage={total:605,controls:815,browserEvents:743,scriptOnly:71,indirect:1,simulated:23};
 const exeUI={total:605,workers:12,fileSelections:111,manifest:sha,evidence:sha,exe:sha,child:sha,asar:sha,injected:15,artifacts:4};
-const results={native,manifest:sha,exeUI,desktop:15,browser:605,coverage,kit:2,collector:1,host:'NASA',platform:'win32-x64',unit:564,bash:5,mutation:{killed:5,survived:1,total:6,noCoverage:0,timeout:0},terraform:true,workers:12,discovered:605,run:'b'.repeat(32)};
+import {candidateMutation} from '../support/mutation-fixture.cjs';
+const results={native,manifest:sha,exeUI,desktop:15,browser:605,coverage,kit:2,collector:1,host:'NASA',platform:'win32-x64',unit:564,bash:5,mutation:candidateMutation(),terraform:true,workers:12,discovered:605,run:'b'.repeat(32)};
 
 // Covers: tests/rc/proof.cjs tests/rc/archive.cjs
 test('an exact archive cannot be represented by a typed digest or an earlier result',()=>{
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
   const record=proof.sign(specimen,results,privateKey);
-  assert.equal(record.data.schema,3);
+  assert.equal(record.data.schema,4);
+  assert.throws(()=>proof.verify({...record,data:{...record.data,schema:3}},specimen,publicKey));
+  assert.throws(()=>proof.sign(specimen,{...results,mutation:{killed:92,total:98,survived:6}},privateKey),/mutation policy/);
   assert.throws(()=>proof.sign(specimen,{...results,workers:24},privateKey),/EXE workers differ/);
   assert.throws(()=>proof.validate(specimen,{...results,exeUI:{...exeUI,workers:undefined}}),/EXE workers differ/);
   assert.throws(()=>proof.verify({...record,data:{...record.data,schema:2}},specimen,publicKey));
@@ -220,8 +223,7 @@ test('archive rejects extra, duplicate, unencrypted and redirected files',()=>{
 // Covers: tests/rc/qualify.cjs tests/rc/proof.cjs
 test('a successful mutation command alone cannot qualify a candidate',()=>{
   const report=statuses=>({files:{'src\\modules\\recovery-estimates.js':{mutants:statuses.map(status=>({status}))}}});
-  assert.deepEqual(checks.mutationResults(report(['Killed','Survived'])),
-    {total:2,killed:1,survived:1,timeout:0,noCoverage:0});
+  assert.throws(()=>checks.mutationResults(report(['Killed','Survived'])),/Missing or extra mutation file/);
   assert.throws(()=>checks.mutationResults(report(['Survived'])));
   assert.throws(()=>checks.mutationResults(report([])));
   assert.throws(()=>checks.mutationResults(report(['Killed','RuntimeError'])));
