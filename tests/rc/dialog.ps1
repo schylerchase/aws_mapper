@@ -157,6 +157,10 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
   throw "Mapper window unavailable during $kind. Main visible: $([bool]$main), focus requested: $sent, accepted: $accepted, caption: $clicked. Block: $([MapperWindows]::FocusBlock). No menu or dialog input sent."
 }
 function FindDialog {
+  if($kind -eq 'save'){
+    . (Join-Path (Get-Location).Path 'tests\rc\export-dialog.ps1')
+    return Find-ExportDialog
+  }
   $until=[DateTime]::UtcNow.AddSeconds(14)
   do {
     $handle=[MapperWindows]::GetForegroundWindow()

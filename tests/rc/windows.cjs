@@ -30,16 +30,48 @@ async function dialog(session,action,kind,file){
   }else{
     // CDP can emulate page focus even when the Windows desktop is elsewhere.
     await native(launcher,'focus');
-    await Promise.all([action(),native(launcher,kind,file)]);
+    if(kind==='save'){
+      await action();
+      await native(launcher,kind,file);
+    }else{
+      await Promise.all([action(),native(launcher,kind,file)]);
+    }
   }
   await page.waitForFunction(()=>document.hasFocus(),null,{timeout:10000});
   session.check();
 }
 
+async function startExport(session,button){
+  const pending=session.page.locator('#nativeFileStatus:not([data-outcome])');
+  await pending.waitFor({state:'detached',timeout:3000});
+  await button.click();
+  await expect(button).toBeDisabled({timeout:3000});
+  await pending.waitFor({state:'attached',timeout:15000});
+}
+
+async function saveFailure(session,label,error){
+  const failures=[error];
+  let timer;
+  const deadline=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(Error('Renderer diagnostics timed out')),2500);
+  });
+  try{await Promise.race([session.review(session.page),deadline]);}
+  catch(diagnostic){failures.push(diagnostic);}
+  finally{clearTimeout(timer);}
+  return new AggregateError(failures,label+': '+failures.map(e=>e.message).join(' | '));
+}
+
 async function save(session,id,file,kind='save'){
+  const label=id+' '+path.basename(file);
+  console.log('Starting native save',label);
   const button=session.page.locator('#'+id);
   await expect(button).toBeEnabled();
-  await dialog(session,()=>button.click(),kind,file);
+  const action=kind==='save'?()=>startExport(session,button):()=>button.click();
+  try{
+    await dialog(session,action,kind,file);
+  }catch(error){
+    throw await saveFailure(session,label,error);
+  }
   await expect.poll(()=>fs.statSync(file,{throwIfNoEntry:false})?.size||0,{timeout:20000}).toBeGreaterThan(1);
   await expect(button).toBeEnabled({timeout:20000});
   await expect.poll(()=>{
