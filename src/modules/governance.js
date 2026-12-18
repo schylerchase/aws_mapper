@@ -771,11 +771,12 @@ function summarizePermissions(principal, iamData) {
     acts.forEach(a => {
       if (a === '*' || a === '*:*') { isAdmin = true; return; }
       const svc = a.includes(':') ? a.split(':')[0] : 'ALL';
-      if (!services[svc]) services[svc] = { allowed: [], denied: [], resources: {} };
+      if (!services[svc]) services[svc] = { allowed: [], denied: [], resources: Object.create(null) };
       const actionName = a.includes(':') ? a.split(':')[1] : a;
       if (s.Effect === 'Allow') {
         if (!services[svc].allowed.includes(actionName)) services[svc].allowed.push(actionName);
-        res.forEach(r => { services[svc].resources[actionName] = r; });
+        const scopes = services[svc].resources;
+        scopes[actionName] = [...new Set([...(scopes[actionName] || []), ...res])];
       } else if (s.Effect === 'Deny') {
         if (!services[svc].denied.includes(actionName)) services[svc].denied.push(actionName);
       }

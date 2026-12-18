@@ -3,6 +3,20 @@ import assert from 'node:assert/strict';
 globalThis.window = {};
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { _collectStatements, summarizePermissions } = await import('../../src/modules/governance.js');
+
+// Covers: src/modules/governance.js
+test('an allowed action retains every distinct resource without borrowing another action’s scope',()=>{
+  const a='arn:aws:s3:::one/*',b='arn:aws:s3:::two/*';
+  const role={RolePolicyList:[{PolicyName:'objects',PolicyDocument:{Statement:[
+    {Effect:'Allow',Action:['s3:GetObject','s3:PutObject'],Resource:a},
+    {Effect:'Allow',Action:'s3:GetObject',Resource:[a,b,a]},
+    {Effect:'Deny',Action:'s3:GetObject',Resource:'arn:aws:s3:::private/*'}
+  ]}}]};
+  const summary=summarizePermissions(role,{policies:[]});
+  assert.deepEqual(summary.services.s3.resources.GetObject,[a,b]);
+  assert.deepEqual(summary.services.s3.resources.PutObject,[a]);
+  assert.deepEqual(summary.services.s3.denied,['GetObject']);
+});
 const name = 'AdministratorAccess';
 const localArn = 'arn:aws:iam::111111111111:policy/AdministratorAccess';
 function policy(Arn, Action) {

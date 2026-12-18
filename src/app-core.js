@@ -7827,12 +7827,21 @@ function _parseImportedReport(htmlString){
   }
   _applyImportedData(parsed,'html');
 }
+function _validSavedApp(app) {
+  const tiers=['low','medium','high','critical'];
+  if(app.tier && !tiers.includes(app.tier)) return false;
+  if(app.reportResources == null) return true;
+  return Array.isArray(app.reportResources) && app.reportResources.every(r=>
+    r && tiers.includes(r.tier) && ['name','type','vpcName','_accountId'].every(key=>typeof r[key]==='string'));
+}
+
 function _isValidReportData(data) {
   const tables = ['findings','budrAssessments','budrFindings','inventoryData','iamReviewData','appRegistry','contexts'];
   const hasValidTables = tables.every(key => data[key] == null ||
     (Array.isArray(data[key]) && data[key].every(row => row && typeof row === 'object' && !Array.isArray(row))));
   if (data.ruleResults!=null && !validRuleResults(data.ruleResults)) return false;
   if (!hasValidTables || (data.postureSnapshots!=null && !validPostureSnapshots(data.postureSnapshots))) return false;
+  if (!(data.appRegistry || []).every(_validSavedApp)) return false;
   const hasValidDates = (data.iamReviewData || []).every(row => ['created','lastUsed'].every(key =>
     row[key] == null || typeof row[key] === 'string' || Number.isFinite(row[key])));
   return hasValidDates && (data.enabledModules == null ||
@@ -16309,6 +16318,7 @@ function _autoDiscoverApps(){
 }
 
 function _matchAppResources(app){
+  if(_importedReportData && Array.isArray(app.reportResources)) return app.reportResources;
   if(!app.pattern) return[];
   var matched=[];
   var re=_safeRegex(app.pattern);if(!re) return[];
@@ -17537,8 +17547,17 @@ function _rptEmbedDataBlob(enabled,acctFilter=_rptGetAccountFilter(),ruleRows){
     ruleResults:enabled.includes('compliance')?(ruleRows ?? _getRuleResults(acctFilter)):undefined,
     postureSnapshots:enabled.includes('security-posture')?captureReportPosture(_rlCtx,acctFilter,contexts):undefined,
     findings:findings,budrAssessments:budrA,budrFindings:budrF,inventoryData:inv,
-    iamReviewData:iamData,appRegistry:_rptScopedAppRows(acctFilter).map(row=>row.app)};
+    iamReviewData:iamData,appRegistry:enabled.includes('app-summary')?_rptScopedAppRows(acctFilter).map(_savedReportApp):[]};
   return '\n<script type="application/json" id="rpt-embedded-data">\n'+JSON.stringify(blob).replace(/</g,'\\u003c')+'\n<\/script>\n';
+}
+
+function _savedReportApp({app,matched}){
+  const {name,type,pattern,tier,auto}=app;
+  const reportResources=matched.map(r=>({
+    name:r.name||'',type:r.type||'',vpcName:r.vpcName||'',tier:r.tier,
+    _accountId:r._raw?._accountId||r._accountId||r.account||''
+  }));
+  return {name,type,pattern,tier,auto,reportResources};
 }
 
 async function _rptFullHTML(enabled,pngDataUrl){

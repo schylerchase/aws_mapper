@@ -9,6 +9,7 @@ const vpcs=['north','south','empty'].map((name,i)=>({
 }));
 const subnets=vpcs.slice(0,2).map((v,i)=>({VpcId:v.VpcId,SubnetId:'subnet-sample-'+i,
   CidrBlock:'10.'+(i+1)+'.1.0/24',AvailabilityZone:'us-west-2a',Tags:[{Key:'Name',Value:'Subnet '+i}]}));
+const ports={IpProtocol:'tcp',FromPort:443,ToPort:443};
 function peering(status){
   return {VpcPeeringConnectionId:'pcx-'+status,Status:{Code:status},Tags:[{Key:'Name',Value:'Peer '+status}],
     RequesterVpcInfo:{VpcId:vpcs[0].VpcId},AccepterVpcInfo:{VpcId:vpcs[1].VpcId}};
@@ -17,6 +18,12 @@ async function openProject(page){
   await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
   await page.goto(BASE);
   const textareas={in_vpcs:{Vpcs:vpcs},in_subnets:{Subnets:subnets},in_peer:{VpcPeeringConnections:['active','rejected'].map(peering)}};
+  textareas.in_sgs={SecurityGroups:[{
+    GroupId:'sg-multi',GroupName:'multi',Description:'Multi-source',VpcId:vpcs[0].VpcId,
+    IpPermissions:[{...ports,IpRanges:[{CidrIp:'192.0.2.0/24'},{CidrIp:'198.51.100.0/24'}],
+      Ipv6Ranges:[{CidrIpv6:'2001:db8::/64'}],UserIdGroupPairs:[{GroupId:'sg-a'},{GroupId:'sg-b'}]}],
+    IpPermissionsEgress:[]
+  }]};
   await page.locator('#loadProjectInput').setInputFiles({name:'export-fixture.awsmap',mimeType:'application/json',
     buffer:Buffer.from(JSON.stringify({_format:'awsmap',textareas}))});
   await expect(page.locator('.vpc-group')).toHaveCount(3);
@@ -114,6 +121,7 @@ test('Terraform options change the scoped HCL and copied/downloaded result', asy
   await page.locator('#iacClose').click();await expect(page.locator('#iacModal')).toBeHidden();
 });
 
+// Covers: src/exports/exports-iac.js
 test('CloudFormation JSON and YAML contain the selected VPC and cannot download stale options',async({page})=>{
   await page.locator('#expCloudformation').click();
   await page.locator('#iacScope').selectOption(vpcs[0].VpcId);await page.locator('#iacFormat').selectOption('json');
@@ -121,11 +129,16 @@ test('CloudFormation JSON and YAML contain the selected VPC and cannot download 
   const stack=JSON.parse(first.bytes.toString());
   const cidrs=Object.values(stack.Resources).filter(r=>r.Type==='AWS::EC2::VPC').map(r=>r.Properties.CidrBlock);
   expect(cidrs).toEqual(['10.1.0.0/16']);expect(first.name).toBe('template.json');
+  const rules=Object.values(stack.Resources).find(r=>r.Type==='AWS::EC2::SecurityGroup').Properties.SecurityGroupIngress;
+  const sources=[{CidrIp:'192.0.2.0/24'},{CidrIp:'198.51.100.0/24'},{CidrIpv6:'2001:db8::/64'},
+    {SourceSecurityGroupId:'sg-a'},{SourceSecurityGroupId:'sg-b'}];
+  expect(rules).toEqual(sources.map(source=>({...ports,...source})));
   await page.locator('#iacFormat').selectOption('yaml');
   await expect(page.locator('#iacDownload')).toBeDisabled();
   await page.locator('#iacScope').selectOption(vpcs[1].VpcId);await page.locator('#iacGenerate').click();
   const second=await download(page,'iacDownload');
   expect(second.name).toBe('template.yaml');expect(second.bytes.toString()).toContain('10.2.0.0/16');
+  expect(second.bytes.toString()).not.toContain('2001:db8::/64');
   expect(second.bytes.toString()).not.toContain('10.1.0.0/16');expect(second.bytes.toString()).toMatch(/^Resources:/m);
 });
 

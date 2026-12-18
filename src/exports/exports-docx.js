@@ -421,14 +421,14 @@ function _docxAppSummary(isExec){
     h+=_docxP(scopedApps.length+' applications registered in the environment:');
     var rows=scopedApps.map(function(row){
       var app=row.app;var matched=row.matched;
-      var tier=app.tier||'low';
+      var tier=row.tier;
       return [app.name,app.type||'',(tier).toUpperCase(),String(matched.length)];
     }).sort(function(a,b){return(tierPri[a[2].toLowerCase()]||99)-(tierPri[b[2].toLowerCase()]||99)});
     h+=_docxTable(['Application','Type','Criticality','Resources'],rows);
   }else{
     scopedApps.forEach(function(row){
       var app=row.app;var matched=row.matched;
-      var tier=app.tier||'low';
+      var tier=row.tier;
       var meta=_TIER_RPO_RTO[tier]||_TIER_RPO_RTO.low;
       h+=_docxP('');h+=_docxP(app.name+' ('+tier.toUpperCase()+')','Heading2');
       h+=_docxBoldP('Type',app.type||'N/A');

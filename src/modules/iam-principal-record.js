@@ -18,7 +18,7 @@ function trustStatement(statement, ui) {
 
 function permissionService(service,permissions,ui) {
   const rows = [];
-  for (const action of permissions.allowed) rows.push(['Allow',action,permissions.resources[action]]);
+  for (const action of permissions.allowed) rows.push(['Allow',action,plainValue(permissions.resources[action])]);
   for (const action of permissions.denied) rows.push(['Deny',action,null]);
   const html = rows.map(([effect,action,scope])=>'<tr><td>'+esc(effect)+'</td><td>'+ui.value(action)+'</td><td>'+ui.value(scope)+'</td></tr>').join('');
   return html ? '<div class="record-group"><h3>'+esc(service)+'</h3><table class="record-rules"><thead><tr><th scope="col">Effect</th>'+

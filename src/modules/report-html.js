@@ -913,8 +913,12 @@ export function _rptExecBUDR() {
 
 export function _rptScopedAppRows(account = _rptGetAccountFilter()) {
   const limited = !!(account && account !== 'all') || (window._loadedContexts || []).some(c => c.visible === false);
+  const priority = ['low', 'medium', 'high', 'critical'];
   return (window._appRegistry || []).map(function(app) {
-    return {app:app, matched:_rptFilterByAccount(window._matchAppResources(app), account)};
+    const matched = _rptFilterByAccount(window._matchAppResources(app), account);
+    const tier = app.tier || matched.reduce((best,r) =>
+      priority.indexOf(r.tier) > priority.indexOf(best) ? r.tier : best, 'low');
+    return {app, matched, tier};
   }).filter(function(row) { return !limited || row.matched.length > 0; });
 }
 
@@ -924,15 +928,8 @@ export function _rptAppSummary(ctx, opts) {
   const tierPri = {critical:1,high:2,medium:3,low:4};
   let h = '<section class="rpt-section" id="s-app-summary"><h2>Application Summary</h2>';
   const resourceCount = _rptFilterByAccount(window._classificationData, _rptGetAccountFilter()).length;
-  h += '<p>'+scopedApps.length+' applications identified across '+resourceCount+' resources.</p>';
-  const appRows = [];
-  scopedApps.forEach(function(row) {
-    const app = row.app; const matched = row.matched;
-    let bestTier = 'low';
-    matched.forEach(function(r) { if ((tierPri[r.tier] || 99) < (tierPri[bestTier] || 99)) bestTier = r.tier; });
-    const tier = app.tier || bestTier;
-    appRows.push({name:app.name,type:app.type || '-',tier:tier,matched:matched});
-  });
+  h += '<p>'+scopedApps.length+' applications identified'+(window._importedReportData?'':' across '+resourceCount+' resources')+'.</p>';
+  const appRows = scopedApps.map(({app, tier, matched}) => ({name:app.name,type:app.type || '-',tier,matched}));
   appRows.sort(function(a, b) { return (tierPri[a.tier] || 99) - (tierPri[b.tier] || 99); });
   const tierColors = {critical:'#ef4444',high:'#f59e0b',medium:'#22d3ee',low:'#64748b'};
   h += '<table class="rpt-tbl" style="width:100%;border-collapse:collapse;margin:12px 0 20px">';
@@ -1330,11 +1327,11 @@ export function _rptBUDRAssessmentTable(assessments, inventoryLinks) {
   const data = assessments || window._budrAssessments;
   const tierOrder = {at_risk:0,partial:1,protected:2};
   const sorted = data.slice().sort(function(a, b) {
-    const ta = a.profile ? tierOrder[a.profile.tier] : 9;
-    const tb = b.profile ? tierOrder[b.profile.tier] : 9;
+    const ta = tierOrder[a.profile?.tier] ?? 9;
+    const tb = tierOrder[b.profile?.tier] ?? 9;
     if (ta !== tb) return ta - tb;
-    const sa = a.profile ? (_BUDR_STRATEGY_ORDER[a.profile.strategy] || 9) : 9;
-    const sb = b.profile ? (_BUDR_STRATEGY_ORDER[b.profile.strategy] || 9) : 9;
+    const sa = _BUDR_STRATEGY_ORDER[a.profile?.strategy] ?? 9;
+    const sb = _BUDR_STRATEGY_ORDER[b.profile?.strategy] ?? 9;
     return sa - sb;
   });
   let h = '<div id="s-budr-assessments"><h3>Assessments ('+sorted.length+')</h3>';

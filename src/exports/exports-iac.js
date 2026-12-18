@@ -237,22 +237,21 @@ function generateCloudFormation(ctx,opts){
 
   sgs.forEach(sg=>{
     const ln=names.get(sg);
-    const isCyclic=cyclicSgIds.has(sg.GroupId);
+    const isCyclic=cyclicSgIds.has(sg.GroupId)||[...(sg.IpPermissions||[]),...(sg.IpPermissionsEgress||[])]
+      .some(rule=>rule.UserIdGroupPairs?.some(pair=>pair.GroupId===sg.GroupId));
+    const owner=sg.OwnerId||sg.AccountId||(sg._accountId!=='default'&&sg._accountId);
+    const resolve=pair=>pair.UserId&&owner&&pair.UserId!==owner
+      ?pair.GroupId:cfnRef(pair.GroupId,sg);
     const props={GroupDescription:sg.Description||'Managed by CloudFormation',VpcId:cfnRef(sg.VpcId,sg),Tags:_cfnTags(sg)};
-    if(!isCyclic){
-      if(sg.IpPermissions&&sg.IpPermissions.length)props.SecurityGroupIngress=sg.IpPermissions.map(_cfnSGRule);
-      if(sg.IpPermissionsEgress&&sg.IpPermissionsEgress.length)props.SecurityGroupEgress=sg.IpPermissionsEgress.map(_cfnSGRule);
-    }
     template.Resources[ln]={Type:'AWS::EC2::SecurityGroup',Properties:props};
-    // Standalone rules for cyclic
-    if(isCyclic){
-      (sg.IpPermissions||[]).forEach((rule,ri)=>{
-        const rProps=Object.assign({GroupId:{'Ref':ln},IpProtocol:rule.IpProtocol||'-1'},_cfnSGRuleProps(rule));
-        template.Resources[allocateId(ln+'Ingress'+ri)]={Type:'AWS::EC2::SecurityGroupIngress',Properties:rProps};
-      });
-      (sg.IpPermissionsEgress||[]).forEach((rule,ri)=>{
-        const rProps=Object.assign({GroupId:{'Ref':ln},IpProtocol:rule.IpProtocol||'-1'},_cfnSGRuleProps(rule));
-        template.Resources[allocateId(ln+'Egress'+ri)]={Type:'AWS::EC2::SecurityGroupEgress',Properties:rProps};
+    for(const [direction,permissions] of [['Ingress',sg.IpPermissions],['Egress',sg.IpPermissionsEgress]]){
+      if(!permissions?.length)continue;
+      const rules=permissions.flatMap(rule=>_cfnSGRule(rule,direction,resolve));
+      if(!isCyclic){props['SecurityGroup'+direction]=rules;continue;}
+      rules.forEach((rule,index)=>{
+        template.Resources[allocateId(ln+direction+index)]={
+          Type:'AWS::EC2::SecurityGroup'+direction,Properties:{GroupId:{Ref:ln},...rule}
+        };
       });
     }
   });
@@ -323,26 +322,33 @@ function _cfnTags(resource){
   return (resource.Tags||[]).filter(t=>!t.Key.startsWith('aws:')).map(t=>({Key:t.Key,Value:t.Value||''}));
 }
 
-function _cfnSGRule(rule){
-  const r={IpProtocol:rule.IpProtocol||'-1'};
-  if(rule.FromPort!=null)r.FromPort=rule.FromPort;
-  if(rule.ToPort!=null)r.ToPort=rule.ToPort;
-  const cidrs=(rule.IpRanges||[]).map(c=>c.CidrIp).filter(Boolean);
-  if(cidrs.length)r.CidrIp=cidrs[0]; // CFN inline rule takes single CIDR
-  const sgRefs=(rule.UserIdGroupPairs||[]).map(p=>p.GroupId).filter(Boolean);
-  if(sgRefs.length)r.SourceSecurityGroupId=sgRefs[0];
-  return r;
+function _cfnSGRule(rule,direction,resolve){
+  return _cfnSGRuleProps(rule,direction,resolve).map(props=>({IpProtocol:rule.IpProtocol??'-1',...props}));
 }
 
-function _cfnSGRuleProps(rule){
-  const r={};
-  if(rule.FromPort!=null)r.FromPort=rule.FromPort;
-  if(rule.ToPort!=null)r.ToPort=rule.ToPort;
-  const cidrs=(rule.IpRanges||[]).map(c=>c.CidrIp).filter(Boolean);
-  if(cidrs.length)r.CidrIp=cidrs[0];
-  const sgRefs=(rule.UserIdGroupPairs||[]).map(p=>p.GroupId).filter(Boolean);
-  if(sgRefs.length)r.SourceSecurityGroupId=sgRefs[0];
-  return r;
+function _cfnSGRuleProps(rule,direction='Ingress',resolve=pair=>pair.GroupId){
+  const field=direction==='Ingress'?'Source':'Destination';
+  const ports={};
+  if(rule.FromPort!=null)ports.FromPort=rule.FromPort;
+  if(rule.ToPort!=null)ports.ToPort=rule.ToPort;
+  const entries=[];
+  function add(item,key,value){
+    if(!value)throw new Error('Incomplete security group rule for '+key+'.');
+    const props={...ports,[key]:value};
+    if(item.Description)props.Description=item.Description;
+    entries.push(props);
+    return props;
+  }
+  for(const range of rule.IpRanges||[])add(range,'CidrIp',range.CidrIp);
+  for(const range of rule.Ipv6Ranges||[])add(range,'CidrIpv6',range.CidrIpv6);
+  for(const list of rule.PrefixListIds||[])add(list,field+'PrefixListId',list.PrefixListId);
+  for(const pair of rule.UserIdGroupPairs||[]){
+    const id=pair.GroupId&&resolve(pair);
+    const props=add(pair,field+'SecurityGroupId',id);
+    if(field==='Source'&&pair.UserId&&typeof id==='string')props.SourceSecurityGroupOwnerId=pair.UserId;
+  }
+  if(!entries.length)throw new Error('Security group rule has no source or destination.');
+  return entries;
 }
 
 // === CHECKOV CFN GENERATOR ===

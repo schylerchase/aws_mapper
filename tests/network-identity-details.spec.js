@@ -10,9 +10,13 @@ const tagKey='DeploymentWorkspaceIdentifier', tagValue='region-one-'+('project-i
 const ipv4Cidr='10.100.104.0/21', ipv6Cidr='2001:db8:ffff:ffff::/64';
 const endpoint={VpcId:vpc,OwnerId:owner,Region:'us-east-1',CidrBlock:'10.71.0.0/16'};
 
+const resources=['arn:aws:s3:::example-data/*','arn:aws:s3:::ledger/*','arn:aws:s3:::archive/*'];
 function exampleProject(){
   const role={RoleName:'ExampleAuditRole',Arn:'arn:aws:iam::111111111111:role/ExampleAuditRole',RolePolicyList:[
-    {PolicyName:'SyntheticRead',PolicyDocument:{Statement:[{Effect:'Allow',Action:'s3:GetObject',Resource:'arn:aws:s3:::example-data/*'}]}}],
+    {PolicyName:'SyntheticRead',PolicyDocument:{Statement:[
+      {Effect:'Allow',Action:'s3:GetObject',Resource:resources.slice(0,2)},
+      {Effect:'Allow',Action:'s3:GetObject',Resource:resources.slice(1)}
+    ]}}],
     AssumeRolePolicyDocument:{Statement:{Effect:'Allow',Action:'sts:AssumeRole',Principal:{Service:'ec2.amazonaws.com',AWS:owner},
       Condition:{StringEquals:{'example:condition':condition}}}},AttachedManagedPolicies:[]};
   return {_format:'awsmap',textareas:{
@@ -137,15 +141,18 @@ test('Internet gateway detail preserves long values, route destinations and navi
 });
 
 for(const [kind,name,field] of [['role','ExampleAuditRole','GetObject'],['user','ExampleUser','Not reported']]){
+  // Covers: src/modules/governance.js src/modules/iam-principal-record.js
   test('IAM '+kind+' retains readable fact labels and full values in both modes',async({page})=>{
     await page.setViewportSize({width:1954,height:1253});
-    await page.evaluate(()=>openResourceList('IAM',false));
+    await page.locator('#statsBar .compliance-chip').filter({hasText:/IAM/}).click();
     await page.locator('#dpBody [data-iam-'+kind+']').filter({hasText:name}).click();
     await expect(page.locator('#dpTitle')).toContainText(name);
     const record=page.locator('.iam-record');
     await checkBothModes(page,record,field);
     await expect(page.locator('#dpTraceFrom')).toBeHidden();
     if(kind==='role'){
+      const scope=record.locator('.record-rules tbody tr').filter({has:page.getByText('GetObject',{exact:true})}).locator('td:last-child');
+      await expect(scope).toHaveText(resources.join(', '));
       await expect(record.getByText(condition,{exact:false})).toBeVisible();
       await expect(record.getByText('ec2.amazonaws.com',{exact:true})).toBeVisible();
       await expect(record.getByText(owner,{exact:true})).toBeVisible();

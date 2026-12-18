@@ -5,7 +5,7 @@ import { generateDocx } from '../../src/exports/exports-docx.js';
 import { FW_LABELS, SEV_ORDER } from '../../src/modules/constants.js';
 
 globalThis.localStorage = { getItem: () => null };
-const { _rptFilterByAccount, _rptSecurityPosture } = await import('../../src/modules/report-html.js');
+const { _rptFilterByAccount, _rptSecurityPosture, _rptScopedAppRows } = await import('../../src/modules/report-html.js');
 const require = createRequire(import.meta.url);
 const { DOMParser } = require('@xmldom/xmldom');
 const JSZip = require('../../libs/jszip.min.js');
@@ -51,6 +51,31 @@ function getTableRows(doc, header) {
 function finding(severity, message) {
   return { severity, message, control: 'CTRL', framework: 'CIS', resource: 'fixture', _accountId: selected };
 }
+
+// Covers: src/exports/exports-docx.js src/modules/report-html.js
+test('Word derives application criticality from scoped resources unless the application specifies it',async()=>{
+  const resources=[
+    {name:'edge',type:'VPC',id:'vpc-edge',tier:'medium',_accountId:selected},
+    {name:'core',type:'VPC',id:'vpc-core',tier:'critical',_accountId:selected},
+    {name:'hidden',type:'VPC',id:'vpc-hidden',tier:'critical',_accountId:foreign}
+  ];
+  Object.assign(globalThis,{
+    _rptScopedAppRows,_appRegistry:[{name:'Ledger',type:'Service'},{name:'Fixed',type:'Service',tier:'low'}],
+    _matchAppResources:()=>resources,
+    _TIER_RPO_RTO:{critical:{rpo:'Hourly',rto:'2-4 hours'},low:{rpo:'Weekly',rto:'One week'}}
+  });
+  const doc=await getDocument('executive','app-summary');
+  assert.deepEqual(getTableRows(doc,'Application'),[
+    ['Ledger','Service','CRITICAL','2'],['Fixed','Service','LOW','2']
+  ]);
+  const details=await getDocument('technical','app-summary');
+  const text=details.documentElement.textContent;
+  assert.match(text,/Ledger \(CRITICAL\).*Hourly.*2-4 hours.*Fixed \(LOW\).*Weekly/s);
+  assert.doesNotMatch(text,/vpc-hidden/);
+  resources.splice(1,1);
+  const revised=await getDocument('executive','app-summary');
+  assert.deepEqual(getTableRows(revised,'Application')[0],['Ledger','Service','MEDIUM','1']);
+});
 
 test('technical DOCX limits details after sorting 501 findings and preserves the input', async () => {
   const findings = Array.from({ length: 500 }, (_, i) => finding('LOW', 'low ' + i));

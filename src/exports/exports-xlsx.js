@@ -758,9 +758,7 @@ function _rptBuildXlsxAppSummary(wb){
   var detailRows=[];
   scopedApps.forEach(function(row){
     var app=row.app;var matched=row.matched;
-    var bestTier='low';
-    matched.forEach(function(r){if((tierPri[r.tier]||99)<(tierPri[bestTier]||99)) bestTier=r.tier});
-    var tier=app.tier||bestTier;
+    var tier=row.tier;
     var meta=_TIER_RPO_RTO[tier]||_TIER_RPO_RTO.low;
     sumRows.push([app.name,app.type||'',tier.toUpperCase(),matched.length,meta.rpo,meta.rto]);
     matched.forEach(function(r){

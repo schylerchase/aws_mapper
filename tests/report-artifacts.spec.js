@@ -63,6 +63,99 @@ async function openImportedReport(page) {
   await importReport(page, reportData());
 }
 
+// Covers: src/modules/report-html.js
+test('downloaded recovery table opens in strategy order within a tier before sorting',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
+  await page.goto(BASE);
+  const data=reportData();
+  data.enabledModules=['budr'];
+  data.budrAssessments=['cold','warm','hot','pilot'].map(strategy=>({
+    account:accounts[0],type:'EC2',id:'i-'+strategy,name:'example-'+strategy,
+    profile:{tier:'protected',strategy,rto:'4h',rpo:'1h'}
+  }));
+  await importReport(page,data);
+  const html=(await download(page,'#rptExportHTML')).toString();
+  const rows=await page.evaluate(text=>{
+    const doc=new DOMParser().parseFromString(text,'text/html');
+    return Array.from(doc.querySelectorAll('#rpt-tbl-budr tbody tr'),row=>row.dataset.strategy);
+  },html);
+  expect(rows).toEqual(['hot','warm','pilot','cold']);
+});
+
+async function openCriticalApplication(page){
+  await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
+  await page.goto(BASE);
+  const vpc={VpcId:'vpc-ledger',OwnerId:accounts[0],CidrBlock:'10.0.0.0/16',
+    Tags:[{Key:'Name',Value:'Ledger network'},{Key:'Application',Value:'Ledger'}]};
+  const data={_format:'awsmap',layout:'grid',classificationOverrides:{'vpc-ledger':'critical'},
+    textareas:{in_vpcs:{Vpcs:[vpc]}}};
+  await page.locator('#loadProjectInput').setInputFiles({name:'critical.awsmap',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify(data))});
+  await expect(page.locator('#mapSvg .vpc-group')).toHaveCount(1);
+  await expect(page.locator('#loadingOverlay')).toBeHidden();
+  await page.locator('#reportsBtn').click();
+  await page.locator('#rpt-section-app-summary').check();
+}
+
+async function wordSummary(page,tone){
+  await page.locator('#rptDocxTone').selectOption(tone);
+  const zip=await JSZip.loadAsync(await download(page,'#rptExportDOCX'));
+  return zip.file('word/document.xml').async('string');
+}
+
+// Covers: src/exports/exports-docx.js src/modules/report-html.js src/exports/exports-xlsx.js src/app-core.js
+test('discovered application inherits criticality across saved reports',async({page})=>{
+  test.setTimeout(120000);
+  await openCriticalApplication(page);
+  const executive=await wordSummary(page,'executive');
+  const rows=await page.evaluate(text=>{
+    const doc=new DOMParser().parseFromString(text,'application/xml');
+    return Array.from(doc.getElementsByTagName('w:tr'),row=>
+      Array.from(row.getElementsByTagName('w:tc'),cell=>cell.textContent));
+  },executive);
+  expect(rows.filter(row=>row[0]==='Ledger')).toEqual([['Ledger','','CRITICAL','1']]);
+  const xml=await wordSummary(page,'technical');
+  expect(xml).toContain('Ledger (CRITICAL)');
+  expect(xml).toMatch(/Ledger \(CRITICAL\)[\s\S]*?Hourly[\s\S]*?2-4 hours/);
+  const book=XLSX.read(await download(page,'#rptExportXLSX'),{type:'buffer'});
+  const apps=XLSX.utils.sheet_to_json(book.Sheets['App Summary']);
+  expect(apps.find(row=>row.Application==='Ledger')).toMatchObject({Criticality:'CRITICAL',Resources:1});
+  const html=(await download(page,'#rptExportHTML')).toString();
+  const summary=await page.evaluate(text=>{
+    const doc=new DOMParser().parseFromString(text,'text/html');
+    return Array.from(doc.querySelectorAll('#s-app-summary > table:first-of-type tbody tr'),
+      row=>Array.from(row.cells,cell=>cell.textContent));
+  },html);
+  expect(summary.filter(row=>row[0]==='Ledger')).toEqual([['Ledger','-','critical','1','Hourly','2-4 hours']]);
+  await page.goto(BASE);
+  await page.locator('#importReportInput').setInputFiles({
+    name:'ledger.html',mimeType:'text/html',buffer:Buffer.from(html)
+  });
+  await expect(page.locator('#rptExportDOCX')).toBeVisible();
+  expect(await wordSummary(page,'technical')).toContain('Ledger (CRITICAL)');
+});
+
+// Covers: src/app-core.js src/modules/report-html.js
+test('reopened application summary filters resources before choosing and saving a tier',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('aws_mapper_onboarded','1'));
+  await page.goto(BASE);
+  const data=reportData();
+  data.enabledModules=['app-summary'];
+  const reportResources=accounts.map((_accountId,i)=>({
+    _accountId,name:'Network '+identity(i),type:'VPC',vpcName:'',tier:i?'critical':'medium'
+  }));
+  data.appRegistry=[{name:'Ledger',type:'Service',tier:'',reportResources}];
+  await importReport(page,data);
+  const html=(await download(page,'#rptExportHTML')).toString();
+  const saved=await page.evaluate(text=>{
+    const doc=new DOMParser().parseFromString(text,'text/html');
+    const entry=JSON.parse(doc.querySelector('#rpt-embedded-data').textContent).appRegistry[0];
+    return {resources:entry.reportResources,cells:Array.from(doc.querySelector('#s-app-summary tbody tr').cells,c=>c.textContent)};
+  },html);
+  expect(saved.resources).toEqual([reportResources[0]]);
+  expect(saved.cells).toEqual(['Ledger','Service','medium','1','Daily','12 hours']);
+});
+
 test('selected-account HTML keeps visible IAM and re-import data in scope', async ({ page }) => {
   await openImportedReport(page);
   const html = (await download(page, '#rptExportHTML')).toString();
