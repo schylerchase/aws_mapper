@@ -8,6 +8,19 @@ const require = createRequire(import.meta.url);
 const first = 'src/modules/recovery-estimates.js';
 const key = 'durationMinutes@2:28/StringLiteral/' + 'a'.repeat(64);
 
+// Covers: tests/rc/mutation-review.cjs
+test('real Stryker event positions start at zero and a one-column drift blocks release',()=>{
+  const report=reportFixture();
+  const plan=planFixture(report);
+  const {location}=plan.mutantPlans.find(p=>p.mutant.fileName===first).mutant;
+  assert.deepEqual(location.start,{line:0,column:0});
+  assert.equal(inspect(report,plan).summary.total,plan.mutantPlans.length);
+  location.end.column++;
+  assert.throws(()=>inspect(report,plan),/mutation plan/);
+  location.end.column=-1;
+  assert.throws(()=>inspect(report,plan),/Invalid plan coordinates/);
+});
+
 // Covers: stryker.config.json stryker.config.cjs package.json tests/rc/mutation-scope.cjs
 test('configured Stryker run includes every risk area and runs the review gate',()=>{
   const config = require('../../stryker.config.cjs');

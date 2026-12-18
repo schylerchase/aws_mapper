@@ -4,6 +4,7 @@ import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {generateDocx} from '../../src/exports/exports-docx.js';
+import {reportCount} from '../../src/modules/map-counts.js';
 import {generateXlsx} from '../../src/exports/exports-xlsx.js';
 
 const require = createRequire(import.meta.url);
@@ -21,7 +22,7 @@ const resources = [
 function prepare(apps){
   const result = {};
   Object.assign(globalThis,{
-    window:globalThis, DOMParser, JSZip,
+    window:globalThis, DOMParser, JSZip, reportCount,
     document:{getElementById:id=>id==='rptAccountFilter'?{value:'a'}:null,
       createElement:()=>({}),head:{appendChild:script=>script.onload()}},
     _rlCtx:null,_importedReportData:null,_loadedContexts:[],_inventoryData:[],_classificationData:resources,
@@ -38,8 +39,13 @@ function prepare(apps){
 
 const apps=[{name:'Batch'},{name:'Ledger',type:'Service'}];
 
-async function word(tone,registry=apps){
+async function word(tone,registry=apps,unfiltered=false){
   const result=prepare(registry);
+  if(unfiltered){
+    globalThis.document.getElementById=()=>null;
+    globalThis._rptGetAccountFilter=()=>'all';
+    globalThis._matchAppResources=()=>[];
+  }
   await generateDocx(tone);
   assert.ok(result.blob,result.toast);
   const zip=await JSZip.loadAsync(await result.blob.arrayBuffer());
@@ -47,7 +53,10 @@ async function word(tone,registry=apps){
   const doc=new DOMParser().parseFromString(xml,'application/xml');
   const rows=Array.from(doc.getElementsByTagName('w:tr'),row=>
     Array.from(row.getElementsByTagName('w:tc'),cell=>cell.textContent));
-  return {rows,text:doc.documentElement.textContent};
+  const paragraphs=Array.from(doc.getElementsByTagName('w:p'),p=>({
+    text:p.textContent,style:p.getElementsByTagName('w:pStyle')[0]?.getAttribute('w:val')
+  }));
+  return {rows,paragraphs,text:doc.documentElement.textContent};
 }
 
 test('saved Word summaries order applications by assessed tier and retain only selected resources',async()=>{
@@ -67,13 +76,37 @@ test('saved Word summaries order applications by assessed tier and retain only s
   assert.match((await word('technical',[])).text,/No applications defined/);
 });
 
-test('saved Excel sheets preserve application tiers, targets, counts and scoped resource IDs',async()=>{
-  const result=prepare(apps);
-  globalThis.XLSX=vm.runInNewContext(readFileSync('libs/xlsx.bundle.min.js','utf8')+'\nXLSX',
+const priorities=['high','low','medium','critical','unrated'].map(tier=>({name:tier,tier}));
+const ordered=['critical','high','medium','low','unrated'];
+
+test('Word headings, field labels, blank separators and detail tables survive the final download',async()=>{
+  const {paragraphs,rows}=await word('technical');
+  const index=paragraphs.findIndex(p=>p.text==='Application Summary' && p.style==='Heading1');
+  assert.ok(index>=0);
+  assert.equal(paragraphs[index+1].text,'');
+  assert.deepEqual(paragraphs[index+2],{text:'Batch (LOW)',style:'Heading2'});
+  assert.deepEqual(paragraphs.slice(index+3,index+7).map(p=>p.text),[
+    'Type: N/A','RPO: Weekly','RTO: 7 days','Resources: 1'
+  ]);
+  assert.deepEqual(rows.filter(r=>r[0]==='Resource'),Array(2).fill(['Resource','Type','Tier','ID']));
+  const empty=await word('technical',[{name:'Empty'}],true);
+  assert.match(empty.text,/Resources: 0/);
+  assert.equal(empty.rows.some(r=>r[0]==='Resource'),false);
+  const exec=await word('executive',priorities);
+  assert.deepEqual(exec.rows.filter(r=>ordered.includes(r[0])).map(r=>r[0]),ordered);
+});
+
+async function excel(result){
+  globalThis.XLSX??=vm.runInNewContext(readFileSync('libs/xlsx.bundle.min.js','utf8')+'\nXLSX',
     {ArrayBuffer,Uint8Array,DataView,TextEncoder,TextDecoder});
   await generateXlsx();
   assert.ok(result.blob,result.toast);
-  const book=XLSX.read(Buffer.from(await result.blob.arrayBuffer()),{type:'buffer'});
+  const book=XLSX.read(Buffer.from(await result.blob.arrayBuffer()),{type:'buffer',cellStyles:true});
+  return book;
+}
+
+test('saved Excel sheets preserve application tiers, targets, counts and scoped resource IDs',async()=>{
+  const book=await excel(prepare(apps));
   const rows=sheet=>JSON.parse(JSON.stringify(XLSX.utils.sheet_to_json(book.Sheets[sheet],{header:1,defval:''})));
   assert.deepEqual(rows('App Summary')[0],['Application','Type','Criticality','Resources','RPO','RTO']);
   assert.deepEqual(rows('App Summary').slice(1),[
@@ -85,10 +118,33 @@ test('saved Excel sheets preserve application tiers, targets, counts and scoped 
     ['Batch','Worker','VPC','LOW','','vpc-two'],
     ['Ledger','Primary','VPC','CRITICAL','Main','vpc-one']
   ]);
-  const empty=prepare([]);
-  await generateXlsx();
-  assert.ok(empty.blob,empty.toast);
-  const blank=XLSX.read(Buffer.from(await empty.blob.arrayBuffer()),{type:'buffer'});
+  assert.ok(book.Sheets['App Summary']['!cols'][0].wch>=24);
+  assert.ok(book.Sheets['App Resources']['!cols'][1].wch>=29);
+  assert.equal(book.Sheets['App Resources'].F2.l,undefined);
+  const blank=await excel(prepare([]));
   assert.equal(blank.Sheets['App Summary'],undefined);
   assert.equal(blank.Sheets['App Resources'],undefined);
+});
+
+test('Excel classifies once before discovery and saves sorted rows with links to the right resources',async()=>{
+  const result=prepare([]);
+  const calls=[];
+  const context={vpcs:[]};
+  Object.assign(globalThis,{
+    _rlCtx:context,_classificationData:[],
+    runClassificationEngine(ctx){calls.push(ctx);globalThis._classificationData=resources;},
+    _autoDiscoverApps(){calls.push('discover');if(_classificationData.length)globalThis._appRegistry=priorities;},
+    _awsConsoleUrl:(type,id,region)=>'https://example.invalid/'+region+'/'+type+'/'+id
+  });
+  try{
+    const book=await excel(result);
+    assert.deepEqual(calls,[context,'discover']);
+    assert.deepEqual(ordered.map((_,i)=>book.Sheets['App Summary']['A'+(i+2)].v),ordered);
+    assert.equal(book.Sheets['App Resources'].F2.l.Target,'https://example.invalid/us-east-1/VPC/vpc-two');
+    await excel(result);
+    assert.deepEqual(calls,[context,'discover','discover']);
+  }finally{
+    delete globalThis.runClassificationEngine;
+    delete globalThis._autoDiscoverApps;
+  }
 });

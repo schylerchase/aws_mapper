@@ -47,7 +47,9 @@ test('manual duration changes preserve the automatic assessment and the other ta
 
 test('missing evidence never borrows a snapshot age from an unrelated resource', () => {
   for (const row of [{...snapshot(10), type: 'RDS'}, {...snapshot(10), signals: {Snapshots: false}}]) {
+    const profile = row.profile;
     assert.deepEqual(recoveryEstimate(row, {rpo: 60}, null, String), {rpo: 60});
+    assert.equal(row.profile, profile, 'An unchanged assessment must retain its original profile');
     const manual = recoveryEstimate(row, {rpo: 60}, {rto: '8 hr'}, String);
     assert.equal(manual.rpo, 60);
     assert.equal(row.autoProfile.rpo, undefined);

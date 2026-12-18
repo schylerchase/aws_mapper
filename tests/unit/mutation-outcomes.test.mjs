@@ -161,3 +161,81 @@ test('only matched resources in the selected account determine application tier'
   window._appRegistry=[];
   assert.deepEqual(_rptScopedAppRows('all'),[]);
 });
+
+test('missing identities stay separate and service aliases never leak across collections',()=>{
+  for(const field of ['LoadBalancerName','TargetGroupName','ARN','serviceArn']){
+    const instances=[{[field]:'shared'},{[field]:'shared'}];
+    assert.deepEqual(uniqueMapInventory({instances}).instances,instances);
+  }
+  for(const item of [{clusterArn:'a'},{serviceName:'b'},{}]){
+    const ecsServices=[item,{...item}];
+    assert.deepEqual(uniqueMapInventory({ecsServices}).ecsServices,ecsServices);
+  }
+  const ecsServices=[{clusterArn:'a',serviceName:'bc'},{clusterArn:'ab',serviceName:'c'}];
+  const zones=[{Id:1},{Id:'part/hostedzone/Z'},{Id:'partZ'},{Name:'missing'}];
+  const instances=[{InstanceId:'/hostedzone/Z'},{InstanceId:'Z'}];
+  const inventory={ecsServices,zones,instances};
+  assert.deepEqual(uniqueMapInventory(inventory),inventory);
+});
+
+test('peering identity needs both endpoints and is separate from a regional resource ID',()=>{
+  const requester={VpcId:'vpc-a'},accepter={VpcId:'vpc-b'};
+  for(const info of [{},{RequesterVpcInfo:requester},{AccepterVpcInfo:accepter}]){
+    const peerings=['a','b','b'].map(OwnerId=>({VpcPeeringConnectionId:'pcx',OwnerId,...info}));
+    assert.deepEqual(uniqueMapInventory({peerings}).peerings,peerings.slice(0,2));
+  }
+  const shared={RequesterVpcInfo:requester,AccepterVpcInfo:accepter};
+  const instances=['a','b'].map(OwnerId=>({InstanceId:'i',OwnerId,...shared}));
+  assert.deepEqual(uniqueMapInventory({instances}).instances,instances);
+  const peerings=[{VpcPeeringConnectionId:'pcx',...shared},{VpcPeeringConnectionId:'pcx',...shared}];
+  assert.deepEqual(uniqueMapInventory({peerings}).peerings,[peerings[1]]);
+});
+
+test('zone suffixes collapse to a region while regional tags and malformed suffixes stay distinct',()=>{
+  const instances=[
+    {InstanceId:'i',AvailabilityZone:'us-east-1a'},{InstanceId:'i',_region:'us-east-1'},
+    {InstanceId:'i',AvailabilityZone:'us-east-1'},{InstanceId:'i',AvailabilityZone:'us-east-2a'}
+  ];
+  assert.deepEqual(uniqueMapInventory({instances}).instances,instances.slice(2));
+});
+
+test('all accounts and omitted filters use the full evidence for empty collections',()=>{
+  const ctx={_postureSources:[{accountId:'a',counts:{instances:0}},{accountId:'b',counts:{instances:0}}]};
+  assert.equal(reportCount(ctx,'instances',[], 'all'),0);
+  assert.equal(reportCount(ctx,'instances',[]),0);
+  assert.equal(mapCollectionState({},'instances'),'unknown');
+  assert.equal(mapCollectionState({instances:[]},'instances'),'complete');
+  ctx._postureSources[1].collectionIssues={in_ec2:'denied'};
+  assert.equal(reportCount(ctx,'instances',[{}],'all'),'1 (partial)');
+  assert.equal(reportCount(ctx,'instances',[],'b'),'Unknown');
+});
+
+test('account names require unambiguous visible context, including an ID reused as a label',()=>{
+  globalThis.window={};
+  assert.deepEqual(_rptVisibleContexts(),[]);
+  assert.equal(_rptAccountLabel(null),'');
+  const a={accountId:'a',accountLabel:'Operations',region:'east'};
+  const rows=[{account:'a'},{account:'Operations'},{}];
+  window._loadedContexts=[a,{accountId:'b',accountLabel:'Dev',region:'west'}];
+  assert.equal(_rptAccountLabel('a'),'Operations');
+  assert.deepEqual(_rptFilterByAccount(rows,'a'),rows.slice(0,2));
+  window._loadedContexts.push({accountId:'Operations',accountLabel:'Another name'});
+  assert.deepEqual(_rptFilterByAccount(rows,'a'),[rows[0]]);
+  window._loadedContexts=[{accountId:'a',accountLabel:'a'},{accountId:'b',accountLabel:'a'}];
+  assert.equal(_rptAccountLabel('a'),'a');
+  window._loadedContexts=[{accountId:'a',accountLabel:'',region:''}];
+  assert.equal(_rptAccountLabel('a'),'a');
+});
+
+test('unfiltered applications include unmatched rows, absent registries stay empty and medium outranks low',()=>{
+  globalThis.window={_matchAppResources:()=>[]};
+  assert.deepEqual(_rptScopedAppRows('all'),[]);
+  const app={name:'Empty'},mixed={name:'Mixed'};
+  const matched=[{tier:'low'},{tier:'medium'},{tier:'medium'}];
+  window._appRegistry=[app,mixed];
+  window._matchAppResources=row=>row===mixed?matched:[];
+  window._loadedContexts=[{accountId:'a',visible:true}];
+  assert.deepEqual(_rptScopedAppRows('all'),[{app,matched:[],tier:'low'},{app:mixed,matched,tier:'medium'}]);
+  delete window._loadedContexts;
+  assert.equal(_rptScopedAppRows('all').length,2);
+});

@@ -143,6 +143,17 @@ During the run, open `test-results/ui-coverage/control-outcomes.md` to see each 
 
 For map selection changes, put the same resource in two subnets and use separate records with the same display name. Click each placement and check the visible highlight, the full record, and where Back returns. For a visual failure, inspect the expected, actual, and diff images before accepting a reference change.
 
+### Review surviving mutations
+
+Run `npm run test:mutation` on NASA in the isolated checkout with locked dependencies. Stryker runs the focused Node tests against temporary changes to production code with 24 workers. [The scope](tests/rc/mutation-scope.cjs) includes recovery estimates, reporting math, compliance scoring and priority, inventory counts, account filtering, application tiers, Word and Excel summaries, and CloudFormation security group rules. These checks supplement the full browser and archived EXE suites.
+
+The release check compares Stryker's planned edits with the completed report. Each targeted function must have a detected change. Missing results, unexpected statuses, timeouts and unreviewed survivors block signing. The signed receipt includes the plan digest, per-function detections and exact survivor keys. Verification checks the review policy again before promotion.
+
+1. Open `mutation-review.json` in the NASA job's evidence folder or `test-results/mutation` for a standalone run. Check each new key against the original expression, replacement and affected output. The key binds the file and its normalized contents, location, operator and replacement.
+2. For any change that can affect output, add an independent assertion for the affected value or saved file. Leave unresolved cases blocked.
+3. For equivalent behavior, record the exact key, reviewer and a specific reason in [mutation-reviews.json](tests/rc/mutation-reviews.json). Keep the decision in Git. Remove obsolete reviews. Never accept a whole report based on its score.
+4. Rerun the mutation check on NASA after changes. A standalone pass does not issue a release receipt. Qualify the exact archived candidate on its release revision.
+
 ### Windows release candidates
 
 Every portable candidate must pass on **NASA**, the designated Windows x64 desktop. Use the signed-in account with PowerShell 7, Windows PowerShell, Git for Windows with Bash, jq, Node.js, Terraform and 7-Zip. The per-user `%LOCALAPPDATA%\NasaQA` folder holds the trusted cleanup wrapper `Invoke-NasaQa.ps1`, protected signing keys and a reviewed copy of `tests/rc/nasa.ps1` named `Invoke-MapperRelease.ps1`. Install updates from the approved transfer commit and check the script against that revision before use.

@@ -16,7 +16,14 @@ function reportFixture() {
 
 function planFixture(report) {
   return {mutantPlans:Object.entries(report.files).flatMap(([fileName,file]) =>
-    file.mutants.map(m=>({mutant:structuredClone({...m,fileName})})))};
+    file.mutants.map(m=>{
+      const mutant=structuredClone({...m,fileName});
+      for(const point of [mutant.location.start,mutant.location.end]){
+        point.line--;
+        point.column--;
+      }
+      return {mutant};
+    }))};
 }
 
 function candidateMutation() {

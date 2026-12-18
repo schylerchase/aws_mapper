@@ -19,19 +19,24 @@ function originalText(lines, {start, end}) {
   return parts.join('\n');
 }
 
-function signature(file, {id, mutatorName, location:{start, end}, replacement}) {
+function signature(file, {id, mutatorName, location:{start, end}, replacement}, offset=0) {
   assert.ok(typeof id === 'string' && id.length);
-  return JSON.stringify([file, id, mutatorName, start.line, start.column, end.line, end.column, replacement]);
+  const coordinates = [start.line, start.column, end.line, end.column];
+  assert.ok(coordinates.every(n => Number.isSafeInteger(n) && n >= 0), 'Invalid plan coordinates');
+  const position = coordinates.map(value => value + offset);
+  return JSON.stringify([file, id, mutatorName, ...position, replacement]);
 }
 
 function reconcile(report, plan) {
+  // Stryker records zero-based positions in events and one-based positions in the JSON report.
   const planned = plan.mutantPlans.map(({mutant}) =>
-    signature(path.relative(process.cwd(), mutant.fileName).replaceAll('\\', '/'), mutant));
+    signature(path.relative(process.cwd(), mutant.fileName).replaceAll('\\', '/'), mutant, 1));
   const observed = Object.entries(report.files).flatMap(([file, entry]) =>
     entry.mutants.map(m => signature(file.replaceAll('\\', '/'), m)));
   assert.ok(planned.length && new Set(planned).size === planned.length, 'Empty or duplicate mutation plan');
-  assert.deepEqual(observed.sort(), planned.sort(), 'Reported edits differ from the mutation plan');
-  return hash(planned);
+  const digest = hash(planned.sort());
+  assert.equal(hash(observed.sort()), digest, 'Reported edits differ from the mutation plan');
+  return digest;
 }
 
 function readPlan() {

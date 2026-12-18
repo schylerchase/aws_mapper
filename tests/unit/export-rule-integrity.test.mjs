@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateCloudFormation } from '../../src/exports/exports-iac.js';
+import { generateCloudFormation, _cfnSGRule, _cfnSGRuleProps } from '../../src/exports/exports-iac.js';
+
+test('default ingress rules omit absent ports and descriptions and retain external owners only when applicable',()=>{
+  assert.deepEqual(_cfnSGRule({UserIdGroupPairs:[{GroupId:'sg-peer'}]}),
+    [{IpProtocol:'-1',SourceSecurityGroupId:'sg-peer'}]);
+  const pair={GroupId:'sg-peer',UserId:'222222222222'};
+  const rule={UserIdGroupPairs:[pair]};
+  assert.deepEqual(_cfnSGRuleProps(rule),[{SourceSecurityGroupId:'sg-peer',SourceSecurityGroupOwnerId:pair.UserId}]);
+  assert.deepEqual(_cfnSGRuleProps(rule,'Egress'),[{DestinationSecurityGroupId:'sg-peer'}]);
+  assert.deepEqual(_cfnSGRuleProps(rule,'Ingress',()=>({Ref:'Peer'})),[{SourceSecurityGroupId:{Ref:'Peer'}}]);
+  assert.throws(()=>_cfnSGRuleProps({IpRanges:[{}]}),{message:'Incomplete security group rule for CidrIp.'});
+});
 
 const tcp={IpProtocol:'tcp',FromPort:443,ToPort:443};
 const ingress={

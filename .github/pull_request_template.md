@@ -18,6 +18,8 @@
 
 ## Release evidence
 
+- Include NASA's mutation results and link each new survivor to its regression test or individual review. List any unresolved changes that block release.
+
 List the revision, platform, passed and failed checks, skipped cases and remaining risks.
 For a Windows candidate, record the archive and portable EXE hashes, the NASA Windows x64 result from `npm run rc:verify`, and the separate Windows x64 build run. Identify simulated checks and any missing coverage.
 Use synthetic examples and omit sensitive data.
