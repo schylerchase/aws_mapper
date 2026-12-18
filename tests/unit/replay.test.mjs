@@ -52,9 +52,9 @@ test('a failed stage blocks unchanged inputs even after another full run and rep
 });
 
 // Covers: tests/rc/desktop-reference.json
-test('the archived welcome uses the reviewed 2.8.45 screen and a separate image per tab',()=>{
+test('the archived welcome uses the reviewed 2.8.46 screen and a separate image per tab',()=>{
   const refs = JSON.parse(source('desktop-reference.json'));
-  assert.equal(refs.welcome,'6b9beb5536149bcfb81dcfddbb2e9119f872e172c29a5677c6134724349b715a');
+  assert.equal(refs.welcome,'d02db93bcdba9856e0687d79f5eca9b4012fbfc424cda3e03f5f38466de2130b');
   assert.equal(new Set(Object.values(refs)).size,Object.keys(refs).length);
 });
 
