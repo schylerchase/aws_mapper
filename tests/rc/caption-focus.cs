@@ -52,7 +52,7 @@ public partial class MapperWindows {
        && hit.ToInt32() == HTCAPTION;
  }
 
- static Point FindCaption(IntPtr window) {
+ static Point? FindCaption(IntPtr window) {
    Rect rect;
    uint dpi=GetDpiForWindow(window);
    if(dpi==0 || !GetWindowRect(window,out rect))throw new Exception("No Mapper window bounds");
@@ -60,7 +60,7 @@ public partial class MapperWindows {
      var point=new Point{x=rect.left+(rect.right-rect.left)*percent/100,y=rect.top+(int)(18*dpi/96)};
      if(IsCaption(window,point))return point;
    }
-   throw new Exception("No exposed Mapper title bar. No click sent.");
+   return null;
  }
 
  static void CheckDesktop(IntPtr foreground) {
@@ -80,14 +80,17 @@ public partial class MapperWindows {
    return GetCursorPos(out cursor)&&cursor.x==target.x&&cursor.y==target.y;
  }
 
- static void ActivateCaption(IntPtr window,uint pid,IntPtr foreground) {
-   Point original;
-   if(!GetCursorPos(out original))throw new Exception("Cannot locate mouse");
-   Point target=FindCaption(window);
+ static void VerifyIdle(IntPtr window,uint pid,IntPtr foreground) {
    CheckDesktop(foreground);
    var info=new LastInput{size=(uint)Marshal.SizeOf(typeof(LastInput))};
    if(!CanRequestFocus(window,pid)||!GetLastInputInfo(ref info)||unchecked((uint)Environment.TickCount-info.time)<10000)
      throw new Exception("Mapper activation refused: recent activity or lost target");
+ }
+
+ static void ActivateCaption(IntPtr window,uint pid,IntPtr foreground,Point target) {
+   Point original;
+   if(!GetCursorPos(out original))throw new Exception("Cannot locate mouse");
+   VerifyIdle(window,pid,foreground);
    if(!SetCursorPos(target.x,target.y))throw new Exception("Cannot target Mapper caption");
    try {
      CheckDesktop(foreground);
@@ -104,12 +107,43 @@ public partial class MapperWindows {
    }
  }
 
+ [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+ // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER.
+ const uint KeepBoundsAndFocus=0x0001|0x0002|0x0010|0x0200;
+ const int ExStyle=-20, Topmost=8;
+ public static bool RaisedCaption;
+
+ static void ExposeCaption(IntPtr window,uint pid,IntPtr foreground) {
+   Point? target=FindCaption(window);
+   if(target.HasValue){
+     ActivateCaption(window,pid,foreground,target.Value);
+     return;
+   }
+   if((GetWindowLong(window,ExStyle)&Topmost)!=0)throw new Exception("Mapper already on top but caption unavailable");
+   VerifyIdle(window,pid,foreground);
+   if(!SetWindowPos(window,new IntPtr(-1),0,0,0,0,KeepBoundsAndFocus))
+     throw new Exception("Cannot expose verified Mapper caption");
+   try {
+     RaisedCaption=true;
+     target=FindCaption(window);
+     if(!target.HasValue)throw new Exception("Mapper caption still covered. No click sent.");
+     ActivateCaption(window,pid,foreground,target.Value);
+     // SendInput queues the click. Keep the verified target exposed until Windows processes it.
+     for(int n=0;n<40 && GetForegroundWindow()!=window;n++)System.Threading.Thread.Sleep(20);
+   } finally {
+     uint owner;
+     if(GetWindowThreadProcessId(window,out owner)!=0 && owner==pid &&
+        !SetWindowPos(window,new IntPtr(-2),0,0,0,0,KeepBoundsAndFocus))
+       throw new Exception("Cannot restore Mapper window order");
+   }
+ }
+
  public static void ClickCaption(IntPtr window,uint pid,IntPtr foreground) {
    if(!CanRequestFocus(window,pid))throw new Exception("Unsafe Mapper focus target");
    if(GetForegroundWindow()==window)return;
    var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
    if(previous==IntPtr.Zero)throw new Exception("Cannot verify screen coordinates");
-   try {ActivateCaption(window,pid,foreground);}
+   try {ExposeCaption(window,pid,foreground);}
    finally {SetThreadDpiAwarenessContext(previous);}
  }
 }

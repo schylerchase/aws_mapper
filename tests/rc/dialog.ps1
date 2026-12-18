@@ -140,7 +140,7 @@ function Wait-MapperWindow([int]$timeoutMs=4000){
       if($kind -in @('measure','clear')){return $main}
       if([MapperWindows]::GetForegroundWindow() -eq $handle){
         if ($env:MAPPER_EVIDENCE) {
-          "$kind requested=$($requested -ne [IntPtr]::Zero) accepted=$accepted caption=$clicked verified=True" |
+          "$kind requested=$($requested -ne [IntPtr]::Zero) accepted=$accepted raised=$([MapperWindows]::RaisedCaption) caption=$clicked verified=True" |
             Add-Content -LiteralPath (Join-Path $env:MAPPER_EVIDENCE 'focus.log')
         }
         return $main
